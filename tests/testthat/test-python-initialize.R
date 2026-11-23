@@ -1,14 +1,16 @@
 context("py_initialize")
 
-in_fresh_r <- function(code) {
+in_fresh_r <- function(code, python = NULL) {
   source_path <- if (pkgload::is_dev_package("reticulate"))
     getNamespaceInfo("reticulate", "path")
 
-  callr::r(function(path, code) {
+  callr::r(function(path, code, python) {
+    if (!is.null(python))
+      Sys.setenv(RETICULATE_PYTHON = python)
     if (!is.null(path))
       pkgload::load_all(path, export_all = FALSE, helpers = FALSE)
     eval(code, globalenv())
-  }, args = list(source_path, substitute(code)))
+  }, args = list(source_path, substitute(code), python))
 }
 
 # The package's test_that() skips tests when Python fails to initialize.
@@ -24,14 +26,14 @@ test_that("embedding a venv preserves its environment and base prefixes", {
   withr::defer(unlink(venv, recursive = TRUE))
   expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
   python <- virtualenv_python(venv)
-  withr::local_envvar(RETICULATE_PYTHON = python, RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
 
   code <- "import sys; print(sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix, sep='\\n')"
   standalone <- system2(python, c("-c", shQuote(code)), stdout = TRUE)
   embedded <- in_fresh_r({
+    Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
     sys <- reticulate::import("sys")
     c(sys$prefix, sys$exec_prefix, sys$base_prefix, sys$base_exec_prefix)
-  })
+  }, python = python)
   expect_identical(normalizePath(embedded), normalizePath(standalone))
 })
 

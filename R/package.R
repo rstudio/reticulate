@@ -216,8 +216,12 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
       Sys.setenv(PYTHONPATH = newpythonpath)
       on.exit(Sys.setenv(PYTHONPATH = oldpythonpath), add = TRUE)
 
-      # initialize Python
-      py_initialize(config$python,
+      # Older Windows Pythons use the venv launcher's path to locate pyvenv.cfg.
+      if (is_windows() && config$version < "3.11")
+        withr::local_envvar(c("__PYVENV_LAUNCHER__" = config$executable))
+
+      # A shim can select a venv without living next to its pyvenv.cfg.
+      py_initialize(config$executable,
                     config$libpython,
                     config$pythonhome,
                     config$virtualenv_activate,

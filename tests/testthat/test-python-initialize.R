@@ -27,14 +27,33 @@ test_that("embedding a venv preserves its environment and base prefixes", {
   expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
   python <- virtualenv_python(venv)
 
-  code <- "import sys; print(sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix, sep='\\n')"
+  # The child must select the venv even if the user's startup file selects its parent.
+  renviron <- withr::local_tempfile(lines = paste0('RETICULATE_PYTHON="', py_exe(), '"'))
+  withr::local_envvar(R_ENVIRON_USER = renviron)
+
+  code <- paste("import sys, sysconfig;",
+                "print(sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix,",
+                "sysconfig.get_path('purelib'), sep='\\n')")
   standalone <- system2(python, c("-c", shQuote(code)), stdout = TRUE)
-  embedded <- in_fresh_r({
-    Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
-    sys <- reticulate::import("sys")
-    c(sys$prefix, sys$exec_prefix, sys$base_prefix, sys$base_exec_prefix)
-  }, python = python)
-  expect_identical(normalizePath(embedded), normalizePath(standalone))
+
+  launchers <- python
+  if (!is_windows()) {
+    shim <- withr::local_tempfile(pattern = "python-shim")
+    writeLines(c("#!/bin/sh", paste("exec", shQuote(python), '"$@"')), shim)
+    Sys.chmod(shim, "0755")
+    launchers <- c(python, shim)
+  }
+
+  for (launcher in launchers) {
+    embedded <- in_fresh_r({
+      Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
+      sys <- reticulate::import("sys")
+      sysconfig <- reticulate::import("sysconfig")
+      c(sys$prefix, sys$exec_prefix, sys$base_prefix, sys$base_exec_prefix,
+        sysconfig$get_path("purelib"))
+    }, python = launcher)
+    expect_identical(normalizePath(embedded), normalizePath(standalone))
+  }
 })
 
 test_that("Python 2 is rejected before initialization changes the environment", {

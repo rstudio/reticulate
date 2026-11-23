@@ -27,13 +27,19 @@ stopifnot(file.exists(python), file.exists(python3),
           normalizePath(Sys.which("python3")) == normalizePath(python3),
           normalizePath(Sys.which("python")) == normalizePath(python))
 
-discover <- function() normalizePath(reticulate::py_discover_config()$python)
-without_numpy <- discover()
 for (exe in c(python3, python))
   stopifnot(system2(exe, c("-m", "pip", "install", "--only-binary=:all:", "numpy")) == 0L)
-with_numpy <- discover()
 
-stopifnot(with_numpy == normalizePath(python), without_numpy == normalizePath(python))
+# Hide NumPy from every candidate, including registered interpreters.
+no_numpy <- file.path(tempdir(), "no-numpy")
+dir.create(no_numpy)
+writeLines("raise ImportError('NumPy is unavailable during this probe')",
+           file.path(no_numpy, "numpy.py"))
+without_numpy <- withr::with_envvar(c(PYTHONPATH = no_numpy), reticulate::py_discover_config())
+with_numpy <- reticulate::py_discover_config()
+stopifnot(is.null(without_numpy$numpy), !is.null(with_numpy$numpy),
+          normalizePath(without_numpy$python) == normalizePath(python),
+          normalizePath(with_numpy$python) == normalizePath(python))
 
 Sys.setenv(RETICULATE_PYTHON = python3)
 error <- tryCatch(reticulate::py_config(), error = conditionMessage)

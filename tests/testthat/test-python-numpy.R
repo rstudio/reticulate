@@ -29,17 +29,17 @@ test_that("Character arrays are handled correctly", {
   expect_equal(a1, py_to_r(r_to_py(a1)))
 })
 
-test_that("Long integer types are converted to R numeric", {
+test_that("NumPy integer arrays and scalars use the matching R storage type", {
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)
-  dtypes <- c(np$int64, np$int32,
-              np$uint64, np$uint32)
-  lapply(dtypes, function(dtype) {
-    a1 <- np$array(c(1L:30L), dtype = dtype)
-    a1 <- as.vector(py_to_r(a1))
-    expect_true(is.numeric(a1))
-    expect_equal(a1, 1:30)
-  })
+  for (dtype in c("int32", "l", "int64", "uint64", "uint32")) {
+    # NumPy's "l" is C long, whose width depends on the platform.
+    x <- np$array(1:3, dtype = dtype)
+    signed_int32 <- py_to_r(x$dtype$kind) == "i" && py_to_r(x$dtype$itemsize) == 4L
+    expected <- if (signed_int32) 1:3 else as.double(1:3)
+    expect_identical(as.vector(py_to_r(x)), expected)
+    expect_identical(py_to_r(x[[0L]]), expected[[1L]])
+  }
 })
 
 test_that("Numpy scalars are converted to R vectors", {

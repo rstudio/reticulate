@@ -212,13 +212,20 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
 
     local({
 
+      # Older Windows Pythons use the venv launcher's path to locate pyvenv.cfg.
+      if (is_windows() && config$version < "3.11") {
+        withr::local_envvar(c("__PYVENV_LAUNCHER__" = config$executable))
+        version <- numeric_version(sub("[^0-9.].*$", "", config$version_string))
+        if (version < "3.7.2" && config$exec_prefix != config$base_exec_prefix) {
+          # These versions need sys.executable set before site reads pyvenv.cfg.
+          shim <- system.file("config/windows-venv", package = "reticulate", mustWork = TRUE)
+          newpythonpath <- paste(normalizePath(shim), newpythonpath, sep = .Platform$path.sep)
+        }
+      }
+
       # set PYTHONPATH while we initialize
       Sys.setenv(PYTHONPATH = newpythonpath)
       on.exit(Sys.setenv(PYTHONPATH = oldpythonpath), add = TRUE)
-
-      # Older Windows Pythons use the venv launcher's path to locate pyvenv.cfg.
-      if (is_windows() && config$version < "3.11")
-        withr::local_envvar(c("__PYVENV_LAUNCHER__" = config$executable))
 
       # A shim can select a venv without living next to its pyvenv.cfg.
       py_initialize(config$executable,

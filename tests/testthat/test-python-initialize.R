@@ -31,9 +31,9 @@ test_that("embedding a venv preserves its environment and base prefixes", {
   renviron <- withr::local_tempfile(lines = paste0('RETICULATE_PYTHON="', py_exe(), '"'))
   withr::local_envvar(R_ENVIRON_USER = renviron)
 
-  code <- paste("import sys, sysconfig;",
+  code <- paste("import site, sys, sysconfig;",
                 "print(sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix,",
-                "sysconfig.get_path('purelib'), sep='\\n')")
+                "sysconfig.get_path('purelib'), *site.getsitepackages(), sep='\\n')")
   standalone <- system2(python, c("-c", shQuote(code)), stdout = TRUE)
 
   launchers <- python
@@ -50,7 +50,7 @@ test_that("embedding a venv preserves its environment and base prefixes", {
       sys <- reticulate::import("sys")
       sysconfig <- reticulate::import("sysconfig")
       c(sys$prefix, sys$exec_prefix, sys$base_prefix, sys$base_exec_prefix,
-        sysconfig$get_path("purelib"))
+        sysconfig$get_path("purelib"), reticulate::import("site")$getsitepackages())
     }, python = launcher)
     expect_identical(normalizePath(embedded), normalizePath(standalone))
   }

@@ -44,8 +44,9 @@ jobs:
     strategy:
       matrix:
         # 3.7.1 depends on the shim for venv selection and cleanup.
-        # 3.7.3 recognizes the launcher and clears it in the standard site module.
-        python: ['3.7.1', '3.7.3']
+        # 3.7.3 recognizes the override and still runs the shim.
+        # 3.7.4 is the first release whose path initializer consumes the override.
+        python: ['3.7.1', '3.7.3', '3.7.4']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

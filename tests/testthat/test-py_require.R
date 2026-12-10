@@ -40,9 +40,11 @@ test_that("Error requesting conflicting package versions", {
 test_that("Adding packages after Python init works; conflicting versions error", {
   local_edition(3)
 
-  # dry run to pre-cache environments and avoid download messages in snapshot
-  try(uv_get_or_create_env(c("numpy", "requests")))
-  try(uv_get_or_create_env(c("numpy", "requests", "pandas")))
+  # Warm each environment used by the child so uv's install progress stays out
+  # of the transcript. Late additions prepend new requirements to the manifest.
+  uv_get_or_create_env("numpy", python_version = NULL)
+  uv_get_or_create_env(c("pandas", "numpy"), python_version = NULL)
+  uv_get_or_create_env(c("requests", "pandas", "numpy"), python_version = NULL)
 
   expect_snapshot2(r_session({
     library(reticulate)
@@ -280,8 +282,8 @@ test_that("py_require() standard library module", {
 
 test_that("py_require() warns missing packages in a virtual env", {
   local_edition(3)
-  venv <- tempfile("venv")
-  virtualenv_create(envname = venv)
+  venv <- virtualenv_create(envname = tempfile("venv (test) "))
+  venv <- normalizePath(venv, winslash = "/")
   expr = bquote({
     library(reticulate)
     use_virtualenv(.(venv), required = TRUE)
@@ -293,8 +295,8 @@ test_that("py_require() warns missing packages in a virtual env", {
     do.call(r_session, list(force_managed_python = FALSE, exprs = expr)),
     transform = function(x) {
       x <- transform_scrub_python_version(x)
-      # scrub paths
-      gsub("[A-Za-z]:[\\\\/][^\"' ]+|/[A-Za-z0-9._/\\\\-]+", "***", x)
+      x <- gsub(virtualenv_python(venv), "***", x, fixed = TRUE)
+      gsub(venv, "***", x, fixed = TRUE)
     }
   )
 })

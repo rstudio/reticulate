@@ -823,6 +823,12 @@ python_config <- function(python,
   on.exit(close(config_connection), add = TRUE)
   config <- read.dcf(config_connection, all = TRUE)
 
+  # Before Python 3.3 the installation prefixes are also the base prefixes.
+  if (!nzchar(config$BasePrefix))
+    config$BasePrefix <- config$Prefix
+  if (!nzchar(config$BaseExecPrefix))
+    config$BaseExecPrefix <- config$ExecPrefix
+
   # get the full textual version and the numeric version, check for anaconda
   version_string <- config$Version
   version <- config$VersionNumber

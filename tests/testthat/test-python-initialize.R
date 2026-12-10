@@ -56,6 +56,21 @@ test_that("embedding a venv preserves its environment and base prefixes", {
   }
 })
 
+test_that("Windows Qt plugins are selected from the active venv", {
+  skip_if_not(is_windows())
+  venv <- withr::local_tempdir()
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  plugins <- file.path(venv, "Library", "plugins", "platforms")
+  dir.create(plugins, recursive = TRUE)
+
+  selected <- in_fresh_r({
+    Sys.unsetenv("QT_QPA_PLATFORM_PLUGIN_PATH")
+    Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
+    reticulate::import("os")$environ$get("QT_QPA_PLATFORM_PLUGIN_PATH")
+  }, python = virtualenv_python(venv))
+  expect_identical(selected, normalizePath(plugins, winslash = "\\"))
+})
+
 test_that("Python 2 is rejected before initialization changes the environment", {
   result <- in_fresh_r({
     testthat::local_mocked_bindings(

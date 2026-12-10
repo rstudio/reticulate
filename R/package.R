@@ -494,35 +494,15 @@ py_set_qt_qpa_platform_plugin_path <- function(config) {
   if (!is_windows())
     return(FALSE)
 
-  # get python homes (note that multiple homes may be specified)
-  homes <- strsplit(config$pythonhome, ";", fixed = TRUE)[[1]]
-  for (home in homes) {
+  candidates <- file.path(config$prefix, c("Library/plugins/platforms",
+                                           "../../Library/plugins/platforms"))
+  paths <- candidates[dir.exists(candidates)]
+  if (!length(paths))
+    return(FALSE)
 
-    # build some candidate paths to the plugins directory
-    candidates <- c(
-      file.path(home, "Library/plugins/platforms"),
-      file.path(home, "../../Library/plugins/platforms")
-    )
-
-    # check and see if any of these exist
-    paths <- candidates[file.exists(candidates)]
-    if (length(paths) == 0)
-      next
-
-    # we found a path; use it
-    path <- normalizePath(paths[[1]], winslash = "/", mustWork = TRUE)
-    path <- gsub("/", "\\\\", path, fixed = TRUE)
-
-    fmt <- "import os; os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = '%s'"
-    cmd <- sprintf(fmt, path)
-    py_run_string_impl(cmd)
-
-    # return TRUE to indicate success
-    return(TRUE)
-
-  }
-
-  # failed to find folder; nothing to do
-  FALSE
+  path <- normalizePath(paths[[1L]], winslash = "\\", mustWork = TRUE)
+  os <- py_module_import("os", convert = FALSE)
+  py_set_item(py_get_attr(os, "environ"), "QT_QPA_PLATFORM_PLUGIN_PATH", path)
+  TRUE
 
 }

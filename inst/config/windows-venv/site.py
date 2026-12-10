@@ -1,5 +1,5 @@
 # Windows CPython before 3.7.2 ignores the launcher override. Versions 3.7.2
-# and 3.7.3 honor it but leave it in the environment inherited by children.
+# and 3.7.3 honor it, but only 3.7.3 clears it in the standard site module.
 import os
 import sys
 

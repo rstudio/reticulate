@@ -218,7 +218,7 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
         withr::local_envvar(c("__PYVENV_LAUNCHER__" = config$executable))
         version <- numeric_version(sub("[^0-9.].*$", "", config$version_string))
         if (version < "3.7.4") {
-          # Before 3.7.4 CPython leaves the override in the child environment.
+          # Before 3.7.4 the Windows path initializer leaves cleanup to site.
           shim <- system.file("config/windows-venv", package = "reticulate", mustWork = TRUE)
           newpythonpath <- paste(normalizePath(shim), newpythonpath, sep = .Platform$path.sep)
         }

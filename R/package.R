@@ -213,11 +213,12 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
     local({
 
       # Older Windows Pythons use the venv launcher's path to locate pyvenv.cfg.
-      if (is_windows() && config$version < "3.11") {
+      if (is_windows() && config$version < "3.11" &&
+          config$exec_prefix != config$base_exec_prefix) {
         withr::local_envvar(c("__PYVENV_LAUNCHER__" = config$executable))
         version <- numeric_version(sub("[^0-9.].*$", "", config$version_string))
-        if (version < "3.7.2" && config$exec_prefix != config$base_exec_prefix) {
-          # These versions need sys.executable set before site reads pyvenv.cfg.
+        if (version < "3.7.4") {
+          # Before 3.7.4 CPython leaves the override in the child environment.
           shim <- system.file("config/windows-venv", package = "reticulate", mustWork = TRUE)
           newpythonpath <- paste(normalizePath(shim), newpythonpath, sep = .Platform$path.sep)
         }

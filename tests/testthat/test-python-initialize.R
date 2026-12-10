@@ -71,6 +71,22 @@ test_that("Windows Qt plugins are selected from the active venv", {
   expect_identical(selected, normalizePath(plugins, winslash = "\\"))
 })
 
+test_that("embedded Windows Python keeps the launcher override out of child environments", {
+  skip_if_not(is_windows())
+  venv <- withr::local_tempdir()
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  base_python <- file.path(import("sys")$base_prefix, "python.exe")
+
+  for (python in c(base_python, virtualenv_python(venv))) {
+    inherited <- in_fresh_r({
+      Sys.unsetenv("__PYVENV_LAUNCHER__")
+      Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
+      reticulate::py_eval("'__PYVENV_LAUNCHER__' in __import__('os').environ.copy()")
+    }, python = python)
+    expect_false(inherited, info = python)
+  }
+})
+
 test_that("Python 2 is rejected before initialization changes the environment", {
   result <- in_fresh_r({
     testthat::local_mocked_bindings(

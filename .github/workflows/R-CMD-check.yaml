@@ -78,6 +78,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The discovery test puts x64 Python on PATH to verify that ARM64 R skips it.
+      # The package check embeds the native ARM64 Python installed in the next step.
       - uses: actions/setup-python@v7
         if: matrix.config.os == 'windows-11-arm'
         id: x64

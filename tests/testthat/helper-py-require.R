@@ -35,11 +35,13 @@ r_session <- function(exprs, echo = TRUE, color = FALSE,
   writeLines(exprs, file <- tempfile(fileext = ".R"))
   on.exit(unlink(file), add = TRUE)
 
-  # `--vanilla` keeps R startup files out of the child: a `.Renviron` would set
-  # variables again after they are cleared above.
+  # The child inherits this session's environment, minus the variables cleared
+  # above. `--no-environ` stops a `.Renviron` from setting them again. Startup
+  # profiles still run, so the child has the same library paths and options as
+  # this session.
   result <- suppressWarnings(system2(
     R.home("bin/R"),
-    c("--quiet", "--vanilla", "--no-echo", "-f", file),
+    c("--quiet", "--no-save", "--no-restore", "--no-environ", "--no-echo", "-f", file),
     stdout = TRUE, stderr = TRUE
   ))
   class(result) <- "r_session_record"

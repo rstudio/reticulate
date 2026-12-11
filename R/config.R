@@ -823,6 +823,12 @@ python_config <- function(python,
   on.exit(close(config_connection), add = TRUE)
   config <- read.dcf(config_connection, all = TRUE)
 
+  # Before Python 3.3 the installation prefixes are also the base prefixes.
+  if (!nzchar(config$BasePrefix))
+    config$BasePrefix <- config$Prefix
+  if (!nzchar(config$BaseExecPrefix))
+    config$BaseExecPrefix <- config$ExecPrefix
+
   # get the full textual version and the numeric version, check for anaconda
   version_string <- config$Version
   version <- config$VersionNumber
@@ -894,15 +900,10 @@ python_config <- function(python,
     }
   }
 
-  # determine PYTHONHOME
-  pythonhome <- NULL
-  if (!is.null(config$Prefix)) {
-    pythonhome <- canonical_path(config$Prefix)
-    if (!is_windows()) {
-      exec_prefix <- canonical_path(config$ExecPrefix)
-      pythonhome <- paste(pythonhome, exec_prefix, sep = ":")
-    }
-  }
+  # A virtual environment uses the standard library from its base installation.
+  pythonhome <- canonical_path(config$BasePrefix)
+  if (!is_windows())
+    pythonhome <- paste(pythonhome, canonical_path(config$BaseExecPrefix), sep = ":")
 
   as_numeric_version <- function(version) {
     version <- clean_version(version)

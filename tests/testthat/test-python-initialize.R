@@ -1,7 +1,86 @@
 context("py_initialize")
 
+in_fresh_r <- function(code, python = NULL) {
+  source_path <- if (pkgload::is_dev_package("reticulate"))
+    getNamespaceInfo("reticulate", "path")
+
+  callr::r(function(path, code, python) {
+    if (!is.null(python))
+      Sys.setenv(RETICULATE_PYTHON = python)
+    if (!is.null(path))
+      pkgload::load_all(path, export_all = FALSE, helpers = FALSE)
+    eval(code, globalenv())
+  }, args = list(source_path, substitute(code), python))
+}
+
+test_that("embedding a venv preserves its environment and base prefixes", {
+  venv <- tempfile("venv")
+  withr::defer(unlink(venv, recursive = TRUE))
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  python <- virtualenv_python(venv)
+
+  # The child must select the venv even if the user's startup file selects its parent.
+  renviron <- withr::local_tempfile(lines = paste0('RETICULATE_PYTHON="', py_exe(), '"'))
+  withr::local_envvar(R_ENVIRON_USER = renviron)
+
+  code <- paste("import site, sys, sysconfig;",
+                "print(sys.prefix, sys.exec_prefix, sys.base_prefix, sys.base_exec_prefix,",
+                "sysconfig.get_path('purelib'), *site.getsitepackages(), sep='\\n')")
+  standalone <- system2(python, c("-c", shQuote(code)), stdout = TRUE)
+
+  launchers <- python
+  if (!is_windows()) {
+    shim <- withr::local_tempfile(pattern = "python-shim")
+    writeLines(c("#!/bin/sh", paste("exec", shQuote(python), '"$@"')), shim)
+    Sys.chmod(shim, "0755")
+    launchers <- c(python, shim)
+  }
+
+  for (launcher in launchers) {
+    embedded <- in_fresh_r({
+      Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
+      sys <- reticulate::import("sys")
+      sysconfig <- reticulate::import("sysconfig")
+      c(sys$prefix, sys$exec_prefix, sys$base_prefix, sys$base_exec_prefix,
+        sysconfig$get_path("purelib"), reticulate::import("site")$getsitepackages())
+    }, python = launcher)
+    expect_identical(normalizePath(embedded), normalizePath(standalone))
+  }
+})
+
+test_that("Windows Qt plugins are selected from the active venv", {
+  skip_if_not(is_windows())
+  venv <- withr::local_tempdir()
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  plugins <- file.path(venv, "Library", "plugins", "platforms")
+  dir.create(plugins, recursive = TRUE)
+
+  selected <- in_fresh_r({
+    Sys.unsetenv("QT_QPA_PLATFORM_PLUGIN_PATH")
+    Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
+    reticulate::import("os")$environ$get("QT_QPA_PLATFORM_PLUGIN_PATH")
+  }, python = virtualenv_python(venv))
+  expect_identical(selected, normalizePath(plugins, winslash = "\\"))
+})
+
+test_that("embedded Windows Python keeps the launcher override out of child environments", {
+  skip_if_not(is_windows())
+  venv <- withr::local_tempdir()
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  base_python <- file.path(import("sys")$base_prefix, "python.exe")
+
+  for (python in c(base_python, virtualenv_python(venv))) {
+    inherited <- in_fresh_r({
+      Sys.unsetenv("__PYVENV_LAUNCHER__")
+      Sys.setenv(RETICULATE_CHECK_REQUIRED_PACKAGES = "false")
+      reticulate::py_eval("'__PYVENV_LAUNCHER__' in __import__('os').environ.copy()")
+    }, python = python)
+    expect_false(inherited, info = python)
+  }
+})
+
 test_that("Python 2 is rejected before initialization changes the environment", {
-  result <- callr::r(function() {
+  result <- in_fresh_r({
     testthat::local_mocked_bindings(
       py_discover_config = function(...) list(version = numeric_version("2.7")),
       .package = "reticulate"
@@ -46,6 +125,6 @@ test_that("sys.executable points to the correct python", {
 test_that("__main__ initialized with only 'r'", {
 
   expect_identical(
-    callr::r(function() names(reticulate::import_main())),
+    in_fresh_r(names(reticulate::import_main())),
     "r")
 })

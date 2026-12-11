@@ -704,6 +704,10 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
   if (is_windows()) {
     # Windows App Store Python should never be used.
     starters <- starters[!is_windows_app_store_python(starters$path), ]
+
+    # Known issue: starters are not filtered by architecture, so R on Windows
+    # ARM64 can be offered an x64 Python that it cannot load. Until this is
+    # fixed, RETICULATE_VIRTUALENV_STARTER can name the native Python.
   }
 
   if (all)

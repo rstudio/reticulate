@@ -285,13 +285,14 @@ test_that("py_require() warns missing packages in a virtual env", {
   local_edition(3)
   # Known issue: embedding a Python 3.15 virtual environment makes CPython print
   # "Could not find the platform standard library directory!" at startup, and
-  # that line lands in this transcript. The fix is tracked in #1960; remove this
-  # skip once it lands.
+  # that line lands in this transcript. The fix is tracked in #1960; until it
+  # lands, create the environment from an older Python.
+  starter <- virtualenv_starter("<3.15")
   skip_if(
-    python_version(virtualenv_starter()) >= "3.15",
+    is.null(starter),
     "Embedding a Python 3.15 virtualenv prints a startup warning (#1960)"
   )
-  venv <- virtualenv_create(envname = tempfile("venv (test) "))
+  venv <- virtualenv_create(envname = tempfile("venv (test) "), python = starter)
   venv <- normalizePath(venv, winslash = "/")
   expr = bquote({
     library(reticulate)

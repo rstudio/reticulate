@@ -2,8 +2,6 @@ context("py_initialize")
 
 # When Python fails to initialize, the package's test_that() skips before
 # entering testthat, which ends the file. Keep this test first so it still runs.
-# Known issue: it does not check which interpreter loaded. Discovery can fall
-# through to another one when the RETICULATE_PYTHON probe fails.
 testthat::test_that("Python initializes with the same pointer width as R", {
   testthat::skip_if_not(nzchar(Sys.getenv("RETICULATE_PYTHON")),
                         "requires an explicitly configured interpreter")

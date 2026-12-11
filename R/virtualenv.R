@@ -114,7 +114,8 @@ virtualenv_create <- function(
   # check and see if we already have a virtual environment
   # Known issue: with `force = TRUE`, the existing environment is removed
   # before the starter is checked, so an unsuitable starter leaves no
-  # environment behind.
+  # environment behind. Checking first is not a simple reorder: on Windows,
+  # the starter search could then select the environment's own Python.
   if (virtualenv_exists(path)) {
     if(force) {
       virtualenv_remove(envname = envname, confirm = FALSE)

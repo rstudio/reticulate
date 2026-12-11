@@ -59,7 +59,8 @@ test_that("Adding packages after Python init works; conflicting versions error",
   # Run the session once before recording it, so uv's install progress stays
   # out of the transcript. The first run creates exactly the environments the
   # recorded run uses, whatever Python requirements the child resolves.
-  session()
+  warmup <- session()
+  expect_null(attr(warmup, "status"), info = paste(warmup, collapse = "\n"))
   expect_snapshot2(session())
 })
 

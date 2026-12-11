@@ -1271,13 +1271,13 @@ is_incompatible_arch <- function(config) {
   is_windows() && !identical(windows_python_platform(), config$platform)
 }
 
-# The same check for a Python that python_config() has not probed.
+# The same check for a Python that has not been probed yet. A Python that
+# cannot be probed cannot be loaded either.
 python_is_incompatible_arch <- function(python) {
   if (!is_windows())
     return(FALSE)
-  code <- "import sysconfig; print(sysconfig.get_platform())"
-  platform <- system2(python, c("-E", "-c", shQuote(code)), stdout = TRUE, stderr = FALSE)
-  !identical(platform, windows_python_platform())
+  config <- tryCatch(python_config(python), error = function(e) NULL)
+  is.null(config) || is_incompatible_arch(config)
 }
 
 

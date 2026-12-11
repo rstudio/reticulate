@@ -705,19 +705,17 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
   if (is_windows()) {
     # Windows App Store Python should never be used.
     starters <- starters[!is_windows_app_store_python(starters$path), ]
-
-    # R can only load a Python built for its own architecture.
-    incompatible <- vapply(starters$path, python_is_incompatible_arch, logical(1))
-    starters <- starters[!incompatible, ]
-    rownames(starters) <- NULL
   }
 
-  if (all)
-    starters
-  else if (nrow(starters))
-    starters$path[[1L]]
-  else
-    NULL
+  # R can only load a Python built for its own architecture. The check runs
+  # each interpreter, so stop at the first match unless all are requested.
+  compatible <- function(python) !python_is_incompatible_arch(python)
+  if (!all)
+    return(Find(compatible, starters$path))
+
+  starters <- starters[vapply(starters$path, compatible, logical(1)), ]
+  rownames(starters) <- NULL
+  starters
 
 }
 

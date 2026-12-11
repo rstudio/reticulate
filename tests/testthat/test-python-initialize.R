@@ -34,9 +34,7 @@ test_that("an unusable RETICULATE_PYTHON is an error", {
   python <- file.path(withr::local_tempdir(), "unusable-python.exe")
   file.create(python)
   withr::local_envvar(RETICULATE_PYTHON = python, PYTHON_SESSION_INITIALIZED = NA)
-  error <- callr::r(function()
-    tryCatch(reticulate::py_discover_config(), error = conditionMessage))
-  expect_match(error, "unusable-python.exe", fixed = TRUE)
+  expect_error(suppressWarnings(py_discover_config()), "unusable-python.exe", fixed = TRUE)
 })
 
 test_that("sys.executable points to the correct python", {

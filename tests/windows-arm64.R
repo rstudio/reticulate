@@ -4,7 +4,7 @@ test_windows_arm64 <- function(x64, arm64) {
 
   # Exercise PATH and registry discovery independently of any interpreter the
   # environment selects, including the venv used by the other package checks.
-  Sys.unsetenv(c("RETICULATE_PYTHON", "RETICULATE_PYTHON_ENV",
+  Sys.unsetenv(c("PYTHON_SESSION_INITIALIZED", "RETICULATE_PYTHON", "RETICULATE_PYTHON_ENV",
                  "RETICULATE_PYTHON_FALLBACK", "VIRTUAL_ENV"))
   Sys.setenv(RETICULATE_USE_MANAGED_VENV = "no", RETICULATE_VIRTUALENV_ROOT = tempdir())
 

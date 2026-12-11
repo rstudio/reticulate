@@ -4,12 +4,13 @@ import os
 
 # Discovery also inspects unsupported interpreters so initialization can report
 # the Python version requirement before loading their shared libraries.
-# The 'sysconfig' module is only available with Python 2.7 and newer, but
-# an equivalent module in 'distutils' is available for Python 2.6.
-if sys.version_info < (2, 7):
+# sysconfig was introduced in Python 2.7 and 3.2.
+if sys.version_info < (2, 7) or (3, 0) <= sys.version_info < (3, 2):
     from distutils import sysconfig
+    from distutils.util import get_platform
 else:
     import sysconfig
+    from sysconfig import get_platform
 
 # The 'imp' module is deprecated since Python 3.4, and the use of
 # 'importlib' is recommended instead.
@@ -41,6 +42,7 @@ this_script_dir = os.path.dirname(__file__)
 # fmt: off
 config = {
   "Architecture"     : platform.architecture()[0],
+  "Platform"         : get_platform(),
   "Version"          : str(sys.version).replace("\n", " "),
   "VersionNumber"    : str(sys.version_info[0]) + "." + str(sys.version_info[1]),
   "Prefix"           : getattr(sys, "prefix", ""),

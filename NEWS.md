@@ -1,5 +1,8 @@
 # reticulate (development version)
 
+- Native R on Windows ARM64 can now find ARM64 Python on `PATH` or in the
+  Windows registry and skip incompatible x64 interpreters.
+
 - On Windows, NumPy arrays and scalars with the 32-bit signed C `long` dtype now
   convert to R integers instead of doubles. This fixes integer vectors and
   data-frame columns changing to doubles after a round trip through NumPy or

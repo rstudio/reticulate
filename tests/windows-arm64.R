@@ -19,11 +19,14 @@ test_windows_arm64 <- function(x64, arm64) {
   # PEP 514 tags are case-insensitive, and the registry preserves the spelling
   # a key was created with.
   key <- "HKCU\\Software\\Python\\PythonCore\\3.99-ARM64"
-  stopifnot(system2("reg", c("add", shQuote(paste0(key, "\\InstallPath")), "/ve",
-                             "/d", shQuote(normalizePath(dirname(arm64))), "/f")) == 0L)
-  uppercase <- subset(reticulate::py_versions_windows(), hive == "HCU" & version == "3.99")
-  stopifnot(system2("reg", c("delete", shQuote(key), "/f")) == 0L,
-            identical(uppercase$arch, "arm64"))
+  uppercase <- local({
+    stopifnot(system2("reg", c("query", shQuote(key)), stdout = FALSE, stderr = FALSE) != 0L)
+    on.exit(system2("reg", c("delete", shQuote(key), "/f")))
+    stopifnot(system2("reg", c("add", shQuote(paste0(key, "\\InstallPath")), "/ve",
+                               "/d", shQuote(normalizePath(dirname(arm64))), "/f")) == 0L)
+    subset(reticulate::py_versions_windows(), hive == "HCU" & version == "3.99")
+  })
+  stopifnot(identical(uppercase$arch, "arm64"))
 
   # Give the two PATH candidates independent installations of NumPy.
   venvs <- file.path(tempdir(), c("x64", "arm64"))

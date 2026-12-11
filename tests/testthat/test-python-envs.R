@@ -169,11 +169,11 @@ test_that("virtualenv_starter rejects an explicitly requested Python that cannot
 test_that("virtualenv_starter ignores Python modules in the working directory", {
   skip_if_no_python()
 
+  withr::local_dir(withr::local_tempdir())
   starter <- virtualenv_starter()
   if (is.null(starter))
     skip("No virtualenv starters found")
 
-  withr::local_dir(withr::local_tempdir())
   writeLines("raise ImportError('shadowed')", "sysconfig.py")
   expect_identical(virtualenv_starter(), starter)
 })

@@ -33,6 +33,8 @@ test_that("Python 2 is rejected before initialization changes the environment", 
 test_that("an unusable RETICULATE_PYTHON is an error", {
   python <- file.path(withr::local_tempdir(), "unusable-python.exe")
   file.create(python)
+  # An R session hosted by Python uses that Python and reads no variables.
+  testthat::local_mocked_bindings(main_process_python_info = function() NULL)
   withr::local_envvar(RETICULATE_PYTHON = python, PYTHON_SESSION_INITIALIZED = NA)
   expect_error(suppressWarnings(py_discover_config()), "unusable-python.exe", fixed = TRUE)
 })

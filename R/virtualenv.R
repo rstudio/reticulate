@@ -112,6 +112,9 @@ virtualenv_create <- function(
   name <- if (is.null(envname)) path else envname
 
   # check and see if we already have a virtual environment
+  # Known issue: with `force = TRUE`, the existing environment is removed
+  # before the starter is checked, so an unsuitable starter leaves no
+  # environment behind.
   if (virtualenv_exists(path)) {
     if(force) {
       virtualenv_remove(envname = envname, confirm = FALSE)
@@ -591,6 +594,9 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     if(is_windows()) {
       # on windows, removed dups of the same python in the same directory,
       # like 'python.exe', 'python3.exe' 'python3.11.exe'
+      # Known issue: this assumes one installation per directory. A directory
+      # of launchers for several installations contributes only its newest
+      # one, even if the version or architecture filter later rejects it.
       df <- df[!duplicated(dirname(df$path)), ]
     }
     rownames(df) <- NULL

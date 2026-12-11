@@ -1182,6 +1182,8 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
                 arch <- NA
               }
             } else { # type == "PythonCore"
+              # python.org installers write the architecture suffix in lowercase
+              # (`3.14-arm64`). Other spellings get the warning below.
               matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64|arm64))?$", version)
               matches <- regmatches(version, matches)[[1]]
               if (length(matches) == 4) {

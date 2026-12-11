@@ -353,6 +353,8 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   #   - which python is found should be predictable.
 
   # create a list of possible python versions to bind to
+  # Known issue: only the first `python3` and `python` on the PATH are candidates.
+  # On Windows ARM64, an x64 `python.exe` hides a native one later on the PATH.
   python_versions <- unique(c(
     Sys.which("python3"),
     Sys.which("python")

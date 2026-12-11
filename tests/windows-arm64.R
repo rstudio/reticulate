@@ -34,6 +34,8 @@ test_windows_arm64 <- function(x64, arm64) {
   for (i in seq_along(pythons))
     stopifnot(system2(pythons[[i]], c("-m", "venv", shQuote(venvs[[i]]))) == 0L)
 
+  # Discovery probes only the first `python3` and `python` on the PATH, so the
+  # x64 launcher is renamed to make both venvs candidates.
   bins <- file.path(venvs, "Scripts")
   python3 <- file.path(bins[[1L]], "python3.exe")
   python <- file.path(bins[[2L]], "python.exe")

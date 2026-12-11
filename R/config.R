@@ -1272,6 +1272,15 @@ is_incompatible_arch <- function(config) {
   is_windows() && !identical(windows_python_platform(), config$platform)
 }
 
+# The same check for a Python that python_config() has not probed.
+python_is_incompatible_arch <- function(python) {
+  if (!is_windows())
+    return(FALSE)
+  code <- "import sysconfig; print(sysconfig.get_platform())"
+  platform <- system2(python, c("-E", "-c", shQuote(code)), stdout = TRUE, stderr = FALSE)
+  !identical(platform, windows_python_platform())
+}
+
 
 py_session_initialized_binary <- function() {
 

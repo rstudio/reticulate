@@ -132,5 +132,6 @@ by defining the \code{RETICULATE_VIRTUALENV_ROOT} or \code{WORKON_HOME} environm
 
 Virtual environments are created from another "starter" or "seed" Python
 already installed on the system. Suitable Pythons installed on the system are
-found by \code{virtualenv_starter()}.
+found by \code{virtualenv_starter()}. On Windows, a Python built for a different
+architecture than R is not suitable, because R cannot load it.
 }

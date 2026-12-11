@@ -9,7 +9,8 @@
 #'
 #' Virtual environments are created from another "starter" or "seed" Python
 #' already installed on the system. Suitable Pythons installed on the system are
-#' found by `virtualenv_starter()`.
+#' found by `virtualenv_starter()`. On Windows, a Python built for a different
+#' architecture than R is not suitable, because R cannot load it.
 #'
 #' @param envname The name of, or path to, a Python virtual environment. If this
 #'   name contains any slashes, the name will be interpreted as a path; if the
@@ -505,7 +506,7 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
      is_string(version) &&
      file.exists(version) &&
      grepl("^python[0-9.]*(\\.exe)?$", basename(version))) {
-    if (python_is_free_threaded(version))
+    if (python_is_free_threaded(version) || python_is_incompatible_arch(version))
       return(NULL)
     return(version)
   }
@@ -705,9 +706,10 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     # Windows App Store Python should never be used.
     starters <- starters[!is_windows_app_store_python(starters$path), ]
 
-    # Known issue: starters are not filtered by architecture, so R on Windows
-    # ARM64 can be offered an x64 Python that it cannot load. Until this is
-    # fixed, RETICULATE_VIRTUALENV_STARTER can name the native Python.
+    # R can only load a Python built for its own architecture.
+    incompatible <- vapply(starters$path, python_is_incompatible_arch, logical(1))
+    starters <- starters[!incompatible, ]
+    rownames(starters) <- NULL
   }
 
   if (all)
@@ -798,10 +800,11 @@ can_be_virtualenv_starter <- function(python) {
   if (!python_has_modules(python, modules))
     return(FALSE)
 
-  # check if python was built with `--enable-shared`, to make sure
-  # we don't bootstrap a venv that reticulate can't bind to
+  # check if python was built with `--enable-shared` and for this R's
+  # architecture, to make sure we don't bootstrap a venv that reticulate
+  # can't bind to
   config <- python_config(python, modules)
-  if (is.null(config$libpython))
+  if (is.null(config$libpython) || is_incompatible_arch(config))
     return(FALSE)
 
   TRUE

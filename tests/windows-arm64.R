@@ -2,8 +2,10 @@ test_windows_arm64 <- function(x64, arm64) {
   stopifnot(.Platform$OS.type == "windows", R.version$arch == "aarch64",
             file.exists(x64), file.exists(arm64))
 
-  # Exercise discovery independently of the venv used by the other package checks.
-  Sys.unsetenv("RETICULATE_PYTHON")
+  # Exercise PATH and registry discovery independently of any interpreter the
+  # environment selects, including the venv used by the other package checks.
+  Sys.unsetenv(c("RETICULATE_PYTHON", "RETICULATE_PYTHON_ENV",
+                 "RETICULATE_PYTHON_FALLBACK", "VIRTUAL_ENV"))
   Sys.setenv(RETICULATE_USE_MANAGED_VENV = "no", RETICULATE_VIRTUALENV_ROOT = tempdir())
 
   # With only x64 Python on PATH, discover ARM64 Python from the registry.

@@ -287,6 +287,11 @@ test_that("py_require() warns missing packages in a virtual env", {
   # "Could not find the platform standard library directory!" at startup, and
   # that line lands in this transcript. The fix is tracked in #1960; until it
   # lands, create the environment from an older Python.
+  #
+  # The first matching starter is used as is, like the default starter in every
+  # other `virtualenv_create()` call in this suite. A starter that cannot create
+  # a virtual environment (e.g. one without pip) is a broken test machine, and
+  # the resulting error is intended: no search for another starter.
   starter <- virtualenv_starter("<3.15")
   skip_if(
     is.null(starter),

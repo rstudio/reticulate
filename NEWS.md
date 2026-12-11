@@ -3,6 +3,11 @@
 - Native R on Windows ARM64 can now find ARM64 Python on `PATH` or in the
   Windows registry and skip incompatible x64 interpreters.
 
+- On Windows, NumPy arrays and scalars with the 32-bit signed C `long` dtype now
+  convert to R integers instead of doubles. This fixes integer vectors and
+  data-frame columns changing to doubles after a round trip through NumPy or
+  pandas (#1959).
+
 - Python integers outside the 32-bit signed range now convert to R doubles
   instead of being truncated. Lists containing such integers convert to double
   vectors. Integers too large for a double raise an error

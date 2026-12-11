@@ -8,6 +8,7 @@ r_session <- function(exprs, echo = TRUE, color = FALSE,
   withr::local_envvar(c(
     "VIRTUAL_ENV" = NA,
     "RETICULATE_PYTHON" = if (force_managed_python) "managed" else NA,
+    "RETICULATE_PYTHON_ENV" = NA,
     "VIRTUAL_ENV_PROMPT" = NA,
     "RUST_LOG" = NA,
     "PYTHONPATH" = NA,
@@ -34,6 +35,14 @@ r_session <- function(exprs, echo = TRUE, color = FALSE,
   writeLines(exprs, file <- tempfile(fileext = ".R"))
   on.exit(unlink(file), add = TRUE)
 
+  # The child inherits this session's environment, minus the variables cleared
+  # above, and reads R startup files like any other R session. That keeps its
+  # library paths and options (e.g. `reticulate.uv_binary`) in line with this
+  # session's.
+  #
+  # Intentional boundary: startup files that select a Python themselves, such
+  # as a `.Renviron` that sets `RETICULATE_PYTHON` or `RETICULATE_PYTHON_ENV`,
+  # are not supported here. They override the variables set above.
   result <- suppressWarnings(system2(
     R.home("bin/R"),
     c("--quiet", "--no-save", "--no-restore", "--no-echo", "-f", file),

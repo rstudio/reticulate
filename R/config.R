@@ -1182,13 +1182,13 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
                 arch <- NA
               }
             } else { # type == "PythonCore"
-              # python.org installers write the architecture suffix in lowercase
-              # (`3.14-arm64`). Other spellings get the warning below.
-              matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64|arm64))?$", version)
+              # PEP 514 tags are case-insensitive.
+              matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64|arm64))?$", version,
+                                 ignore.case = TRUE)
               matches <- regmatches(version, matches)[[1]]
               if (length(matches) == 4) {
                 version <- paste(matches[[2]], matches[[3]], sep = ".")
-                arch <- matches[[4]]
+                arch <- tolower(matches[[4]])
                 if (!nzchar(arch)) {
                   if (numeric_version(version) >= "3.0")
                     arch <- "64"

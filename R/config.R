@@ -1271,15 +1271,16 @@ is_incompatible_arch <- function(config) {
   is_windows() && !identical(windows_python_platform(), config$platform)
 }
 
-# The same check for a Python that has not been probed yet. It asks only for
-# the platform, because python_config() also activates a Conda environment.
-# A Python that cannot answer cannot be loaded either.
+# The same check for a Python that has not been probed yet. It asks the config
+# script only for the platform, without the environment activation and site
+# startup that python_config() involves. A Python that cannot answer cannot be
+# loaded either.
 python_is_incompatible_arch <- function(python) {
   if (!is_windows())
     return(FALSE)
-  script <- system.file("config/get_platform.py", package = "reticulate")
+  script <- system.file("config/config.py", package = "reticulate")
   platform <- tryCatch(
-    suppressWarnings(system2(python, c("-E", shQuote(script)),
+    suppressWarnings(system2(python, c("-E", "-S", shQuote(script), "--platform"),
                              stdout = TRUE, stderr = FALSE)),
     error = function(e) NULL
   )

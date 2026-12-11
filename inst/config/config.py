@@ -12,6 +12,11 @@ else:
     import sysconfig
     from sysconfig import get_platform
 
+# Checking a virtualenv starter's architecture needs only the platform.
+if sys.argv[1:] == ["--platform"]:
+    sys.stdout.write(get_platform())
+    sys.exit()
+
 # The 'imp' module is deprecated since Python 3.4, and the use of
 # 'importlib' is recommended instead.
 if sys.version_info < (3, 4):

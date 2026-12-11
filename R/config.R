@@ -203,9 +203,10 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     if (!python_version$exists)
       stop("Python specified in RETICULATE_PYTHON (", reticulate_env, ") does not exist")
 
+    # An interpreter that cannot be probed is an error, like a missing one.
     python_version <- python_version$path
-    try(return(python_config(python_version, required_module,
-                             forced = "RETICULATE_PYTHON")))
+    return(python_config(python_version, required_module,
+                         forced = "RETICULATE_PYTHON"))
 
   }
 
@@ -351,6 +352,8 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   #   - which python is found should be predictable.
 
   # create a list of possible python versions to bind to
+  # Known issue: only the first `python3` and `python` on the PATH are candidates.
+  # On Windows ARM64, an x64 `python.exe` hides a native one later on the PATH.
   python_versions <- unique(c(
     Sys.which("python3"),
     Sys.which("python")
@@ -401,7 +404,7 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   }
 
   # scan until we find a version of python that meets our qualifying conditions
-  valid_python_versions <- c()
+  first_compatible <- first_with_numpy <- NULL
   for (python_version in python_versions) {
 
     # get the config
@@ -411,22 +414,26 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     if(inherits(config, "try-error"))
       next
 
-    # if we have a required module ensure it's satisfied.
-    # also check architecture (can be an issue on windows)
+    if (is_incompatible_arch(config))
+      next
+    first_compatible <- first_compatible %||% config
+
+    if (is.null(config$numpy) || config$numpy$version < "1.6")
+      next
+    first_with_numpy <- first_with_numpy %||% config
+
     has_python_gte_36 <- as.numeric_version(config$version) >= "3.6"
-    has_compatible_arch <- !is_incompatible_arch(config)
-    has_preferred_numpy <- !is.null(config$numpy) && config$numpy$version >= "1.6"
-    if (has_compatible_arch && has_preferred_numpy)
-      append(valid_python_versions) <- python_version
     has_required_module <- is.null(config$required_module) || !is.null(config$required_module_path)
-    if (has_python_gte_36 && has_compatible_arch && has_preferred_numpy && has_required_module)
+    if (has_python_gte_36 && has_required_module)
       return(config)
   }
 
-  # no preferred found, return first with valid config if we have it or NULL
-  if (length(valid_python_versions) > 0)
-    try(return(python_config(valid_python_versions[[1]], required_module, python_versions)))
-  else if (length(python_versions) > 0)
+  fallback <- first_with_numpy %||% first_compatible
+  if (!is.null(fallback))
+    return(fallback)
+
+  # Let initialization report why the first candidate cannot be used.
+  if (length(python_versions) > 0)
     try(return(python_config(python_versions[[1]], required_module, python_versions)))
   else
     return(NULL)
@@ -947,6 +954,7 @@ python_config <- function(python,
     version_string       = version_string,
     version              = as.package_version(version),
     architecture         = architecture,
+    platform             = config$Platform,
     anaconda             = anaconda,
     conda                = config$IsConda,
     numpy                = numpy,
@@ -1177,11 +1185,13 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
                 arch <- NA
               }
             } else { # type == "PythonCore"
-              matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64))?$", version)
+              # PEP 514 tags are case-insensitive.
+              matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64|arm64))?$", version,
+                                 ignore.case = TRUE)
               matches <- regmatches(version, matches)[[1]]
               if (length(matches) == 4) {
                 version <- paste(matches[[2]], matches[[3]], sep = ".")
-                arch <- matches[[4]]
+                arch <- tolower(matches[[4]])
                 if (!nzchar(arch)) {
                   if (numeric_version(version) >= "3.0")
                     arch <- "64"
@@ -1246,24 +1256,35 @@ python_arch <- function(python) {
 
 }
 
-# convert R arch to python arch
-current_python_arch <- function() {
-  if (.Platform$r_arch == "i386")
-    "32bit"
-  else if (.Platform$r_arch == "x64")
-    "64bit"
-  else
-    "Unknown"
+# Windows targets from sysconfig.get_platform(), keyed by R's build architecture.
+windows_python_platform <- function() {
+  switch(R.version$arch,
+         i386    = "win32",
+         x86_64  = "win-amd64",
+         aarch64 = "win-arm64",
+         stop("Unsupported Windows R architecture: ", R.version$arch))
 }
 
 
 # check for compatible architecture
 is_incompatible_arch <- function(config) {
-  if (is_windows()) {
-    !identical(current_python_arch(),config$architecture)
-  } else {
-    FALSE
-  }
+  is_windows() && !identical(windows_python_platform(), config$platform)
+}
+
+# The same check for a Python that has not been probed yet. It asks the config
+# script only for the platform, without the environment activation and site
+# startup that python_config() involves. A Python that cannot answer cannot be
+# loaded either.
+python_is_incompatible_arch <- function(python) {
+  if (!is_windows())
+    return(FALSE)
+  script <- system.file("config/config.py", package = "reticulate")
+  platform <- tryCatch(
+    suppressWarnings(system2(python, c("-E", "-S", shQuote(script), "--platform"),
+                             stdout = TRUE, stderr = FALSE)),
+    error = function(e) NULL
+  )
+  !identical(platform, windows_python_platform())
 }
 
 
@@ -1275,6 +1296,8 @@ py_session_initialized_binary <- function() {
   # check environment variable
   py_session <- Sys.getenv("PYTHON_SESSION_INITIALIZED", unset = NA)
   if (!is.na(py_session)) {
+    # Known issue: splitting on ":" also splits a Windows drive letter, so a
+    # value like `sys.executable=C:\...` fails below with a subscript error.
     py_session <- strsplit(py_session, ":", fixed = TRUE)[[1]]
     py_session <- strsplit(py_session, "=", fixed = TRUE)
     keys <- character()

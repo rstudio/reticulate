@@ -1,0 +1,12 @@
+docutils
+pandas
+pyarrow ; sys_platform != "win32" or platform_machine != "ARM64"
+scipy
+matplotlib
+ipython
+tabulate
+plotly
+psutil
+kaleido
+wrapt
+altair

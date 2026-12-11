@@ -147,6 +147,27 @@ test_that("virtualenv_starter rejects explicitly requested free-threaded Python"
   expect_null(virtualenv_starter(candidates[[1L]]))
 })
 
+test_that("virtualenv_starter rejects an explicitly requested Python that cannot run", {
+  # Only Windows starters are run to check their architecture.
+  skip_if_not(is_windows())
+
+  python <- file.path(withr::local_tempdir(), "python.exe")
+  file.create(python)
+  expect_null(suppressWarnings(virtualenv_starter(python)))
+})
+
+test_that("virtualenv_starter ignores Python modules in the working directory", {
+  skip_if_no_python()
+
+  withr::local_dir(withr::local_tempdir())
+  starter <- virtualenv_starter()
+  if (is.null(starter))
+    skip("No virtualenv starters found")
+
+  writeLines("raise ImportError('shadowed')", "sysconfig.py")
+  expect_identical(virtualenv_starter(), starter)
+})
+
 test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   skip_if_no_python()
 
@@ -157,6 +178,8 @@ test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
     skip("No python interpreter available for testing")
   if (python_is_free_threaded_via_vv(python))
     skip("Python interpreter is a free-threaded build")
+  if (python_is_incompatible_arch(python))
+    skip("Python interpreter was built for a different architecture than R")
 
   python <- normalizePath(python, winslash = "/", mustWork = TRUE)
   if (is_windows() && is_windows_app_store_python(python))

@@ -9,7 +9,8 @@
 #'
 #' Virtual environments are created from another "starter" or "seed" Python
 #' already installed on the system. Suitable Pythons installed on the system are
-#' found by `virtualenv_starter()`.
+#' found by `virtualenv_starter()`. On Windows, a Python built for a different
+#' architecture than R is not suitable, because R cannot load it.
 #'
 #' @param envname The name of, or path to, a Python virtual environment. If this
 #'   name contains any slashes, the name will be interpreted as a path; if the
@@ -111,6 +112,10 @@ virtualenv_create <- function(
   name <- if (is.null(envname)) path else envname
 
   # check and see if we already have a virtual environment
+  # Known issue: with `force = TRUE`, the existing environment is removed
+  # before the starter is checked, so an unsuitable starter leaves no
+  # environment behind. Checking first is not a simple reorder: on Windows,
+  # the starter search could then select the environment's own Python.
   if (virtualenv_exists(path)) {
     if(force) {
       virtualenv_remove(envname = envname, confirm = FALSE)
@@ -505,7 +510,7 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
      is_string(version) &&
      file.exists(version) &&
      grepl("^python[0-9.]*(\\.exe)?$", basename(version))) {
-    if (python_is_free_threaded(version))
+    if (python_is_free_threaded(version) || python_is_incompatible_arch(version))
       return(NULL)
     return(version)
   }
@@ -583,6 +588,9 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     df <- df[!is.na(df$version), ]
     is_free_threaded <- vapply(df$path, python_is_free_threaded, logical(1))
     df <- df[!is_free_threaded, ]
+    # R can only load a Python built for its own architecture.
+    is_incompatible <- vapply(df$path, python_is_incompatible_arch, logical(1))
+    df <- df[!is_incompatible, ]
     df <- df[order(df$version, decreasing = TRUE), ]
 
     df <- rbind(starters, df, stringsAsFactors = FALSE)
@@ -794,10 +802,11 @@ can_be_virtualenv_starter <- function(python) {
   if (!python_has_modules(python, modules))
     return(FALSE)
 
-  # check if python was built with `--enable-shared`, to make sure
-  # we don't bootstrap a venv that reticulate can't bind to
+  # check if python was built with `--enable-shared` and for this R's
+  # architecture, to make sure we don't bootstrap a venv that reticulate
+  # can't bind to
   config <- python_config(python, modules)
-  if (is.null(config$libpython))
+  if (is.null(config$libpython) || is_incompatible_arch(config))
     return(FALSE)
 
   TRUE

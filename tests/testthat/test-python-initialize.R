@@ -1,5 +1,14 @@
 context("py_initialize")
 
+# When Python fails to initialize, the package's test_that() skips before
+# entering testthat, which ends the file. Keep this test first so it still runs.
+testthat::test_that("Python initializes with the same pointer width as R", {
+  testthat::skip_if_not(nzchar(Sys.getenv("RETICULATE_PYTHON")),
+                        "requires an explicitly configured interpreter")
+  size <- py_eval("__import__('struct').calcsize('P')")
+  expect_identical(size, .Machine$sizeof.pointer)
+})
+
 test_that("Python 2 is rejected before initialization changes the environment", {
   result <- callr::r(function() {
     testthat::local_mocked_bindings(
@@ -19,6 +28,15 @@ test_that("Python 2 is rejected before initialization changes the environment", 
   expect_identical(result$error, "Python 3 or newer is required; found Python 2.7.")
   expect_false(result$initialized)
   expect_identical(result$after, result$before)
+})
+
+test_that("an unusable RETICULATE_PYTHON is an error", {
+  python <- file.path(withr::local_tempdir(), "unusable-python.exe")
+  file.create(python)
+  # An R session hosted by Python uses that Python and reads no variables.
+  testthat::local_mocked_bindings(main_process_python_info = function() NULL)
+  withr::local_envvar(RETICULATE_PYTHON = python, PYTHON_SESSION_INITIALIZED = NA)
+  expect_error(suppressWarnings(py_discover_config()), "unusable-python.exe", fixed = TRUE)
 })
 
 test_that("sys.executable points to the correct python", {

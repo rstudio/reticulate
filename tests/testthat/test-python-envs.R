@@ -178,6 +178,8 @@ test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
     skip("No python interpreter available for testing")
   if (python_is_free_threaded_via_vv(python))
     skip("Python interpreter is a free-threaded build")
+  if (python_is_incompatible_arch(python))
+    skip("Python interpreter was built for a different architecture than R")
 
   python <- normalizePath(python, winslash = "/", mustWork = TRUE)
   if (is_windows() && is_windows_app_store_python(python))

@@ -35,9 +35,11 @@ r_session <- function(exprs, echo = TRUE, color = FALSE,
   writeLines(exprs, file <- tempfile(fileext = ".R"))
   on.exit(unlink(file), add = TRUE)
 
+  # `--vanilla` keeps R startup files out of the child: a `.Renviron` would set
+  # variables again after they are cleared above.
   result <- suppressWarnings(system2(
     R.home("bin/R"),
-    c("--quiet", "--no-save", "--no-restore", "--no-echo", "-f", file),
+    c("--quiet", "--vanilla", "--no-echo", "-f", file),
     stdout = TRUE, stderr = TRUE
   ))
   class(result) <- "r_session_record"

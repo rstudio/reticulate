@@ -8,6 +8,7 @@ r_session <- function(exprs, echo = TRUE, color = FALSE,
   withr::local_envvar(c(
     "VIRTUAL_ENV" = NA,
     "RETICULATE_PYTHON" = if (force_managed_python) "managed" else NA,
+    "RETICULATE_PYTHON_ENV" = NA,
     "VIRTUAL_ENV_PROMPT" = NA,
     "RUST_LOG" = NA,
     "PYTHONPATH" = NA,

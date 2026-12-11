@@ -8,6 +8,16 @@ test_windows_arm64 <- function(x64, arm64) {
                  "RETICULATE_PYTHON_FALLBACK", "VIRTUAL_ENV"))
   Sys.setenv(RETICULATE_USE_MANAGED_VENV = "no", RETICULATE_VIRTUALENV_ROOT = tempdir())
 
+  # Virtualenv starters are limited to interpreters this R can load. Both
+  # fixtures are in the runner's tool cache, which is searched for starters.
+  starters <- dirname(normalizePath(reticulate::virtualenv_starter(all = TRUE)$path))
+  stopifnot(dirname(normalizePath(arm64)) %in% starters,
+            !dirname(normalizePath(x64)) %in% starters,
+            is.null(reticulate::virtualenv_starter(x64)),
+            normalizePath(reticulate::virtualenv_starter(arm64)) == normalizePath(arm64))
+  error <- tryCatch(reticulate::virtualenv_create("x64-starter", python = x64), error = conditionMessage)
+  stopifnot(is.character(error), grepl("Suitable Python installation", error))
+
   # With only x64 Python on PATH, discover ARM64 Python from the registry.
   config <- withr::with_path(dirname(x64), action = "replace",
                             reticulate::py_discover_config())

@@ -133,6 +133,3 @@ jobs:
         env:
           RETICULATE_TEST_PYTHON_X64: ${{ steps.x64.outputs.python-path }}
           RETICULATE_TEST_PYTHON_ARM64: ${{ steps.python.outputs.python-path }}
-          # virtualenv_starter() would otherwise select the x64 fixture from the
-          # tool cache whenever it is newer than the native Python.
-          RETICULATE_VIRTUALENV_STARTER: ${{ matrix.config.os == 'windows-11-arm' && steps.python.outputs.python-path || '' }}

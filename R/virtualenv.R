@@ -587,6 +587,9 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     df <- df[!is.na(df$version), ]
     is_free_threaded <- vapply(df$path, python_is_free_threaded, logical(1))
     df <- df[!is_free_threaded, ]
+    # R can only load a Python built for its own architecture.
+    is_incompatible <- vapply(df$path, python_is_incompatible_arch, logical(1))
+    df <- df[!is_incompatible, ]
     df <- df[order(df$version, decreasing = TRUE), ]
 
     df <- rbind(starters, df, stringsAsFactors = FALSE)
@@ -594,9 +597,6 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     if(is_windows()) {
       # on windows, removed dups of the same python in the same directory,
       # like 'python.exe', 'python3.exe' 'python3.11.exe'
-      # Known issue: this assumes one installation per directory. A directory
-      # of launchers for several installations contributes only its newest
-      # one, even if the version or architecture filter later rejects it.
       df <- df[!duplicated(dirname(df$path)), ]
     }
     rownames(df) <- NULL
@@ -713,15 +713,12 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     starters <- starters[!is_windows_app_store_python(starters$path), ]
   }
 
-  # R can only load a Python built for its own architecture. The check runs
-  # each interpreter, so stop at the first match unless all are requested.
-  compatible <- function(python) !python_is_incompatible_arch(python)
-  if (!all)
-    return(Find(compatible, starters$path))
-
-  starters <- starters[vapply(starters$path, compatible, logical(1)), ]
-  rownames(starters) <- NULL
-  starters
+  if (all)
+    starters
+  else if (nrow(starters))
+    starters$path[[1L]]
+  else
+    NULL
 
 }
 

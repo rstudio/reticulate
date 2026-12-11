@@ -42,9 +42,10 @@ test_that("Adding packages after Python init works; conflicting versions error",
 
   # Warm each environment used by the child so uv's install progress stays out
   # of the transcript. Late additions prepend new requirements to the manifest.
-  uv_get_or_create_env("numpy", python_version = NULL)
-  uv_get_or_create_env(c("pandas", "numpy"), python_version = NULL)
-  uv_get_or_create_env(c("requests", "pandas", "numpy"), python_version = NULL)
+  # The child starts with no Python version or `exclude_newer` requirement, so
+  # neither is inherited from this session.
+  for (packages in list("numpy", c("pandas", "numpy"), c("requests", "pandas", "numpy")))
+    uv_get_or_create_env(packages, python_version = NULL, exclude_newer = NULL)
 
   expect_snapshot2(r_session({
     library(reticulate)

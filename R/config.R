@@ -203,6 +203,8 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     if (!python_version$exists)
       stop("Python specified in RETICULATE_PYTHON (", reticulate_env, ") does not exist")
 
+    # Known issue: if this interpreter exists but cannot be probed, discovery
+    # continues with the selectors below instead of stopping here.
     python_version <- python_version$path
     try(return(python_config(python_version, required_module,
                              forced = "RETICULATE_PYTHON")))

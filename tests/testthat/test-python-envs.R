@@ -65,6 +65,16 @@ test_that("virtualenv utility functions work as expected", {
 
 })
 
+test_that("virtualenv_create(force = TRUE) keeps the environment when the starter is unsuitable", {
+  envdir <- withr::local_tempdir()
+  file.create(file.path(envdir, "pyvenv.cfg"))
+  python <- file.path(withr::local_tempdir(), "no-such-python")
+
+  expect_error(virtualenv_create(envdir, python = python, force = TRUE),
+               "Suitable Python installation")
+  expect_true(virtualenv_exists(envdir))
+})
+
 test_that("py_list_packages() works for virtualenv-created environments when uv is installed", {
   skip_if_no_test_environments()
   skip_if(is.null(uv_binary(bootstrap_install = FALSE)), "uv not installed")

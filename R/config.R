@@ -1277,6 +1277,8 @@ py_session_initialized_binary <- function() {
   # check environment variable
   py_session <- Sys.getenv("PYTHON_SESSION_INITIALIZED", unset = NA)
   if (!is.na(py_session)) {
+    # Known issue: splitting on ":" also splits a Windows drive letter, so a
+    # value like `sys.executable=C:\...` fails below with a subscript error.
     py_session <- strsplit(py_session, ":", fixed = TRUE)[[1]]
     py_session <- strsplit(py_session, "=", fixed = TRUE)
     keys <- character()

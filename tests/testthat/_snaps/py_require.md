@@ -32,15 +32,7 @@
 # Adding packages after Python init works; conflicting versions error
 
     Code
-      r_session({
-        library(reticulate)
-        py_require("numpy")
-        import("sys")
-        py_require("pandas")
-        import("pandas")
-        py_require(c("numpy", "requests"))
-        try(py_require("numpy>2"))
-      })
+      session()
     Output
       > library(reticulate)
       > py_require("numpy")

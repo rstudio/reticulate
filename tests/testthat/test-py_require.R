@@ -40,14 +40,7 @@ test_that("Error requesting conflicting package versions", {
 test_that("Adding packages after Python init works; conflicting versions error", {
   local_edition(3)
 
-  # Warm each environment used by the child so uv's install progress stays out
-  # of the transcript. Late additions prepend new requirements to the manifest.
-  # The child starts with no Python version or `exclude_newer` requirement, so
-  # neither is inherited from this session.
-  for (packages in list("numpy", c("pandas", "numpy"), c("requests", "pandas", "numpy")))
-    uv_get_or_create_env(packages, python_version = NULL, exclude_newer = NULL)
-
-  expect_snapshot2(r_session({
+  session <- function() r_session({
     library(reticulate)
     py_require("numpy")
     import("sys") # force Python to initialize
@@ -61,7 +54,13 @@ test_that("Adding packages after Python init works; conflicting versions error",
 
     # error: adding a conflicting version of an already-required package
     try(py_require("numpy>2"))
-  }))
+  })
+
+  # Run the session once before recording it, so uv's install progress stays
+  # out of the transcript. The first run creates exactly the environments the
+  # recorded run uses, whatever Python requirements the child resolves.
+  session()
+  expect_snapshot2(session())
 })
 
 test_that("late py_require() updates child process executables", {

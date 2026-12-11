@@ -286,13 +286,13 @@ test_that("py_require() warns missing packages in a virtual env", {
   # Known issue: embedding a Python 3.15 virtual environment makes CPython print
   # "Could not find the platform standard library directory!" at startup, and
   # that line lands in this transcript. The fix is tracked in #1960; until it
-  # lands, create the environment from an older Python.
+  # lands, create the environment from an older Python 3.
   #
   # The first matching starter is used as is, like the default starter in every
   # other `virtualenv_create()` call in this suite. A starter that cannot create
   # a virtual environment (e.g. one without pip) is a broken test machine, and
   # the resulting error is intended: no search for another starter.
-  starter <- virtualenv_starter("<3.15")
+  starter <- virtualenv_starter(">=3,<3.15")
   skip_if(
     is.null(starter),
     "Embedding a Python 3.15 virtualenv prints a startup warning (#1960)"

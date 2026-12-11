@@ -295,9 +295,11 @@ test_that("py_require() warns missing packages in a virtual env", {
   expect_snapshot2(
     do.call(r_session, list(force_managed_python = FALSE, exprs = expr)),
     transform = function(x) {
-      x <- transform_scrub_python_version(x)
+      # Replace the paths first: the version scrub would rewrite a path that
+      # contains a version-like component, and the paths would no longer match.
       x <- gsub(virtualenv_python(venv), "***", x, fixed = TRUE)
-      gsub(venv, "***", x, fixed = TRUE)
+      x <- gsub(venv, "***", x, fixed = TRUE)
+      transform_scrub_python_version(x)
     }
   )
 })

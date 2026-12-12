@@ -40,11 +40,7 @@ test_that("Error requesting conflicting package versions", {
 test_that("Adding packages after Python init works; conflicting versions error", {
   local_edition(3)
 
-  # dry run to pre-cache environments and avoid download messages in snapshot
-  try(uv_get_or_create_env(c("numpy", "requests")))
-  try(uv_get_or_create_env(c("numpy", "requests", "pandas")))
-
-  expect_snapshot2(r_session({
+  session <- function() r_session({
     library(reticulate)
     py_require("numpy")
     import("sys") # force Python to initialize
@@ -58,7 +54,14 @@ test_that("Adding packages after Python init works; conflicting versions error",
 
     # error: adding a conflicting version of an already-required package
     try(py_require("numpy>2"))
-  }))
+  })
+
+  # Run the session once before recording it, so uv's install progress stays
+  # out of the transcript. The first run creates exactly the environments the
+  # recorded run uses, whatever Python requirements the child resolves.
+  warmup <- session()
+  expect_null(attr(warmup, "status"), info = paste(warmup, collapse = "\n"))
+  expect_snapshot2(session())
 })
 
 test_that("late py_require() updates child process executables", {
@@ -280,8 +283,22 @@ test_that("py_require() standard library module", {
 
 test_that("py_require() warns missing packages in a virtual env", {
   local_edition(3)
-  venv <- tempfile("venv")
-  virtualenv_create(envname = venv)
+  # Known issue: embedding a Python 3.15 virtual environment makes CPython print
+  # "Could not find the platform standard library directory!" at startup, and
+  # that line lands in this transcript. The fix is tracked in #1960; until it
+  # lands, create the environment from an older Python 3.
+  #
+  # The first matching starter is used as is, like the default starter in every
+  # other `virtualenv_create()` call in this suite. A starter that cannot create
+  # a virtual environment (e.g. one without pip) is a broken test machine, and
+  # the resulting error is intended: no search for another starter.
+  starter <- virtualenv_starter(">=3,<3.15")
+  skip_if(
+    is.null(starter),
+    "Embedding a Python 3.15 virtualenv prints a startup warning (#1960)"
+  )
+  venv <- virtualenv_create(envname = tempfile("venv (test) "), python = starter)
+  venv <- normalizePath(venv, winslash = "/")
   expr = bquote({
     library(reticulate)
     use_virtualenv(.(venv), required = TRUE)
@@ -292,9 +309,11 @@ test_that("py_require() warns missing packages in a virtual env", {
   expect_snapshot2(
     do.call(r_session, list(force_managed_python = FALSE, exprs = expr)),
     transform = function(x) {
-      x <- transform_scrub_python_version(x)
-      # scrub paths
-      gsub("[A-Za-z]:[\\\\/][^\"' ]+|/[A-Za-z0-9._/\\\\-]+", "***", x)
+      # Replace the paths first: the version scrub would rewrite a path that
+      # contains a version-like component, and the paths would no longer match.
+      x <- gsub(virtualenv_python(venv), "***", x, fixed = TRUE)
+      x <- gsub(venv, "***", x, fixed = TRUE)
+      transform_scrub_python_version(x)
     }
   )
 })

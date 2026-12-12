@@ -203,9 +203,10 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     if (!python_version$exists)
       stop("Python specified in RETICULATE_PYTHON (", reticulate_env, ") does not exist")
 
+    # An interpreter that cannot be probed is an error, like a missing one.
     python_version <- python_version$path
-    try(return(python_config(python_version, required_module,
-                             forced = "RETICULATE_PYTHON")))
+    return(python_config(python_version, required_module,
+                         forced = "RETICULATE_PYTHON"))
 
   }
 
@@ -270,41 +271,45 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     }
   }
 
-  # look for any environment names supplied in a call like:
-  #  import("bar", delayed = list(environment = "r-barlyr"))
+  # Package hints and conventional r-* environments can come from another
+  # build of R. Skip those we cannot load. Explicit selections above and
+  # RETICULATE_PYTHON_FALLBACK still report mismatches at initialization.
+  optional_config <- function(python, forced = NULL) {
+    config <- tryCatch(
+      python_config(python, required_module, forced = forced),
+      error = function(e) NULL
+    )
+    if (!is.null(config) && !is_incompatible_arch(config))
+      config
+  }
+
+  # Environment names supplied by import("bar", delay_load = list(environment = ...)).
   for (envname in c(use_environment, .globals$delay_load_imports$environment)) {
     if (is.na(envname))
       next
-    python <- tryCatch(py_resolve(envname), error = identity)
-    if (!inherits(python, "error"))
-      try(return(python_config(
-        python, required_module,
-        forced = sprintf('import("%s")', required_module)
-      )))
+    config <- optional_config(py_resolve(envname), sprintf('import("%s")', required_module))
+    if (!is.null(config))
+      return(config)
   }
 
   # check for `use_python(required = FALSE)`. This should rarely be triggered
   # any more by users, since the default value for `required` changed from FALSE to TRUE.
   # excepting if the use_*() call is within a `.onLoad()` call of a package.
-  # first call of use_*(,required = FALSE) wins
+  # The first compatible optional request wins.
   optional_requested_use_pythons <- reticulate_python_versions()
   for (python in optional_requested_use_pythons) {
-    try(return(python_config(
-      python, required_module,
-      forced = "use_python(, required = FALSE)"
-      )))
+    config <- optional_config(python, "use_python(, required = FALSE)")
+    if (!is.null(config))
+      return(config)
   }
 
   # look in virtual environments that have a required module derived name,
   # e.g., given a call to import("bar"), look for an environment named "r-bar"
   for (module in c(required_module, .globals$delay_load_imports$module)) {
     envname <- paste0("r-", module)
-    python <- tryCatch(py_resolve(envname), error = identity)
-    if (!inherits(python, "error"))
-      try(return(python_config(
-        python, required_module,
-        forced = sprintf('import("%s")', required_module)
-      )))
+    config <- optional_config(py_resolve(envname), sprintf('import("%s")', required_module))
+    if (!is.null(config))
+      return(config)
   }
 
   # if RETICULATE_PYTHON_FALLBACK is specified then use it
@@ -318,10 +323,10 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
                              forced = "RETICULATE_PYTHON_FALLBACK")))
   }
 
-  # Look for a "r-reticulate" venv or condaenv. if found, use that.
-  python <- tryCatch(py_resolve("r-reticulate", type = "virtualenv"), error = identity)
-  if (!inherits(python, "error"))
-    try(return(python_config(python, required_module)))
+  # Look for an r-reticulate virtual environment.
+  config <- optional_config(py_resolve("r-reticulate", type = "virtualenv"))
+  if (!is.null(config))
+    return(config)
 
   ## At this point, the user, (and package authors on behalf of the user), has
   ## expressed no preference for any particular python installation, or the
@@ -352,34 +357,20 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
 
   # create a list of possible python versions to bind to
   python_versions <- unique(c(
-    Sys.which("python3"),
-    Sys.which("python")
+    python_on_path("python3"),
+    python_on_path("python")
   ))
+  python_versions <- python_versions[file.exists(python_versions)]
 
   windows_registry_python <- character()
   if (is_windows()) {
-    append(python_versions) <- windows_registry_python <-
-      local({
-        df <- py_versions_windows()
+    df <- py_versions_windows()
+    if (nrow(df)) {
+      windows_registry_python <- windows_python_candidates(
         df$executable_path[df$type == "PythonCore"]
-      })
-  }
-
-  # filter locations by existence
-  if (length(python_versions) > 0)
-    python_versions <- python_versions[file.exists(python_versions)]
-
-  if (is_windows()) {
-    # remove 'fake' / inaccessible python executables
-    # https://github.com/rstudio/reticulate/issues/534
-    info <- suppressWarnings(file.info(python_versions))
-    size <- ifelse(is.na(info$size), 0, info$size)
-    python_versions <- python_versions[size != 0]
-
-
-    # We should not automatically discover windows app store python
-    python_versions <-
-      python_versions[!is_windows_app_store_python(python_versions)]
+      )
+      append(python_versions) <- windows_registry_python
+    }
 
     # remove msys2 / cygwin python executables.
     # path translation going to and from msys2 currently not implemented.
@@ -396,8 +387,7 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     }
     python_sys_platforms <- vapply(python_versions, get_platform, "")
 
-    python_versions <- python_versions[python_sys_platforms != ""]
-    python_versions <- python_versions[python_sys_platforms != "cygwin"]
+    python_versions <- python_versions[!python_sys_platforms %in% c("", "cygwin")]
   }
 
   # scan until we find a version of python that meets our qualifying conditions
@@ -434,6 +424,30 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     try(return(python_config(python_versions[[1]], required_module, python_versions)))
   else
     return(NULL)
+}
+
+python_on_path <- function(name) {
+  first <- Sys.which(name)
+  if (!is_windows() || !nzchar(first))
+    return(first)
+
+  # An emulated x64 python.exe can hide an ARM64 python.exe later on PATH.
+  # Keep the first compatible match for each command, just as Sys.which()
+  # would on a machine with only one architecture.
+  dirs <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1L]]
+  paths <- c(first, file.path(dirs[nzchar(dirs)], paste0(name, ".exe")))
+  paths <- unique(canonical_path(windows_python_candidates(paths)))
+  if (length(paths) <= 1L)
+    return(paths)
+
+  # Keep the first candidate for the initialization error if none match.
+  Find(Negate(python_is_incompatible_arch), paths, nomatch = paths[[1L]])
+}
+
+windows_python_candidates <- function(paths) {
+  # Exclude inaccessible files and zero-length app aliases before probing (#534).
+  paths <- paths[which(suppressWarnings(file.size(paths)) > 0)]
+  paths[!is_windows_app_store_python(paths)]
 }
 
 python_config_ephemeral_uv_venv <- function(required_module) {
@@ -1183,11 +1197,13 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
                 arch <- NA
               }
             } else { # type == "PythonCore"
-              matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64|arm64))?$", version)
+              # PEP 514 tags are case-insensitive.
+              matches <- regexec("^(\\d+)\\.(\\d+)(?:-(32|64|arm64))?$", version,
+                                 ignore.case = TRUE)
               matches <- regmatches(version, matches)[[1]]
               if (length(matches) == 4) {
                 version <- paste(matches[[2]], matches[[3]], sep = ".")
-                arch <- matches[[4]]
+                arch <- tolower(matches[[4]])
                 if (!nzchar(arch)) {
                   if (numeric_version(version) >= "3.0")
                     arch <- "64"
@@ -1267,6 +1283,22 @@ is_incompatible_arch <- function(config) {
   is_windows() && !identical(windows_python_platform(), config$platform)
 }
 
+# The same check for a Python that has not been probed yet. It asks the config
+# script only for the platform, without the environment activation and site
+# startup that python_config() involves. A Python that cannot answer cannot be
+# loaded either.
+python_is_incompatible_arch <- function(python) {
+  if (!is_windows())
+    return(FALSE)
+  script <- system.file("config/config.py", package = "reticulate")
+  platform <- tryCatch(
+    suppressWarnings(system2(python, c("-E", "-S", shQuote(script), "--platform"),
+                             stdout = TRUE, stderr = FALSE)),
+    error = function(e) NULL
+  )
+  !identical(platform, windows_python_platform())
+}
+
 
 py_session_initialized_binary <- function() {
 
@@ -1276,6 +1308,8 @@ py_session_initialized_binary <- function() {
   # check environment variable
   py_session <- Sys.getenv("PYTHON_SESSION_INITIALIZED", unset = NA)
   if (!is.na(py_session)) {
+    # Known issue: splitting on ":" also splits a Windows drive letter, so a
+    # value like `sys.executable=C:\...` fails below with a subscript error.
     py_session <- strsplit(py_session, ":", fixed = TRUE)[[1]]
     py_session <- strsplit(py_session, "=", fixed = TRUE)
     keys <- character()

@@ -32,15 +32,7 @@
 # Adding packages after Python init works; conflicting versions error
 
     Code
-      r_session({
-        library(reticulate)
-        py_require("numpy")
-        import("sys")
-        py_require("pandas")
-        import("pandas")
-        py_require(c("numpy", "requests"))
-        try(py_require("numpy>2"))
-      })
+      session()
     Output
       > library(reticulate)
       > py_require("numpy")
@@ -191,12 +183,12 @@
       > py_require(python_version = ">=3.10")
       > py_require(python_version = "<3.10")
       > uv_get_or_create_env()
-      Error in resolve_python_version(constraints = python_version, uv = uv) : 
+      Error in select_python_version(python_version, pythons$version) : 
         Requested Python version constraints could not be satisfied.
         constraints: ">=3.10,<3.10"
       Hint: Call `py_require(python_version = <string>, action = "set")` to replace constraints.
       Available Python versions found: 3.11.xx ....
-      Calls: uv_get_or_create_env -> resolve_python_version
+      Calls: uv_get_or_create_env -> select_python_version
       Execution halted
       ------- session end -------
       success: false

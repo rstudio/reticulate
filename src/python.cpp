@@ -380,11 +380,13 @@ int narrow_array_typenum(int typenum) {
   case NPY_INT:
     typenum = NPY_INT;
     break;
+  case NPY_LONG:
+    typenum = sizeof(long) == sizeof(int) ? NPY_INT : NPY_DOUBLE;
+    break;
     // double
   case NPY_UINT:
   case NPY_ULONG:
   case NPY_ULONGLONG:
-  case NPY_LONG:
   case NPY_LONGLONG:
   case NPY_HALF:
   case NPY_FLOAT:

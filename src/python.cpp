@@ -1303,7 +1303,7 @@ RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
   if (metadata.is_null())
     throw PythonException(py_fetch_error());
   std::string unit = as_std_string(PyTuple_GetItem(metadata, 0));
-  double multiplier = PyLong_AsLong(PyTuple_GetItem(metadata, 1));
+  int64_t multiplier = PyLong_AsLong(PyTuple_GetItem(metadata, 1));
   if (PyErr_Occurred())
     throw PythonException(py_fetch_error());
 
@@ -1329,7 +1329,16 @@ RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
     {"ps", {1, 1e12}}, {"fs", {1, 1e15}}, {"as", {1, 1e18}}
   };
   Scale scale = scales.at(unit);
-  scale.seconds *= multiplier;
+  // Reduce the ratio before scaling large counts so equivalent dtypes
+  // (e.g. 1000ps and ns) round identically.
+  int64_t gcd = static_cast<int64_t>(scale.units);
+  for (int64_t n = multiplier; n != 0; ) {
+    int64_t remainder = gcd % n;
+    gcd = n;
+    n = remainder;
+  }
+  scale.seconds *= multiplier / gcd;
+  scale.units /= gcd;
   if (type == TemporalType::Date)
     scale.units *= 86400;  // R dates count days since the Unix epoch.
 

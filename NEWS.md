@@ -1,13 +1,15 @@
 # reticulate (development version)
 
 - `py_to_r()` converts pandas timedelta columns to `difftime` and preserves
-  period values as Python objects in list columns. Temporal missing values
-  become `NA`; unrelated conversion errors are reported. NumPy datetime
-  conversion preserves dates outside the nanosecond range, including year 2500.
+  period values as Python objects in list columns. Arrow dates convert to
+  `Date` and Arrow timestamps to `POSIXct` in both columns and standalone
+  Series. Missing temporal values become `NA`. Unrelated conversion errors
+  are reported. NumPy datetime conversion preserves dates outside the
+  nanosecond range, including year 2500.
 
-- Converting a pandas data frame with missing or duplicated index labels keeps
-  the default R row names and warns. The original index remains available in
-  the `pandas.index` attribute.
+- When converting a pandas index to R row names, `py_to_r()` warns and keeps
+  the default row names if any labels are missing or become duplicates.
+  The original index remains available in the `pandas.index` attribute.
 
 - Native R on Windows ARM64 can now use ARM64 Python. Discovery finds ARM64
   installations in the Windows registry and on `PATH`, even when an x64

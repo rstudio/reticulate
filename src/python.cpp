@@ -1290,7 +1290,10 @@ PyObject* numpy () {
   STATIC_MODULE("numpy")
 }
 
-RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims, bool as_date = false) {
+enum class TemporalType { Timestamp, Date, Duration };
+
+RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
+                            TemporalType type = TemporalType::Timestamp) {
   requireNumPy();
   PyObjectPtr dtype(PyObject_GetAttrString(x, "dtype"));
   if (dtype.is_null())
@@ -1326,7 +1329,7 @@ RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims, bool as_date
   };
   Scale scale = scales.at(unit);
   scale.seconds *= multiplier;
-  if (as_date)
+  if (type == TemporalType::Date)
     scale.units *= 86400;  // R dates count days since the Unix epoch.
 
   // Keep the integer counts until NaT has been identified. Converting them
@@ -1345,10 +1348,14 @@ RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims, bool as_date
     result[i] = data[i] == INT64_MIN ? NA_REAL : data[i] * scale.seconds / scale.units;
   if (dims.size())
     result.attr("dim") = dims;
-  if (as_date)
+  if (type == TemporalType::Date) {
     result.attr("class") = "Date";
-  else
+  } else if (type == TemporalType::Duration) {
+    result.attr("class") = "difftime";
+    result.attr("units") = "secs";
+  } else {
     result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
+  }
   return result;
 }
 
@@ -1697,7 +1704,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     // determine the target type of the array
     int og_typenum = PyArray_TYPE(array);
     if (og_typenum == NPY_DATETIME)
-      return numpy_datetime_to_r(x, dimsVector);
+      return numpy_temporal_to_r(x, dimsVector);
     int typenum = narrow_array_typenum(og_typenum);
     if (typenum == -1) {
       simple = false;
@@ -1878,7 +1885,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     PyArray_DescrPtr descrPtr(PyArray_DescrFromScalar(x));
     int og_typenum = descrPtr.get()->type_num;
     if (og_typenum == NPY_DATETIME)
-      return numpy_datetime_to_r(x, IntegerVector());
+      return numpy_temporal_to_r(x, IntegerVector());
     int typenum = narrow_array_typenum(og_typenum);
     if (typenum == -1) {
       simple = false;
@@ -4140,35 +4147,33 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     if (datetime.is_null())
       throw PythonException(py_fetch_error());
 
-    if (kind == "M" && py_has_attr(dtype, "pyarrow_dtype")) {
-      // Arrow exposes dates and timestamps as datetime64 arrays in their
-      // original units. Scalar timestamp() would round away nanoseconds.
+    if (py_has_attr(dtype, "pyarrow_dtype")) {
+      // Arrow exposes temporal arrays in their original units. Iterating
+      // scalars can round timestamps or overflow long durations.
       PyObjectPtr values(get_attr(series, "array"));
       PyObjectPtr arrow(PyObject_CallMethod(values, "__arrow_array__", NULL));
       if (arrow.is_null())
         throw PythonException(py_fetch_error());
-      PyObjectPtr dates(PyObject_CallMethod(arrow, "to_numpy", NULL));
-      if (dates.is_null())
+      PyObjectPtr array(PyObject_CallMethod(arrow, "to_numpy", NULL));
+      if (array.is_null())
         throw PythonException(py_fetch_error());
+      if (kind == "m")
+        return numpy_temporal_to_r(array, IntegerVector(), TemporalType::Duration);
+
       PyObjectPtr scalar_type(get_attr(dtype, "type"));
       PyObjectPtr date_type(get_attr(datetime, "date"));
-      bool as_date = scalar_type.get() == date_type.get();
-      return numpy_datetime_to_r(dates, IntegerVector(), as_date);
+      TemporalType type = scalar_type.get() == date_type.get() ?
+        TemporalType::Date : TemporalType::Timestamp;
+      return numpy_temporal_to_r(array, IntegerVector(), type);
+    }
+
+    if (kind == "m") {
+      PyObjectPtr values(get_attr(series, "values"));
+      return numpy_temporal_to_r(values, IntegerVector(), TemporalType::Duration);
     }
 
     PyObjectPtr nat(get_attr(pandas, "NaT"));
-    PyObjectPtr datetime_type;
-    PyObjectPtr second;
-    if (kind == "M") {
-      datetime_type.assign(get_attr(datetime, "datetime"));
-    } else {
-      // Older Arrow arrays yield Python timedeltas. A Python divisor works
-      // with both scalar types and preserves pandas sub-microsecond values.
-      second.assign(PyObject_CallMethod(datetime, "timedelta", "ii", 0, 1));
-      if (second.is_null())
-        throw PythonException(py_fetch_error());
-    }
-
+    PyObjectPtr datetime_type(get_attr(datetime, "datetime"));
     Py_ssize_t size = PyObject_Size(series);
     if (size < 0)
       throw PythonException(py_fetch_error());
@@ -4189,7 +4194,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
 
       PyObjectPtr normalized;
       PyObject* scalar = value.get();
-      if (kind == "M" && (PyObject*) Py_TYPE(value) == datetime_type.get()) {
+      if ((PyObject*) Py_TYPE(value) == datetime_type.get()) {
         // Custom Series can yield Python datetimes, whose naive timestamp()
         // uses local time. Normalize them to pandas' UTC interpretation.
         normalized.assign(PyObject_CallMethod(pandas, "Timestamp", "O", value.get()));
@@ -4198,9 +4203,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
         scalar = normalized.get();
       }
 
-      PyObjectPtr seconds(kind == "M" ?
-        PyObject_CallMethod(scalar, "timestamp", NULL) :
-        PyObject_CallMethod(scalar, "__truediv__", "O", second.get()));
+      PyObjectPtr seconds(PyObject_CallMethod(scalar, "timestamp", NULL));
       if (seconds.is_null())
         throw PythonException(py_fetch_error());
       result[i] = PyFloat_AsDouble(seconds);
@@ -4208,12 +4211,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
         throw PythonException(py_fetch_error());
     }
 
-    if (kind == "M") {
-      result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
-    } else {
-      result.attr("class") = "difftime";
-      result.attr("units") = "secs";
-    }
+    result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
     return result;
 
 

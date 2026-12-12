@@ -469,6 +469,18 @@ test_that("pandas timedelta columns convert to difftime", {
   expect_equal(as.numeric(actual), c(-1e-9, 0, 1e-9), tolerance = 1e-20)
 })
 
+test_that("second-resolution pandas durations need not fit in microseconds", {
+  skip_if_no_pandas()
+  skip_if(pandas_version() < "2.0")
+  pd <- import("pandas", convert = FALSE)
+  np <- import("numpy", convert = FALSE)
+  values <- py_eval("[-10**13, 10**13, None]", convert = FALSE)
+  expected <- as.difftime(c(-1e13, 1e13, NA_real_), units = "secs")
+  x <- pd$Series(np$array(values, dtype = "timedelta64[s]"))
+  expect_identical(unname(py_to_r(x)), expected)
+  expect_identical(py_to_r(x$to_frame("x"))$x, expected)
+})
+
 test_that("Arrow conversion requires NumPy at Python initialization", {
   skip_if_no_pandas()
   skip_if_not(py_module_available("pyarrow"))
@@ -545,6 +557,13 @@ test_that("Arrow duration columns preserve values and nulls", {
   skip_if(pandas_version() < "2.0")
   datetime <- import("datetime", convert = FALSE)
   pa <- import("pyarrow", convert = FALSE)
+
+  dtype <- pa$duration("s")
+  values <- py_eval("[-10**13, 10**13, None]", convert = FALSE)
+  x <- pd$Series(pa$array(values, type = dtype), dtype = pd$ArrowDtype(dtype))
+  expected <- as.difftime(c(-1e13, 1e13, NA_real_), units = "secs")
+  expect_identical(unname(py_to_r(x)), expected)
+  expect_identical(py_to_r(x$to_frame("x"))$x, expected)
 
   durations <- list(datetime$timedelta(seconds = 1.5),
                     datetime$timedelta(microseconds = -1L),

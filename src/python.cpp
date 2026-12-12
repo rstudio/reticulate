@@ -1293,7 +1293,8 @@ PyObject* numpy () {
 enum class TemporalType { Timestamp, Date, Duration };
 
 RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
-                            TemporalType type = TemporalType::Timestamp) {
+                            TemporalType type = TemporalType::Timestamp,
+                            PyObject* nulls = NULL) {
   requireNumPy();
   PyObjectPtr dtype(PyObject_GetAttrString(x, "dtype"));
   if (dtype.is_null())
@@ -1343,9 +1344,27 @@ RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
   PyArrayObject* array = (PyArrayObject*) counts.get();
   int64_t* data = (int64_t*) PyArray_DATA(array);
   R_xlen_t size = PyArray_SIZE(array);
+
+  // Arrow can store INT64_MIN as a valid count. Only its null bitmap
+  // distinguishes that value from a null converted to NumPy NaT.
+  PyObjectPtr mask;
+  const npy_bool* missing = NULL;
+  if (nulls != NULL) {
+    mask.assign(PyArray_FromAny(nulls, PyArray_DescrFromType(NPY_BOOL),
+                                1, 1, NPY_ARRAY_FARRAY_RO, NULL));
+    if (mask.is_null())
+      throw PythonException(py_fetch_error());
+    PyArrayObject* flags = (PyArrayObject*) mask.get();
+    if (PyArray_SIZE(flags) != size)
+      stop("Temporal values and null mask differ in length");
+    missing = (const npy_bool*) PyArray_DATA(flags);
+  }
+
   NumericVector result = no_init(size);
-  for (R_xlen_t i = 0; i < size; ++i)
-    result[i] = data[i] == INT64_MIN ? NA_REAL : data[i] * scale.seconds / scale.units;
+  for (R_xlen_t i = 0; i < size; ++i) {
+    bool is_na = missing ? missing[i] : data[i] == INT64_MIN;
+    result[i] = is_na ? NA_REAL : data[i] * scale.seconds / scale.units;
+  }
   if (dims.size())
     result.attr("dim") = dims;
   if (type == TemporalType::Date) {
@@ -4157,14 +4176,17 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       PyObjectPtr array(PyObject_CallMethod(arrow, "to_numpy", NULL));
       if (array.is_null())
         throw PythonException(py_fetch_error());
-      if (kind == "m")
-        return numpy_temporal_to_r(array, IntegerVector(), TemporalType::Duration);
-
-      PyObjectPtr scalar_type(get_attr(dtype, "type"));
-      PyObjectPtr date_type(get_attr(datetime, "date"));
-      TemporalType type = scalar_type.get() == date_type.get() ?
-        TemporalType::Date : TemporalType::Timestamp;
-      return numpy_temporal_to_r(array, IntegerVector(), type);
+      PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+      if (nulls.is_null())
+        throw PythonException(py_fetch_error());
+      TemporalType type = TemporalType::Duration;
+      if (kind == "M") {
+        PyObjectPtr scalar_type(get_attr(dtype, "type"));
+        PyObjectPtr date_type(get_attr(datetime, "date"));
+        type = scalar_type.get() == date_type.get() ?
+          TemporalType::Date : TemporalType::Timestamp;
+      }
+      return numpy_temporal_to_r(array, IntegerVector(), type, nulls);
     }
 
     if (kind == "m") {

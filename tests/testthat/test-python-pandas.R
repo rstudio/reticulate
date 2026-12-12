@@ -521,18 +521,28 @@ test_that("Arrow date columns and Series preserve dates and nulls", {
   }
 })
 
+test_that("Arrow temporal values distinguish the minimum int64 from null", {
+  skip_if_no_pandas()
+  skip_if_not(py_module_available("pyarrow"))
+  skip_if(pandas_version() < "2.0")
+  pd <- import("pandas", convert = FALSE)
+  pa <- import("pyarrow", convert = FALSE)
+
+  values <- py_eval("[-2**63, None, -1, 0, 1]", convert = FALSE)
+  expected <- c(-2^63 / 1e9, NA_real_, -1e-9, 0, 1e-9)
+  for (type in list(pa$timestamp("ns"), pa$duration("ns"))) {
+    x <- pd$Series(pa$array(values, type = type), dtype = pd$ArrowDtype(type))
+    expect_identical(as.numeric(py_to_r(x$to_frame("x"))$x), expected)
+    expect_identical(as.numeric(py_to_r(x)), expected)
+  }
+})
+
 test_that("Arrow timestamp columns and Series preserve values and nulls", {
   skip_if_no_pandas()
   skip_if_not(py_module_available("pyarrow"))
   pd <- import("pandas", convert = FALSE)
   skip_if(pandas_version() < "2.0")
   pa <- import("pyarrow", convert = FALSE)
-
-  type <- pa$timestamp("ns")
-  nanos <- pd$Series(pa$array(c(-1L, 0L, 1L), type = type),
-                     dtype = pd$ArrowDtype(type))
-  expect_identical(as.numeric(py_to_r(nanos$to_frame("x"))$x), c(-1e-9, 0, 1e-9))
-  expect_identical(as.numeric(py_to_r(nanos)), c(-1e-9, 0, 1e-9))
 
   for (tz in list(NULL, "America/New_York")) {
     dates <- list(pd$Timestamp("2020-01-01", tz = tz),

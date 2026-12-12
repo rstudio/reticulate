@@ -1273,7 +1273,8 @@ bool is_pandas_na(PyObject* x) {
   static PyObject* pandas_name = as_python_str("pandas");
   static PyObject* na_name = as_python_str("NA");
   PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
-  if (pandas == NULL)
+  // Python uses None in sys.modules to block an import.
+  if (pandas == NULL || !PyModule_Check(pandas))
     return false;
   return x == PyDict_GetItem(PyModule_GetDict(pandas), na_name);
 }

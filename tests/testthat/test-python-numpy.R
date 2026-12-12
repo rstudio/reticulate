@@ -191,6 +191,16 @@ test_that("numpy non-simple arrays work", {
 
 })
 
+test_that("NumPy strings convert when pandas imports are blocked", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  mock <- import("unittest.mock", convert = FALSE)
+  x <- np$array(c("a", "b"))
+  with(mock$patch$dict("sys.modules", pandas = NULL), {
+    expect_identical(py_to_r(x), array(c("a", "b")))
+  })
+})
+
 test_that("0-length character arrays are handled correctly", {
   # https://github.com/rstudio/reticulate/issues/1662
   skip_if_no_numpy()

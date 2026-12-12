@@ -352,37 +352,21 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   #   - which python is found should be predictable.
 
   # create a list of possible python versions to bind to
-  # Known issue: only the first `python3` and `python` on the PATH are candidates.
-  # On Windows ARM64, an x64 `python.exe` hides a native one later on the PATH.
   python_versions <- unique(c(
-    Sys.which("python3"),
-    Sys.which("python")
+    python_on_path("python3"),
+    python_on_path("python")
   ))
+  python_versions <- python_versions[file.exists(python_versions)]
 
   windows_registry_python <- character()
   if (is_windows()) {
-    append(python_versions) <- windows_registry_python <-
-      local({
-        df <- py_versions_windows()
+    df <- py_versions_windows()
+    if (nrow(df)) {
+      windows_registry_python <- windows_python_candidates(
         df$executable_path[df$type == "PythonCore"]
-      })
-  }
-
-  # filter locations by existence
-  if (length(python_versions) > 0)
-    python_versions <- python_versions[file.exists(python_versions)]
-
-  if (is_windows()) {
-    # remove 'fake' / inaccessible python executables
-    # https://github.com/rstudio/reticulate/issues/534
-    info <- suppressWarnings(file.info(python_versions))
-    size <- ifelse(is.na(info$size), 0, info$size)
-    python_versions <- python_versions[size != 0]
-
-
-    # We should not automatically discover windows app store python
-    python_versions <-
-      python_versions[!is_windows_app_store_python(python_versions)]
+      )
+      append(python_versions) <- windows_registry_python
+    }
 
     # remove msys2 / cygwin python executables.
     # path translation going to and from msys2 currently not implemented.
@@ -399,8 +383,7 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     }
     python_sys_platforms <- vapply(python_versions, get_platform, "")
 
-    python_versions <- python_versions[python_sys_platforms != ""]
-    python_versions <- python_versions[python_sys_platforms != "cygwin"]
+    python_versions <- python_versions[!python_sys_platforms %in% c("", "cygwin")]
   }
 
   # scan until we find a version of python that meets our qualifying conditions
@@ -437,6 +420,30 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     try(return(python_config(python_versions[[1]], required_module, python_versions)))
   else
     return(NULL)
+}
+
+python_on_path <- function(name) {
+  first <- Sys.which(name)
+  if (!is_windows() || !nzchar(first))
+    return(first)
+
+  # An emulated x64 python.exe can hide an ARM64 python.exe later on PATH.
+  # Keep the first compatible match for each command, just as Sys.which()
+  # would on a machine with only one architecture.
+  dirs <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1L]]
+  paths <- c(first, file.path(dirs[nzchar(dirs)], paste0(name, ".exe")))
+  paths <- unique(canonical_path(windows_python_candidates(paths)))
+  if (length(paths) <= 1L)
+    return(paths)
+
+  # Keep the first candidate for the initialization error if none match.
+  Find(Negate(python_is_incompatible_arch), paths, nomatch = paths[[1L]])
+}
+
+windows_python_candidates <- function(paths) {
+  # Exclude inaccessible files and zero-length app aliases before probing (#534).
+  paths <- paths[which(suppressWarnings(file.size(paths)) > 0)]
+  paths[!is_windows_app_store_python(paths)]
 }
 
 python_config_ephemeral_uv_venv <- function(required_module) {

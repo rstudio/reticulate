@@ -44,19 +44,30 @@ test_windows_arm64 <- function(x64, arm64) {
   for (i in seq_along(pythons))
     stopifnot(system2(pythons[[i]], c("-m", "venv", shQuote(venvs[[i]]))) == 0L)
 
-  # Discovery probes only the first `python3` and `python` on the PATH, so the
-  # x64 launcher is renamed to make both venvs candidates.
   bins <- file.path(venvs, "Scripts")
+  launchers <- file.path(bins, "python.exe")
+  for (exe in launchers)
+    stopifnot(system2(exe, c("-m", "pip", "install", "--only-binary=:all:", "numpy")) == 0L)
+
+  # Both venvs provide python.exe. The x64 launcher must not hide the ARM64 one.
+  withr::local_path(bins, action = "replace")
+  python <- launchers[[2L]]
+  stopifnot(normalizePath(Sys.which("python")) == normalizePath(launchers[[1L]]))
+  config <- reticulate::py_discover_config()
+  stopifnot(identical(config$forced, "PATH"),
+            normalizePath(config$python) == normalizePath(python))
+
+  # Keep py_exe() from supplying the ARM64 venv to the starter search.
+  starters <- withr::with_envvar(c(RETICULATE_PYTHON = x64),
+                                 reticulate::virtualenv_starter(all = TRUE))
+  stopifnot(normalizePath(python) %in% normalizePath(starters$path))
+
+  # Also exercise the preference for python3 over python across architectures.
   python3 <- file.path(bins[[1L]], "python3.exe")
-  python <- file.path(bins[[2L]], "python.exe")
-  stopifnot(file.rename(file.path(bins[[1L]], "python.exe"), python3))
-  withr::local_path(bins)
+  stopifnot(file.rename(launchers[[1L]], python3))
   stopifnot(file.exists(python), file.exists(python3),
             normalizePath(Sys.which("python3")) == normalizePath(python3),
             normalizePath(Sys.which("python")) == normalizePath(python))
-
-  for (exe in c(python3, python))
-    stopifnot(system2(exe, c("-m", "pip", "install", "--only-binary=:all:", "numpy")) == 0L)
 
   # Hide NumPy from every candidate, including registered interpreters.
   no_numpy <- file.path(tempdir(), "no-numpy")

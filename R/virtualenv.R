@@ -684,8 +684,8 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
   find_starters(Sys.getenv("RETICULATE_PYTHON"))
   find_starters(Sys.getenv("RETICULATE_PYTHON_ENV"))
   suppressWarnings(tryCatch(find_starters(py_exe()), error = identity))
-  find_starters(Sys.which("python3"))
-  find_starters(Sys.which("python"))
+  find_starters(python_on_path("python3"))
+  find_starters(python_on_path("python"))
 
   # If the user has installed uv, we can use its managed Python interpreters.
   # We skip reticulate-managed uv installs because reticulate deletes their Pythons when it clears its cache.

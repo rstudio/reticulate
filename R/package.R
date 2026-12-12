@@ -212,12 +212,24 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
 
     local({
 
+      # Older Windows Pythons use the venv launcher's path to locate pyvenv.cfg.
+      if (is_windows() && config$version < "3.11" &&
+          config$exec_prefix != config$base_exec_prefix) {
+        withr::local_envvar(c("__PYVENV_LAUNCHER__" = config$executable))
+        version <- numeric_version(sub("[^0-9.].*$", "", config$version_string))
+        if (version < "3.7.4") {
+          # Before 3.7.4 the Windows path initializer leaves cleanup to site.
+          shim <- system.file("config/windows-venv", package = "reticulate", mustWork = TRUE)
+          newpythonpath <- paste(normalizePath(shim), newpythonpath, sep = .Platform$path.sep)
+        }
+      }
+
       # set PYTHONPATH while we initialize
       Sys.setenv(PYTHONPATH = newpythonpath)
       on.exit(Sys.setenv(PYTHONPATH = oldpythonpath), add = TRUE)
 
-      # initialize Python
-      py_initialize(config$python,
+      # A shim can select a venv without living next to its pyvenv.cfg.
+      py_initialize(config$executable,
                     config$libpython,
                     config$pythonhome,
                     config$virtualenv_activate,
@@ -483,35 +495,15 @@ py_set_qt_qpa_platform_plugin_path <- function(config) {
   if (!is_windows())
     return(FALSE)
 
-  # get python homes (note that multiple homes may be specified)
-  homes <- strsplit(config$pythonhome, ";", fixed = TRUE)[[1]]
-  for (home in homes) {
+  candidates <- file.path(config$prefix, c("Library/plugins/platforms",
+                                           "../../Library/plugins/platforms"))
+  paths <- candidates[dir.exists(candidates)]
+  if (!length(paths))
+    return(FALSE)
 
-    # build some candidate paths to the plugins directory
-    candidates <- c(
-      file.path(home, "Library/plugins/platforms"),
-      file.path(home, "../../Library/plugins/platforms")
-    )
-
-    # check and see if any of these exist
-    paths <- candidates[file.exists(candidates)]
-    if (length(paths) == 0)
-      next
-
-    # we found a path; use it
-    path <- normalizePath(paths[[1]], winslash = "/", mustWork = TRUE)
-    path <- gsub("/", "\\\\", path, fixed = TRUE)
-
-    fmt <- "import os; os.environ['QT_QPA_PLATFORM_PLUGIN_PATH'] = '%s'"
-    cmd <- sprintf(fmt, path)
-    py_run_string_impl(cmd)
-
-    # return TRUE to indicate success
-    return(TRUE)
-
-  }
-
-  # failed to find folder; nothing to do
-  FALSE
+  path <- normalizePath(paths[[1L]], winslash = "\\", mustWork = TRUE)
+  os <- py_module_import("os", convert = FALSE)
+  py_set_item(py_get_attr(os, "environ"), "QT_QPA_PLATFORM_PLUGIN_PATH", path)
+  TRUE
 
 }

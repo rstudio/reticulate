@@ -39,7 +39,7 @@ test_windows_arm64 <- function(x64, arm64) {
   stopifnot(identical(uppercase$arch, "arm64"))
 
   # Give the two PATH candidates independent installations of NumPy.
-  venvs <- file.path(tempdir(), c("x64", "arm64"))
+  venvs <- file.path(tempdir(), c("r-json", "arm64"))
   pythons <- c(x64, arm64)
   for (i in seq_along(pythons))
     stopifnot(system2(pythons[[i]], c("-m", "venv", shQuote(venvs[[i]]))) == 0L)
@@ -56,6 +56,14 @@ test_windows_arm64 <- function(x64, arm64) {
   config <- reticulate::py_discover_config()
   stopifnot(identical(config$forced, "PATH"),
             normalizePath(config$python) == normalizePath(python))
+
+  # Skip the x64 venv both as a preferred environment and as an implicit r-<module> match.
+  preferred <- reticulate::py_discover_config("json", use_environment = basename(venvs))
+  implicit <- reticulate::py_discover_config("json")
+  stopifnot(identical(preferred$forced, 'import("json")'),
+            normalizePath(preferred$python) == normalizePath(python),
+            identical(implicit$forced, "PATH"),
+            normalizePath(implicit$python) == normalizePath(python))
 
   # Keep py_exe() from supplying the ARM64 venv to the starter search.
   starters <- withr::with_envvar(c(RETICULATE_PYTHON = x64),
@@ -79,6 +87,12 @@ test_windows_arm64 <- function(x64, arm64) {
   stopifnot(is.null(without_numpy$numpy), !is.null(with_numpy$numpy),
             normalizePath(without_numpy$python) == normalizePath(python),
             normalizePath(with_numpy$python) == normalizePath(python))
+
+  # An r-reticulate environment left by x64 R must not override native Python.
+  default <- file.path(tempdir(), "r-reticulate")
+  stopifnot(system2(x64, c("-m", "venv", "--without-pip", shQuote(default))) == 0L)
+  config <- reticulate::py_discover_config()
+  stopifnot(normalizePath(config$python) == normalizePath(python))
 
   Sys.setenv(RETICULATE_PYTHON = python3)
   error <- tryCatch(reticulate::py_config(), error = conditionMessage)

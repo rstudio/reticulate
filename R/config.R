@@ -271,17 +271,25 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
     }
   }
 
-  # look for any environment names supplied in a call like:
-  #  import("bar", delayed = list(environment = "r-barlyr"))
+  # Package hints and conventional r-* environments can come from another
+  # build of R. Skip those we cannot load. Explicit selections above and
+  # RETICULATE_PYTHON_FALLBACK still report mismatches at initialization.
+  optional_config <- function(python, forced = NULL) {
+    if (inherits(python, "error"))
+      return(NULL)
+    config <- try(python_config(python, required_module, forced = forced))
+    if (!inherits(config, "try-error") && !is_incompatible_arch(config))
+      config
+  }
+
+  # Environment names supplied by import("bar", delay_load = list(environment = ...)).
   for (envname in c(use_environment, .globals$delay_load_imports$environment)) {
     if (is.na(envname))
       next
     python <- tryCatch(py_resolve(envname), error = identity)
-    if (!inherits(python, "error"))
-      try(return(python_config(
-        python, required_module,
-        forced = sprintf('import("%s")', required_module)
-      )))
+    config <- optional_config(python, sprintf('import("%s")', required_module))
+    if (!is.null(config))
+      return(config)
   }
 
   # check for `use_python(required = FALSE)`. This should rarely be triggered
@@ -290,12 +298,9 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   # The first compatible optional request wins.
   optional_requested_use_pythons <- reticulate_python_versions()
   for (python in optional_requested_use_pythons) {
-    try({
-      config <- python_config(python, required_module,
-                              forced = "use_python(, required = FALSE)")
-      if (!is_incompatible_arch(config))
-        return(config)
-    })
+    config <- optional_config(python, "use_python(, required = FALSE)")
+    if (!is.null(config))
+      return(config)
   }
 
   # look in virtual environments that have a required module derived name,
@@ -303,11 +308,9 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   for (module in c(required_module, .globals$delay_load_imports$module)) {
     envname <- paste0("r-", module)
     python <- tryCatch(py_resolve(envname), error = identity)
-    if (!inherits(python, "error"))
-      try(return(python_config(
-        python, required_module,
-        forced = sprintf('import("%s")', required_module)
-      )))
+    config <- optional_config(python, sprintf('import("%s")', required_module))
+    if (!is.null(config))
+      return(config)
   }
 
   # if RETICULATE_PYTHON_FALLBACK is specified then use it
@@ -321,10 +324,11 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
                              forced = "RETICULATE_PYTHON_FALLBACK")))
   }
 
-  # Look for a "r-reticulate" venv or condaenv. if found, use that.
+  # Look for an r-reticulate virtual environment.
   python <- tryCatch(py_resolve("r-reticulate", type = "virtualenv"), error = identity)
-  if (!inherits(python, "error"))
-    try(return(python_config(python, required_module)))
+  config <- optional_config(python)
+  if (!is.null(config))
+    return(config)
 
   ## At this point, the user, (and package authors on behalf of the user), has
   ## expressed no preference for any particular python installation, or the

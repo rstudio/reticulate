@@ -1328,19 +1328,20 @@ RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
     {"ms", {1, 1e3}}, {"us", {1, 1e6}}, {"ns", {1, 1e9}},
     {"ps", {1, 1e12}}, {"fs", {1, 1e15}}, {"as", {1, 1e18}}
   };
-  Scale scale = scales.at(unit);
+  const Scale scale = scales.at(unit);
   // Reduce the ratio before scaling large counts so equivalent dtypes
   // (e.g. 1000ps and ns) round identically.
-  int64_t gcd = static_cast<int64_t>(scale.units);
+  int64_t units = static_cast<int64_t>(scale.units);
+  int64_t gcd = units;
   for (int64_t n = multiplier; n != 0; ) {
     int64_t remainder = gcd % n;
     gcd = n;
     n = remainder;
   }
-  scale.seconds *= multiplier / gcd;
-  scale.units /= gcd;
+  const double seconds = scale.seconds * (multiplier / gcd);
+  units /= gcd;
   if (type == TemporalType::Date)
-    scale.units *= 86400;  // R dates count days since the Unix epoch.
+    units *= 86400;  // R dates count days since the Unix epoch.
 
   // Keep the integer counts until NaT has been identified. Converting them
   // to nanoseconds can overflow, and converting to double first loses the
@@ -1371,8 +1372,14 @@ RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
 
   NumericVector result = no_init(size);
   for (R_xlen_t i = 0; i < size; ++i) {
-    bool is_na = missing ? missing[i] : data[i] == INT64_MIN;
-    result[i] = is_na ? NA_REAL : data[i] * scale.seconds / scale.units;
+    const int64_t count = data[i];
+    if (missing ? missing[i] : count == INT64_MIN) {
+      result[i] = NA_REAL;
+      continue;
+    }
+    // The count can exceed the exact integer range of a double even when
+    // the whole seconds fit. Divide before converting to floating point.
+    result[i] = (count / units) * seconds + (count % units) * seconds / units;
   }
   if (dims.size())
     result.attr("dim") = dims;

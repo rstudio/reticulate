@@ -314,13 +314,16 @@ test_that("numpy datetime64 values retain units, range, and missing values", {
   near_nat <- np$array("-9223372036854775807", dtype = "int64")$astype("datetime64[ns]")
   expect_true(is.finite(as.numeric(py_to_r(near_nat))))
 
-  midnight <- np$datetime64("1937-01-01", "ns")
-  expect_identical(as.Date(py_to_r(midnight)), as.Date("1937-01-01"))
-
-  midnight <- np$datetime64("2119-08-27", "ns")
-  equivalent <- midnight$astype("datetime64[1000ps]")
-  expect_identical(py_to_r(equivalent), py_to_r(midnight))
-  expect_identical(as.Date(py_to_r(equivalent)), as.Date("2119-08-27"))
+  # Rounding down by even one ULP can change the displayed second or date.
+  exact <- c(ns = "1937-01-01", "1000ps" = "2119-08-27",
+             "1024ps" = "2119-08-27", "8ps" = "1971-03-05 05:46:41")
+  for (unit in names(exact)) {
+    seconds <- np$array(list(exact[[unit]]), dtype = "datetime64[s]")
+    x <- seconds$astype(paste0("datetime64[", unit, "]"))
+    expected <- as.numeric(as.POSIXct(exact[[unit]], tz = "UTC"))
+    expect_identical(as.numeric(py_to_r(x)), expected)
+    expect_identical(as.numeric(py_to_r(x[[0L]])), expected)
+  }
 })
 
 test_that("numpy datetime64 arrays preserve shape and order", {

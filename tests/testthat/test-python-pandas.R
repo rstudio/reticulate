@@ -315,21 +315,6 @@ test_that("integer pandas indexes retain integer R row names", {
   expect_identical(rownames(actual), c("1", "2", "4"))
 })
 
-test_that("pandas RangeIndex labels are checked after shifting to one-based row names", {
-  skip_if_no_pandas()
-  pd <- import("pandas", convert = FALSE)
-  frame <- pd$DataFrame(dict(x = c(10, 20)), index = pd$RangeIndex(10L, 12L))
-  expect_identical(rownames(py_to_r(frame)), c("11", "12"))
-
-  # Both labels format as 1e+15 in R.
-  index <- pd$RangeIndex(1e15, 1e15 + 2)
-  frame <- pd$DataFrame(dict(x = c(10, 20)), index = index)
-  expect_warning(actual <- py_to_r(frame),
-                 "index contains duplicated values: row names not set")
-  expect_identical(rownames(actual), c("1", "2"))
-  expect_true(py_to_r(index$equals(attr(actual, "pandas.index"))))
-})
-
 test_that("missing pandas index labels preserve the table and original index", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)
@@ -349,13 +334,14 @@ test_that("missing pandas index labels preserve the table and original index", {
   }
 })
 
-test_that("datetime index labels must be unique as R row names", {
+test_that("pandas index labels must be unique as R row names", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)
   withr::local_envvar(TZ = "UTC")
   indexes <- list(
     pd$DatetimeIndex(c("2020-01-01", "2020-01-01")),
-    pd$to_datetime(c(1000000000L, 1000000001L), unit = "ns")
+    pd$to_datetime(c(1000000000L, 1000000001L), unit = "ns"),
+    pd$RangeIndex(1e15, 1e15 + 2) # both labels format as 1e+15
   )
   for (index in indexes) {
     frame <- pd$DataFrame(dict(x = c(10, 20)), index = index)
@@ -369,6 +355,9 @@ test_that("datetime index labels must be unique as R row names", {
   index <- pd$DatetimeIndex(c("2020-01-01", "2020-01-02"))
   actual <- py_to_r(pd$DataFrame(dict(x = c(10, 20)), index = index))
   expect_identical(rownames(actual), c("2020-01-01", "2020-01-02"))
+
+  frame <- pd$DataFrame(dict(x = c(10, 20)), index = pd$RangeIndex(10L, 12L))
+  expect_identical(rownames(py_to_r(frame)), c("11", "12"))
 })
 
 test_that("Time zones are respected if available", {
@@ -496,10 +485,14 @@ test_that("second-resolution pandas durations need not fit in microseconds", {
   expect_identical(py_to_r(x$to_frame("x"))$x, expected)
 })
 
-test_that("Arrow conversion requires NumPy at Python initialization", {
+skip_if_no_pandas_arrow <- function() {
   skip_if_no_pandas()
   skip_if_not(py_module_available("pyarrow"))
   skip_if(pandas_version() < "2.0")
+}
+
+test_that("Arrow conversion requires NumPy at Python initialization", {
+  skip_if_no_pandas_arrow()
   message <- callr::r(function(python) {
     library(reticulate)
     # Hide NumPy during discovery, then make it available to pandas.
@@ -517,9 +510,7 @@ test_that("Arrow conversion requires NumPy at Python initialization", {
 })
 
 test_that("Arrow date columns and Series preserve dates and nulls", {
-  skip_if_no_pandas()
-  skip_if_not(py_module_available("pyarrow"))
-  skip_if(pandas_version() < "2.0")
+  skip_if_no_pandas_arrow()
   pd <- import("pandas", convert = FALSE)
   pa <- import("pyarrow", convert = FALSE)
   datetime <- import("datetime", convert = FALSE)
@@ -537,9 +528,7 @@ test_that("Arrow date columns and Series preserve dates and nulls", {
 })
 
 test_that("Arrow temporal values distinguish the minimum int64 from null", {
-  skip_if_no_pandas()
-  skip_if_not(py_module_available("pyarrow"))
-  skip_if(pandas_version() < "2.0")
+  skip_if_no_pandas_arrow()
   pd <- import("pandas", convert = FALSE)
   pa <- import("pyarrow", convert = FALSE)
 
@@ -553,10 +542,8 @@ test_that("Arrow temporal values distinguish the minimum int64 from null", {
 })
 
 test_that("Arrow timestamp columns and Series preserve values and nulls", {
-  skip_if_no_pandas()
-  skip_if_not(py_module_available("pyarrow"))
+  skip_if_no_pandas_arrow()
   pd <- import("pandas", convert = FALSE)
-  skip_if(pandas_version() < "2.0")
   pa <- import("pyarrow", convert = FALSE)
 
   for (tz in list(NULL, "America/New_York")) {
@@ -576,10 +563,8 @@ test_that("Arrow timestamp columns and Series preserve values and nulls", {
 })
 
 test_that("Arrow duration columns preserve values and nulls", {
-  skip_if_no_pandas()
-  skip_if_not(py_module_available("pyarrow"))
+  skip_if_no_pandas_arrow()
   pd <- import("pandas", convert = FALSE)
-  skip_if(pandas_version() < "2.0")
   datetime <- import("datetime", convert = FALSE)
   pa <- import("pyarrow", convert = FALSE)
 
@@ -656,27 +641,14 @@ test_that("pandas periods remain Python objects in a list column", {
 
 test_that("pandas conversion propagates dtype errors", {
   skip_if_no_pandas()
-  objects <- py_run_string("
-def make_frame():
-    import pandas as pd
-
-    class BrokenDtype(pd.api.extensions.ExtensionDtype):
-        name = 'broken'
-        @property
-        def kind(self):
-            raise ValueError('cannot determine dtype kind')
-
-    class BrokenSeries(pd.Series):
-        dtype = BrokenDtype()
-
-    class BrokenFrame(pd.DataFrame):
-        _constructor_sliced = BrokenSeries
-
-    return BrokenFrame({'x': [1]})
-
-frame = make_frame()
-", local = TRUE, convert = FALSE)
-  expect_error(py_to_r(objects$frame), "ValueError: cannot determine dtype kind")
+  pd <- import("pandas", convert = FALSE)
+  mock <- import("unittest.mock", convert = FALSE)
+  frame <- pd$DataFrame(dict(x = pd$Series(1:2, dtype = "Int64")))
+  error <- import_builtins(convert = FALSE)$ValueError("cannot determine dtype kind")
+  kind <- mock$PropertyMock(side_effect = error)
+  with(mock$patch$object(pd$Int64Dtype, "kind", kind), {
+    expect_error(py_to_r(frame), "ValueError: cannot determine dtype kind")
+  })
 })
 
 test_that("pandas temporal conversion propagates unrelated errors", {

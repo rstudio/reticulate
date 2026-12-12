@@ -535,7 +535,9 @@ test_that("Arrow temporal values distinguish the minimum int64 from null", {
   values <- py_eval("[-2**63, None, -1, 0, 1]", convert = FALSE)
   expected <- c(-2^63 / 1e9, NA_real_, -1e-9, 0, 1e-9)
   for (type in list(pa$timestamp("ns"), pa$duration("ns"))) {
-    x <- pd$Series(pa$array(values, type = type), dtype = pd$ArrowDtype(type))
+    # Reconstructing a duration Series from its dtype can turn INT64_MIN
+    # into a null in pandas 2.0.3 with PyArrow 10.
+    x <- pd$Series(pd$arrays$ArrowExtensionArray(pa$array(values, type = type)))
     expect_identical(as.numeric(py_to_r(x$to_frame("x"))$x), expected)
     expect_identical(as.numeric(py_to_r(x)), expected)
   }

@@ -2,6 +2,24 @@
 
 ## reticulate (development version)
 
+- Native R on Windows ARM64 can now use ARM64 Python. Discovery finds
+  ARM64 installations in the Windows registry and on `PATH`, even when
+  an x64 `python.exe` comes first. Managed environments created by
+  [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
+  also use ARM64 Python when x64 Python is installed
+  ([\#1958](https://github.com/rstudio/reticulate/issues/1958)).
+
+- On Windows,
+  [`virtualenv_starter()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md)
+  and
+  [`virtualenv_create()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md)
+  now reject a Python built for a different architecture than R
+  ([\#1958](https://github.com/rstudio/reticulate/issues/1958)).
+
+- A `RETICULATE_PYTHON` interpreter that exists but fails to run is now
+  an error. Previously, reticulate selected a different Python
+  ([\#1958](https://github.com/rstudio/reticulate/issues/1958)).
+
 - On Windows, NumPy arrays and scalars with the 32-bit signed C `long`
   dtype now convert to R integers instead of doubles. This fixes integer
   vectors and data-frame columns changing to doubles after a round trip

@@ -204,7 +204,8 @@ with the <code>virtualenv_root()</code> function). You can change the default lo
 by defining the <code>RETICULATE_VIRTUALENV_ROOT</code> or <code>WORKON_HOME</code> environment variables.</p>
 <p>Virtual environments are created from another "starter" or "seed" Python
 already installed on the system. Suitable Pythons installed on the system are
-found by <code>virtualenv_starter()</code>.</p>
+found by <code>virtualenv_starter()</code>. On Windows, a Python built for a different
+architecture than R is not suitable, because R cannot load it.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

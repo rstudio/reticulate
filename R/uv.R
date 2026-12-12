@@ -205,7 +205,7 @@ uv_get_or_create_env <- function(packages = py_reqs_get()$packages,
   pythons <- uv_python_list(
     uv, native_windows = native_windows, .local_envir = environment()
   )
-  version <- resolve_python_version(python_version, versions = pythons$version)
+  version <- select_python_version(python_version, pythons$version)
 
   call_args <- list(
     packages = packages,
@@ -359,7 +359,7 @@ uv_run_tool <- function(tool,
   python <- .globals$cached_uv_run_tool_python_version[[key]]
   if (is.null(python)) {
     pythons <- uv_python_list(uv, native_windows = FALSE)
-    python <- resolve_python_version(python_version, versions = pythons$version)
+    python <- select_python_version(python_version, pythons$version)
     .globals$cached_uv_run_tool_python_version[[key]] <- python
   }
 
@@ -501,8 +501,11 @@ uv_exec <- function(args, ..., uv = uv_binary()) {
   system2(uv, args, ...)
 }
 
-resolve_python_version <- function(constraints = NULL, uv = uv_binary(),
-                                   versions = uv_python_list(uv)$version) {
+resolve_python_version <- function(constraints = NULL, uv = uv_binary()) {
+  select_python_version(constraints, uv_python_list(uv)$version)
+}
+
+select_python_version <- function(constraints, versions) {
   constraints <- as.character(constraints %||% "")
   constraints <- trimws(unlist(strsplit(constraints, ",", fixed = TRUE)))
   constraints <- constraints[nzchar(constraints)]

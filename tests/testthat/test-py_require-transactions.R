@@ -219,7 +219,7 @@ test_that("freezing requirements pins an initialized managed Python", {
       },
       uv_binary = function(...) "uv",
       uv_python_list = function(...) list(version = "3.11.9"),
-      resolve_python_version = function(constraints, versions) {
+      select_python_version = function(constraints, versions) {
         stop("resolved: ", constraints, call. = FALSE)
       },
       .package = "reticulate"

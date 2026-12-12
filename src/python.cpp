@@ -16,6 +16,7 @@ using namespace Rcpp;
 #include "tinythread.h"
 #include "pending_py_calls_notifier.h"
 
+#include <climits>
 #include <fstream>
 #include <map>
 #include <time.h>
@@ -380,11 +381,13 @@ int narrow_array_typenum(int typenum) {
   case NPY_INT:
     typenum = NPY_INT;
     break;
+  case NPY_LONG:
+    typenum = sizeof(long) == sizeof(int) ? NPY_INT : NPY_DOUBLE;
+    break;
     // double
   case NPY_UINT:
   case NPY_ULONG:
   case NPY_ULONGLONG:
-  case NPY_LONG:
   case NPY_LONGLONG:
   case NPY_HALF:
   case NPY_FLOAT:
@@ -1177,6 +1180,46 @@ std::string conditionMessage_from_py_exception(PyObjectRef exc) {
   return conditionMessage_from_py_exception(exc.get());
 }
 
+// Python ints are unbounded, and C long is only 32 bits on Windows.
+// INT_MIN is accepted: R exports NA_integer_ as that Python int, so it
+// converts back to NA_integer_.
+// `x` must be a Python int, for which this extraction cannot raise.
+static inline
+bool py_long_as_int(PyObject* x, int* value) {
+  int overflow;
+  long result = PyLong_AsLongAndOverflow(x, &overflow);
+  if (overflow != 0 || result < INT_MIN || result > INT_MAX)
+    return false;
+  *value = static_cast<int>(result);
+  return true;
+}
+
+// PyLong_AsDouble rounds to the nearest double and reports overflow when
+// the original Python integer is too large for a finite double.
+static inline
+double py_long_as_double(PyObject* x) {
+  double result = PyLong_AsDouble(x);
+  if (result == -1.0 && PyErr_Occurred())
+    throw PythonException(py_fetch_error());
+  return result;
+}
+
+// Convert a list of Python ints to an R double vector. The first `n_done`
+// elements were already converted to `done`; reuse them rather than
+// extracting those Python integers again. INT_MIN stays missing.
+static
+SEXP py_int_list_as_double(PyObject* x, const int* done, Py_ssize_t n_done) {
+  Py_ssize_t len = PyList_Size(x);
+  Rcpp::NumericVector vec = no_init(len);
+  for (Py_ssize_t i = 0; i<n_done; i++)
+    vec[i] = done[i] == NA_INTEGER ? NA_REAL : done[i];
+  for (Py_ssize_t i = n_done; i<len; i++) {
+    double value = py_long_as_double(PyList_GetItem(x, i));
+    vec[i] = value == NA_INTEGER ? NA_REAL : value;
+  }
+  return vec;
+}
+
 // check whether the PyObject can be mapped to an R scalar type
 int r_scalar_type(PyObject* x) {
 
@@ -1499,9 +1542,13 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     if (scalarType == LGLSXP)
       return LogicalVector::create(x == Py_True);
 
-    // integer
-    else if (scalarType == INTSXP)
-      return IntegerVector::create(PyLong_AsLong(x));
+    // integer (promote values that do not fit in an R integer)
+    else if (scalarType == INTSXP) {
+      int value;
+      if (py_long_as_int(x, &value))
+        return IntegerVector::create(value);
+      return NumericVector::create(py_long_as_double(x));
+    }
 
     // double
     else if (scalarType == REALSXP)
@@ -1535,8 +1582,11 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       return vec;
     } else if (scalarType == INTSXP) {
       Rcpp::IntegerVector vec = no_init(len);
-      for (Py_ssize_t i = 0; i<len; i++)
-        vec[i] = PyLong_AsLong(PyList_GetItem(x, i));
+      int* ivec = INTEGER(vec);
+      for (Py_ssize_t i = 0; i<len; i++) {
+        if (!py_long_as_int(PyList_GetItem(x, i), &ivec[i]))
+          return py_int_list_as_double(x, ivec, i);
+      }
       return vec;
     } else if (scalarType == CPLXSXP) {
       Rcpp::ComplexVector vec = no_init(len);
@@ -2442,34 +2492,44 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
   // The first positional argument is the R function capsule.
   Py_ssize_t nargs = PyTuple_Size(args) - 1;
   List rArgs(nargs);
-  for (Py_ssize_t i = 0; i < nargs; i++)
-    rArgs[i] = py_to_r(PyTuple_GetItem(args, i + 1), convert);
-
-  // get keyword arguments
   List rKeywords;
-  if (keywords != NULL) {
 
-    if (convert) {
-      rKeywords = py_to_r(keywords, convert);
-    } else {
+  // A Python error raised while converting the arguments is returned to the
+  // Python caller. Throwing it as a C++ exception would unwind through the
+  // calling Python frames without running their `except` and `finally` blocks.
+  try {
 
-      PyObject *key, *value;
-      Py_ssize_t pos = 0;
-      Py_ssize_t size = PyDict_Size(keywords);
-      rKeywords = List(size);
-      CharacterVector names(size);
-      Py_ssize_t i = 0;
+    for (Py_ssize_t i = 0; i < nargs; i++)
+      rArgs[i] = py_to_r(PyTuple_GetItem(args, i + 1), convert);
 
-      while (PyDict_Next(keywords, &pos, &key, &value)) {
-        PyObjectPtr str(PyObject_Str(key));
-        names[i] = as_std_string(str);
-        rKeywords[i] = py_to_r(value, convert);
-        i++;
+    // get keyword arguments
+    if (keywords != NULL) {
+
+      if (convert) {
+        rKeywords = py_to_r(keywords, convert);
+      } else {
+
+        PyObject *key, *value;
+        Py_ssize_t pos = 0;
+        Py_ssize_t size = PyDict_Size(keywords);
+        rKeywords = List(size);
+        CharacterVector names(size);
+        Py_ssize_t i = 0;
+
+        while (PyDict_Next(keywords, &pos, &key, &value)) {
+          PyObjectPtr str(PyObject_Str(key));
+          names[i] = as_std_string(str);
+          rKeywords[i] = py_to_r(value, convert);
+          i++;
+        }
+
+        rKeywords.names() = names;
       }
 
-      rKeywords.names() = names;
     }
 
+  } catch (const PythonException& e) {
+    return PythonCallResult{NULL, r_to_py(e.condition, true)};
   }
 
   static SEXP call_r_function_s = []() {

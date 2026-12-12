@@ -115,7 +115,7 @@ test_that("uv_run_tool() caches a managed uv without rebuilding its path", {
         usable_calls <<- usable_calls + 1L
         TRUE
       },
-      resolve_python_version = function(constraints = NULL, uv = NULL) {
+      resolve_python_version = function(constraints = NULL, uv = NULL, ...) {
         stopifnot(isTRUE(attr(uv, "reticulate-managed", exact = TRUE)))
         stop("resolved", call. = FALSE)
       },

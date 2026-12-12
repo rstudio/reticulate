@@ -38,6 +38,29 @@ test_windows_arm64 <- function(x64, arm64) {
   })
   stopifnot(identical(uppercase$arch, "arm64"))
 
+  # A managed environment must use native Python even when uv already has
+  # an x64 installation of the requested version or finds x64 first on PATH.
+  uv <- as.character(reticulate:::uv_binary())
+  for (preference in c("only-managed", "only-system")) {
+    callr::r(function(uv, preference, pythons) {
+      Sys.setenv(RETICULATE_PYTHON = "managed", RETICULATE_UV = uv,
+                 UV_PYTHON_PREFERENCE = preference,
+                 UV_PYTHON_INSTALL_DIR = file.path(tempdir(), "uv", "python"))
+      if (preference == "only-managed") {
+        stopifnot(system2(uv, c("python", "install", "--no-bin", "--no-registry",
+                                "cpython-3.14.0-windows-x86_64-none")) == 0L)
+        version <- "3.14.0"
+      } else {
+        withr::local_path(dirname(pythons))
+        version <- "3.14"
+      }
+      reticulate::py_require(python_version = version)
+      config <- reticulate::py_config()
+      stopifnot(isTRUE(config$ephemeral), identical(config$platform, "win-arm64"),
+                reticulate::py_version(patch = preference == "only-managed") == version)
+    }, args = list(uv, preference, c(x64, arm64)))
+  }
+
   # Give the two PATH candidates independent installations of NumPy.
   venvs <- file.path(tempdir(), c("r-json", "arm64"))
   pythons <- c(x64, arm64)

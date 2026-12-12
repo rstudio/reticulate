@@ -498,7 +498,7 @@ py_reqs_print_sections <- function(x,
     default <- if (initialized)
       as.character(py_version(patch = TRUE))
     else
-      resolve_python_version()
+      resolve_python_version()$version
     default_message <- if (initialized)
       "Defaulted"
     else

@@ -2,7 +2,8 @@
 
 - Native R on Windows ARM64 can now use ARM64 Python. Discovery finds ARM64
   installations in the Windows registry and on `PATH`, even when an x64
-  `python.exe` comes first (#1958).
+  `python.exe` comes first. Managed environments created by `py_require()`
+  also use ARM64 Python when x64 Python is installed (#1958).
 
 - On Windows, `virtualenv_starter()` and `virtualenv_create()` now reject a
   Python built for a different architecture than R (#1958).

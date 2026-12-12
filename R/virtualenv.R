@@ -683,7 +683,10 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
   # venv to resolve the starter used.
   find_starters(Sys.getenv("RETICULATE_PYTHON"))
   find_starters(Sys.getenv("RETICULATE_PYTHON_ENV"))
-  suppressWarnings(tryCatch(find_starters(py_exe()), error = identity))
+  # During initialization, py_exe() would restart discovery when uv asks
+  # for system interpreters to put on PATH.
+  if (!isTRUE(getOption("reticulate.python.initializing")))
+    suppressWarnings(tryCatch(find_starters(py_exe()), error = identity))
   find_starters(python_on_path("python3"))
   find_starters(python_on_path("python"))
 

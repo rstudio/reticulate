@@ -213,10 +213,9 @@ uv_get_or_create_env <- function(packages = py_reqs_get()$packages,
     packages <- as.vector(rbind("--with", packages))
 
   # A version alone lets uv choose an emulated interpreter on Windows.
-  # Pin the installation we found, or its full key if uv must download it.
-  python <- resolved$version
-  if (is_windows())
-    python <- if (is.na(resolved$path)) resolved$key else resolved$path
+  # The full key fixes the architecture while respecting uv's choice of
+  # system or managed installation. An explicit path overrides that choice.
+  python <- if (is_windows()) resolved$key else resolved$version
 
   if (!is.null(exclude_newer))
     exclude_newer <- c("--exclude-newer", exclude_newer)
@@ -378,7 +377,8 @@ uv_run_tool <- function(tool,
 uv_python_list <- function(
   uv = uv_binary(),
   python_preference = Sys.getenv("UV_PYTHON_PREFERENCE", "only-managed"),
-  for_embedding = TRUE
+  native_windows = is_windows(),
+  .local_envir = environment()
 ) {
   # valid values of python_preference are: only-managed, managed, system, only-system
   # https://docs.astral.sh/uv/reference/settings/#python-preference
@@ -388,13 +388,13 @@ uv_python_list <- function(
     # To help uv find them, we temporarily place them on the PATH.
     withr::local_path(
       dirname(virtualenv_starter(all = TRUE)$path),
-      action = "suffix"
+      action = "suffix",
+      .local_envir = .local_envir
     )
   }
 
   # uv can hide the native download when another build of the same version
   # is installed. Only embedded Python needs to match the architecture of R.
-  native_windows <- for_embedding && is_windows()
   x <- uv_exec(c(
     "python list",
     "--all-versions",
@@ -422,7 +422,7 @@ uv_python_list <- function(
 
   if (!length(x$version)) {
     if (missing(python_preference) && is.na(Sys.getenv("UV_PYTHON_PREFERENCE", NA)))
-      return(uv_python_list(uv, "only-system", for_embedding))
+      return(uv_python_list(uv, "only-system", native_windows, .local_envir))
     stop("uv found no compatible Python for ", R.version$arch, ".")
   }
 
@@ -503,7 +503,12 @@ resolve_python_version <- function(constraints = NULL, uv = uv_binary(), for_emb
   # uv tends to select the latest version, which often lack package support
   # See: https://devguide.python.org/versions/
 
-  pythons <- uv_python_list(uv, for_embedding = for_embedding)
+  # Keep additional system Pythons on PATH until uv runs the selected build.
+  native_windows <- for_embedding && is_windows()
+  pythons <- uv_python_list(
+    uv, native_windows = native_windows,
+    .local_envir = if (native_windows) parent.frame() else environment()
+  )
 
   if (length(constraints) == 0L) {
     return(pythons[1L, ])

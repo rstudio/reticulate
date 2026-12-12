@@ -41,15 +41,24 @@ test_windows_arm64 <- function(x64, arm64) {
   # A managed environment must use native Python even when uv already has
   # an x64 installation of the requested version or finds x64 first on PATH.
   uv <- as.character(reticulate:::uv_binary())
-  for (preference in c("only-managed", "only-system")) {
-    callr::r(function(uv, preference, pythons) {
+  installs <- file.path(tempdir(), "uv", "python")
+  for (preference in c("only-managed", "system", "only-system")) {
+    callr::r(function(uv, preference, installs, pythons) {
       Sys.setenv(RETICULATE_PYTHON = "managed", RETICULATE_UV = uv,
-                 UV_PYTHON_PREFERENCE = preference,
-                 UV_PYTHON_INSTALL_DIR = file.path(tempdir(), "uv", "python"))
+                 UV_PYTHON_PREFERENCE = preference, UV_PYTHON_INSTALL_DIR = installs,
+                 UV_PYTHON_NO_REGISTRY = "1")
+      install <- c("python", "install", "--no-bin", "--no-registry")
+      version <- "3.14.0"
       if (preference == "only-managed") {
-        stopifnot(system2(uv, c("python", "install", "--no-bin", "--no-registry",
-                                "cpython-3.14.0-windows-x86_64-none")) == 0L)
-        version <- "3.14.0"
+        stopifnot(system2(uv, c(install, "cpython-3.14.0-windows-x86_64-none")) == 0L)
+      } else if (preference == "system") {
+        # Offer the same native build outside uv's managed directory. uv must
+        # see this starter when it creates the environment, too.
+        root <- file.path(tempdir(), "system")
+        key <- "cpython-3.14.0-windows-aarch64-none"
+        stopifnot(system2(uv, c(install, "--install-dir", shQuote(root), key)) == 0L)
+        starter <- file.path(root, key, "python.exe")
+        Sys.setenv(RETICULATE_VIRTUALENV_STARTER = starter)
       } else {
         withr::local_path(dirname(pythons))
         version <- "3.14"
@@ -57,8 +66,10 @@ test_windows_arm64 <- function(x64, arm64) {
       reticulate::py_require(python_version = version)
       config <- reticulate::py_config()
       stopifnot(isTRUE(config$ephemeral), identical(config$platform, "win-arm64"),
-                reticulate::py_version(patch = preference == "only-managed") == version)
-    }, args = list(uv, preference, c(x64, arm64)))
+                reticulate::py_version(patch = preference != "only-system") == version)
+      if (preference == "system")
+        stopifnot(normalizePath(config$base_executable) == normalizePath(starter))
+    }, args = list(uv, preference, installs, c(x64, arm64)))
   }
 
   # Give the two PATH candidates independent installations of NumPy.

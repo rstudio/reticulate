@@ -1,11 +1,11 @@
 # reticulate (development version)
 
 - `py_to_r()` converts pandas timedelta columns to `difftime` and preserves
-  period values as Python objects in list columns. Arrow dates convert to
-  `Date` and Arrow timestamps to `POSIXct` in both columns and standalone
-  Series. Missing temporal values become `NA`. Unrelated conversion errors
-  are reported. NumPy datetime conversion preserves dates outside the
-  nanosecond range, including year 2500.
+  period values as Python objects in list columns. With pandas 2.0 or later,
+  Arrow-backed dates convert to `Date`, timestamps to `POSIXct`, and durations
+  to `difftime` in both columns and standalone Series. Missing temporal values
+  become `NA`. Unrelated conversion errors are reported. NumPy datetime
+  conversion preserves dates outside the nanosecond range, including year 2500.
 
 - When converting a pandas index to R row names, `py_to_r()` warns and keeps
   the default row names if any labels are missing or become duplicates.

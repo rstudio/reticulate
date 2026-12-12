@@ -241,9 +241,13 @@ row names. The original pandas index is preserved in the data frame's
 `pandas.index` attribute.
 
 Pandas datetime columns convert to `POSIXct`, and timedelta columns convert to
-`difftime` in seconds. Arrow `date32` and `date64` columns convert to `Date`.
-Missing temporal values become `NA`. These conversions also apply to standalone
-pandas Series.
+`difftime` in seconds. Missing temporal values become `NA`. These conversions
+also apply to standalone pandas Series.
+
+Converting Arrow-backed dates, timestamps, and durations in pandas columns
+and standalone Series requires pandas 2.0 or later. Arrow `date32` and
+`date64` values convert to `Date`, timestamps to `POSIXct`, and durations
+to `difftime` in seconds.
 
 Sparse columns in data frames remain Python `SparseArray` objects.
 

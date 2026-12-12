@@ -1314,12 +1314,17 @@ RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims) {
     multiplier = 1;
   }
 
-  const static std::map<std::string, double> seconds_per_unit = {
-    {"W", 604800}, {"D", 86400}, {"h", 3600}, {"m", 60}, {"s", 1},
-    {"ms", 1e-3}, {"us", 1e-6}, {"ns", 1e-9}, {"ps", 1e-12},
-    {"fs", 1e-15}, {"as", 1e-18}, {"generic", 1}
+  // Divide subsecond counts by an exact power of ten. Multiplying by
+  // 1e-9 can round an exact midnight into the previous day.
+  struct Scale { double seconds, units; };
+  const static std::map<std::string, Scale> scales = {
+    {"W", {604800, 1}}, {"D", {86400, 1}}, {"h", {3600, 1}},
+    {"m", {60, 1}}, {"s", {1, 1}}, {"generic", {1, 1}},
+    {"ms", {1, 1e3}}, {"us", {1, 1e6}}, {"ns", {1, 1e9}},
+    {"ps", {1, 1e12}}, {"fs", {1, 1e15}}, {"as", {1, 1e18}}
   };
-  double scale = seconds_per_unit.at(unit) * multiplier;
+  Scale scale = scales.at(unit);
+  scale.seconds *= multiplier;
 
   // Keep the integer counts until NaT has been identified. Converting them
   // to nanoseconds can overflow, and converting to double first loses the
@@ -1334,7 +1339,7 @@ RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims) {
   R_xlen_t size = PyArray_SIZE(array);
   NumericVector result = no_init(size);
   for (R_xlen_t i = 0; i < size; ++i)
-    result[i] = data[i] == INT64_MIN ? NA_REAL : data[i] * scale;
+    result[i] = data[i] == INT64_MIN ? NA_REAL : data[i] * scale.seconds / scale.units;
   if (dims.size())
     result.attr("dim") = dims;
   result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");

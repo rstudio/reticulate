@@ -313,6 +313,9 @@ test_that("numpy datetime64 values retain units, range, and missing values", {
   expect_identical(as.numeric(py_to_r(np$datetime64("NaT"))), NA_real_)
   near_nat <- np$array("-9223372036854775807", dtype = "int64")$astype("datetime64[ns]")
   expect_true(is.finite(as.numeric(py_to_r(near_nat))))
+
+  midnight <- np$datetime64("1937-01-01", "ns")
+  expect_identical(as.Date(py_to_r(midnight)), as.Date("1937-01-01"))
 })
 
 test_that("numpy datetime64 arrays preserve shape and order", {

@@ -315,6 +315,21 @@ test_that("integer pandas indexes retain integer R row names", {
   expect_identical(rownames(actual), c("1", "2", "4"))
 })
 
+test_that("pandas RangeIndex labels are checked after shifting to one-based row names", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  frame <- pd$DataFrame(dict(x = c(10, 20)), index = pd$RangeIndex(10L, 12L))
+  expect_identical(rownames(py_to_r(frame)), c("11", "12"))
+
+  # Both labels format as 1e+15 in R.
+  index <- pd$RangeIndex(1e15, 1e15 + 2)
+  frame <- pd$DataFrame(dict(x = c(10, 20)), index = index)
+  expect_warning(actual <- py_to_r(frame),
+                 "index contains duplicated values: row names not set")
+  expect_identical(rownames(actual), c("1", "2"))
+  expect_true(py_to_r(index$equals(attr(actual, "pandas.index"))))
+})
+
 test_that("missing pandas index labels preserve the table and original index", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)

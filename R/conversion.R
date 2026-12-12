@@ -332,12 +332,11 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
                         "pandas.Index"
                       ))) {
 
-    if (inherits(index, c("pandas.core.indexes.range.RangeIndex",
-                          "pandas.indexes.range.RangeIndex",
-                          "pandas.RangeIndex"
-                        )) &&
-        np$issubdtype(index$dtype, np$number))
-    {
+    is_range <- inherits(index, c("pandas.core.indexes.range.RangeIndex",
+                                  "pandas.indexes.range.RangeIndex",
+                                  "pandas.RangeIndex")) &&
+      np$issubdtype(index$dtype, np$number)
+    if (is_range) {
       # check for a range index from 0 -> n. in such a case, we don't need
       # to copy or translate the index. note that we need to translate from
       # Python's 0-based indexing to R's one-based indexing.
@@ -357,43 +356,34 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
         step  <- py_to_r(index[["_step"]])
       }
 
-      if (start != 0 || stop != nrow(df) || step != 1) {
-        values <- tryCatch(py_to_r(index$values), error = identity)
-        if (is.numeric(values)) {
-          rownames(df) <- values + 1
-        }
+      if (start == 0 && stop == nrow(df) && step == 1)
+        return(df)
+    }
+
+    converted <- tryCatch(py_to_r(index$values), error = identity)
+    if (is_range && is.numeric(converted)) {
+      converted <- converted + 1
+    } else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
+                                 "pandas.tseries.index.DatetimeIndex",
+                                 "pandas.DatetimeIndex"))) {
+      tz <- index[["tz"]]
+      if (inherits(tz, c("pytz.tzinfo.BaseTzInfo", "pytz.UTC"))) {
+        zone <- tryCatch(py_to_r(tz$zone), error = function(e) NULL)
+        if (!is.null(zone) && zone %in% OlsonNames())
+          attr(converted, "tzone") <- zone
       }
     }
 
-    else {
-      converted <- tryCatch(py_to_r(index$values), error = identity)
-
-      if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
-                            "pandas.tseries.index.DatetimeIndex",
-                            "pandas.DatetimeIndex"))) {
-        tz <- index[["tz"]]
-        if (inherits(tz, c("pytz.tzinfo.BaseTzInfo", "pytz.UTC"))) {
-          zone <- tryCatch(py_to_r(tz$zone), error = function(e) NULL)
-          if (!is.null(zone) && zone %in% OlsonNames())
-            attr(converted, "tzone") <- zone
-        }
+    if (is.character(converted) || is.numeric(converted) ||
+        inherits(converted, "POSIXct")) {
+      if (anyNA(converted)) {
+        warning("index contains missing values: row names not set")
+      } else if (anyDuplicated(as.character(converted))) {
+        # Distinct numbers or timestamps can format to the same R row name.
+        warning("index contains duplicated values: row names not set")
+      } else {
+        rownames(df) <- converted
       }
-
-      if (is.character(converted) || is.numeric(converted) ||
-          inherits(converted, "POSIXct")) {
-        if (anyNA(converted)) {
-          warning("index contains missing values: row names not set")
-        } else {
-          # Distinct timestamps can format to the same R row name.
-          row_names <- as.character(converted)
-          if (anyDuplicated(row_names)) {
-            warning("index contains duplicated values: row names not set")
-          } else {
-            rownames(df) <- converted
-          }
-        }
-      }
-
     }
   }
 

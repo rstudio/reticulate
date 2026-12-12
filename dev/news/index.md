@@ -33,6 +33,9 @@
   [\#1835](https://github.com/rstudio/reticulate/issues/1835),
   [\#1956](https://github.com/rstudio/reticulate/issues/1956)).
 
+- Virtual environments now use their base Python installation to find
+  the standard library. This fixes a startup warning with Python 3.15.
+
 - Python errors raised while converting arguments to an R function are
   now raised in the calling Python code, where they can be handled by
   `except` and `finally` blocks

@@ -275,10 +275,11 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   # build of R. Skip those we cannot load. Explicit selections above and
   # RETICULATE_PYTHON_FALLBACK still report mismatches at initialization.
   optional_config <- function(python, forced = NULL) {
-    if (inherits(python, "error"))
-      return(NULL)
-    config <- try(python_config(python, required_module, forced = forced))
-    if (!inherits(config, "try-error") && !is_incompatible_arch(config))
+    config <- tryCatch(
+      python_config(python, required_module, forced = forced),
+      error = function(e) NULL
+    )
+    if (!is.null(config) && !is_incompatible_arch(config))
       config
   }
 
@@ -286,8 +287,7 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   for (envname in c(use_environment, .globals$delay_load_imports$environment)) {
     if (is.na(envname))
       next
-    python <- tryCatch(py_resolve(envname), error = identity)
-    config <- optional_config(python, sprintf('import("%s")', required_module))
+    config <- optional_config(py_resolve(envname), sprintf('import("%s")', required_module))
     if (!is.null(config))
       return(config)
   }
@@ -307,8 +307,7 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   # e.g., given a call to import("bar"), look for an environment named "r-bar"
   for (module in c(required_module, .globals$delay_load_imports$module)) {
     envname <- paste0("r-", module)
-    python <- tryCatch(py_resolve(envname), error = identity)
-    config <- optional_config(python, sprintf('import("%s")', required_module))
+    config <- optional_config(py_resolve(envname), sprintf('import("%s")', required_module))
     if (!is.null(config))
       return(config)
   }
@@ -325,8 +324,7 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   }
 
   # Look for an r-reticulate virtual environment.
-  python <- tryCatch(py_resolve("r-reticulate", type = "virtualenv"), error = identity)
-  config <- optional_config(python)
+  config <- optional_config(py_resolve("r-reticulate", type = "virtualenv"))
   if (!is.null(config))
     return(config)
 

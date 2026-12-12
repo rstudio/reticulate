@@ -42,7 +42,7 @@ test_that("uv_run_tool() accepts R date and date-time cutoffs", {
       )
     },
     uv_binary = function(...) "uv",
-    resolve_python_version = function(...) list(version = "3.11"),
+    uv_python_list = function(...) list(version = "exclude-newer-test"),
     uv_exec = function(command, ...) {
       args[[length(args) + 1L]] <<- command
       0L
@@ -72,7 +72,7 @@ test_that("uv_get_or_create_env() accepts R date cutoffs", {
       exclude_newer = as.Date("2006-12-02")
     ),
     uv_binary = function(...) "uv",
-    resolve_python_version = function(...) list(version = "3.11", key = "cpython-3.11"),
+    uv_python_list = function(...) list(version = "3.11", key = "cpython-3.11"),
     maybe_shQuote = identity,
     uv_exec = function(command, ...) {
       args <<- command

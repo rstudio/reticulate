@@ -183,7 +183,7 @@
       > py_require(python_version = ">=3.10")
       > py_require(python_version = "<3.10")
       > uv_get_or_create_env()
-      Error in resolve_python_version(constraints = python_version, uv = uv) : 
+      Error in resolve_python_version(python_version, versions = pythons$version) : 
         Requested Python version constraints could not be satisfied.
         constraints: ">=3.10,<3.10"
       Hint: Call `py_require(python_version = <string>, action = "set")` to replace constraints.

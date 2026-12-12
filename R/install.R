@@ -370,7 +370,7 @@ py_write_requirements <- function(
 
     pkgs <- reqs$packages
     ver <- reqs$python_version
-    ver <- resolve_python_version(ver)$version
+    ver <- resolve_python_version(ver)
     if (is.null(reqs$python_version)) {
       ver <- sub("\\.[0-9]+$", "", ver)
     }

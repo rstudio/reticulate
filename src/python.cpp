@@ -4178,30 +4178,40 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       return py_to_r(values, true);
     }
 
-    PyObjectPtr datetime(PyImport_ImportModule("datetime"));
-    if (datetime.is_null())
-      throw PythonException(py_fetch_error());
-
     if (py_has_attr(dtype, "pyarrow_dtype")) {
-      // Arrow exposes temporal arrays in their original units. Iterating
-      // scalars can round timestamps or overflow long durations.
+      // Iterating Arrow scalars can round timestamps or overflow long durations.
       PyObjectPtr values(get_attr(series, "array"));
       PyObjectPtr arrow(PyObject_CallMethod(values, "__arrow_array__", NULL));
       if (arrow.is_null())
         throw PythonException(py_fetch_error());
-      PyObjectPtr array(PyObject_CallMethod(arrow, "to_numpy", NULL));
+
+      TemporalType type = TemporalType::Duration;
+      PyObjectPtr utc;
+      if (kind == "M") {
+        // Only Arrow timestamps expose tz, which is None for naive timestamps.
+        PyObjectPtr arrow_type(get_attr(arrow, "type"));
+        PyObject* tz;
+        if (PyObject_GetOptionalAttrString(arrow_type, "tz", &tz) < 0)
+          throw PythonException(py_fetch_error());
+        PyObjectPtr timezone(tz);
+        type = timezone.is_null() ? TemporalType::Date : TemporalType::Timestamp;
+        if (tz && tz != Py_None) {
+          // PyArrow 10 promotes zoned timestamps to nanoseconds in to_numpy().
+          // Drop the zone metadata while preserving the UTC counts and unit.
+          PyObjectPtr unit(get_attr(arrow_type, "unit"));
+          std::string target = "timestamp[" + as_std_string(unit) + "]";
+          utc.assign(PyObject_CallMethod(arrow, "cast", "s", target.c_str()));
+          if (utc.is_null())
+            throw PythonException(py_fetch_error());
+        }
+      }
+      PyObject* source = utc.is_null() ? arrow.get() : utc.get();
+      PyObjectPtr array(PyObject_CallMethod(source, "to_numpy", NULL));
       if (array.is_null())
         throw PythonException(py_fetch_error());
       PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
       if (nulls.is_null())
         throw PythonException(py_fetch_error());
-      TemporalType type = TemporalType::Duration;
-      if (kind == "M") {
-        PyObjectPtr scalar_type(get_attr(dtype, "type"));
-        PyObjectPtr date_type(get_attr(datetime, "date"));
-        type = scalar_type.get() == date_type.get() ?
-          TemporalType::Date : TemporalType::Timestamp;
-      }
       return numpy_temporal_to_r(array, IntegerVector(), type, nulls);
     }
 
@@ -4210,6 +4220,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       return numpy_temporal_to_r(values, IntegerVector(), TemporalType::Duration);
     }
 
+    PyObjectPtr datetime(PyImport_ImportModule("datetime"));
+    if (datetime.is_null())
+      throw PythonException(py_fetch_error());
     PyObjectPtr nat(get_attr(pandas, "NaT"));
     PyObjectPtr datetime_type(get_attr(datetime, "datetime"));
     Py_ssize_t size = PyObject_Size(series);

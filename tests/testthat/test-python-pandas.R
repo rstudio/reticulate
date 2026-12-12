@@ -549,15 +549,16 @@ test_that("Arrow timestamp columns and Series preserve values and nulls", {
   pa <- import("pyarrow", convert = FALSE)
 
   for (tz in list(NULL, "America/New_York")) {
-    dates <- list(pd$Timestamp("2020-01-01", tz = tz),
+    # Exercise both UTC offsets and a year outside the nanosecond range.
+    dates <- list(pd$Timestamp("2020-07-01", tz = tz),
                   pd$Timestamp("2500-01-01", tz = tz), NULL)
     for (values in list(list(NULL), dates)) {
       column <- pd$Series(values, dtype = pd$ArrowDtype(pa$timestamp("us", tz = tz)))
       actual <- py_to_r(column$to_frame("x"))$x
       expect_s3_class(actual, "POSIXct")
-      offset <- if (is.null(tz)) 0 else 5 * 3600
+      offset <- if (is.null(tz)) 0 else c(4, 5, NA) * 3600
       expected <- if (length(values) == 1L) NA_real_ else
-        c(1577836800, 16725225600, NA_real_) + offset
+        c(1593561600, 16725225600, NA_real_) + offset
       expect_identical(as.numeric(actual), expected)
       expect_identical(unname(py_to_r(column)), actual)
     }

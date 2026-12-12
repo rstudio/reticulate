@@ -469,6 +469,26 @@ test_that("pandas timedelta columns convert to difftime", {
   expect_equal(as.numeric(actual), c(-1e-9, 0, 1e-9), tolerance = 1e-20)
 })
 
+test_that("Arrow conversion requires NumPy at Python initialization", {
+  skip_if_no_pandas()
+  skip_if_not(py_module_available("pyarrow"))
+  skip_if(pandas_version() < "2.0")
+  message <- callr::r(function(python) {
+    library(reticulate)
+    # Hide NumPy during discovery, then make it available to pandas.
+    blocker <- file.path(tempdir(), "numpy.py")
+    writeLines("raise ImportError('NumPy unavailable')", blocker)
+    Sys.setenv(RETICULATE_PYTHON = python, PYTHONPATH = tempdir())
+    stopifnot(py_available(initialize = TRUE), !py_numpy_available())
+    unlink(blocker)
+    pd <- import("pandas", convert = FALSE)
+    pa <- import("pyarrow", convert = FALSE)
+    x <- pd$Series(list(NULL), dtype = pd$ArrowDtype(pa$timestamp("us")))
+    tryCatch(py_to_r(x), error = conditionMessage)
+  }, args = list(py_exe()))
+  expect_match(message, "Required version of NumPy not available")
+})
+
 test_that("Arrow date columns and Series preserve dates and nulls", {
   skip_if_no_pandas()
   skip_if_not(py_module_available("pyarrow"))
@@ -588,6 +608,31 @@ test_that("pandas periods remain Python objects in a list column", {
 
   empty <- pd$DataFrame(dict(x = pd$PeriodIndex(list(), freq = "M")))
   expect_identical(py_to_r(empty)$x, list())
+})
+
+test_that("pandas conversion propagates dtype errors", {
+  skip_if_no_pandas()
+  objects <- py_run_string("
+def make_frame():
+    import pandas as pd
+
+    class BrokenDtype(pd.api.extensions.ExtensionDtype):
+        name = 'broken'
+        @property
+        def kind(self):
+            raise ValueError('cannot determine dtype kind')
+
+    class BrokenSeries(pd.Series):
+        dtype = BrokenDtype()
+
+    class BrokenFrame(pd.DataFrame):
+        _constructor_sliced = BrokenSeries
+
+    return BrokenFrame({'x': [1]})
+
+frame = make_frame()
+", local = TRUE, convert = FALSE)
+  expect_error(py_to_r(objects$frame), "ValueError: cannot determine dtype kind")
 })
 
 test_that("pandas temporal conversion propagates unrelated errors", {

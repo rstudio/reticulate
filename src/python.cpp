@@ -1291,6 +1291,7 @@ PyObject* numpy () {
 }
 
 RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims, bool as_date = false) {
+  requireNumPy();
   PyObjectPtr dtype(PyObject_GetAttrString(x, "dtype"));
   if (dtype.is_null())
     throw PythonException(py_fetch_error());
@@ -4059,10 +4060,16 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   GILScope _gil;
   PyObject* series = series_.get();
 
-  // extract dtype
-  PyObjectPtr dtype(PyObject_GetAttrString(series, "dtype"));
-  const auto name = as_std_string(PyObjectPtr(PyObject_GetAttrString(dtype, "name")));
-  const auto kind = as_std_string(PyObjectPtr(PyObject_GetAttrString(dtype, "kind")));
+  auto get_attr = [](PyObject* object, const char* name) {
+    PyObject* attr = PyObject_GetAttrString(object, name);
+    if (attr == NULL)
+      throw PythonException(py_fetch_error());
+    return attr;
+  };
+
+  PyObjectPtr dtype(get_attr(series, "dtype"));
+  const auto name = as_std_string(PyObjectPtr(get_attr(dtype, "name")));
+  const auto kind = as_std_string(PyObjectPtr(get_attr(dtype, "kind")));
 
   const static std::set<std::string> nullable_dtypes({
     NULLABLE_INTEGERS,
@@ -4078,18 +4085,18 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   if (name == "category") {
 
     // get actual values and convert to R
-    PyObjectPtr cat(PyObject_GetAttrString(series, "cat"));
-    PyObjectPtr codes(PyObject_GetAttrString(cat, "codes"));
-    PyObjectPtr code_values(PyObject_GetAttrString(codes, "values"));
+    PyObjectPtr cat(get_attr(series, "cat"));
+    PyObjectPtr codes(get_attr(cat, "codes"));
+    PyObjectPtr code_values(get_attr(codes, "values"));
     IntegerVector factor = py_to_r(code_values, true);
 
     // get levels and convert to R
-    PyObjectPtr categories(PyObject_GetAttrString(dtype, "categories"));
-    PyObjectPtr category_values(PyObject_GetAttrString(categories, "values"));
+    PyObjectPtr categories(get_attr(dtype, "categories"));
+    PyObjectPtr category_values(get_attr(categories, "values"));
     RObject R_levels = py_to_r(category_values, true);
 
     // get "ordered" attribute
-    PyObjectPtr ordered(PyObject_GetAttrString(dtype, "ordered"));
+    PyObjectPtr ordered(get_attr(dtype, "ordered"));
 
 
     // Conversion already copied the codes into R-owned storage. Reindex in place.
@@ -4119,17 +4126,13 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));
     if (pandas.is_null())
       throw PythonException(py_fetch_error());
-    PyObjectPtr sparse_dtype(PyObject_GetAttrString(pandas, "SparseDtype"));
-    if (sparse_dtype.is_null())
-      throw PythonException(py_fetch_error());
+    PyObjectPtr sparse_dtype(get_attr(pandas, "SparseDtype"));
     int is_sparse = PyObject_IsInstance(dtype, sparse_dtype);
     if (is_sparse < 0)
       throw PythonException(py_fetch_error());
     if (is_sparse) {
       // Keep sparse columns as Python arrays.
-      PyObjectPtr values(PyObject_GetAttrString(series, "values"));
-      if (values.is_null())
-        throw PythonException(py_fetch_error());
+      PyObjectPtr values(get_attr(series, "values"));
       return py_to_r(values, true);
     }
 
@@ -4140,34 +4143,24 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     if (kind == "M" && py_has_attr(dtype, "pyarrow_dtype")) {
       // Arrow exposes dates and timestamps as datetime64 arrays in their
       // original units. Scalar timestamp() would round away nanoseconds.
-      PyObjectPtr values(PyObject_GetAttrString(series, "array"));
-      if (values.is_null())
-        throw PythonException(py_fetch_error());
+      PyObjectPtr values(get_attr(series, "array"));
       PyObjectPtr arrow(PyObject_CallMethod(values, "__arrow_array__", NULL));
       if (arrow.is_null())
         throw PythonException(py_fetch_error());
       PyObjectPtr dates(PyObject_CallMethod(arrow, "to_numpy", NULL));
       if (dates.is_null())
         throw PythonException(py_fetch_error());
-      PyObjectPtr scalar_type(PyObject_GetAttrString(dtype, "type"));
-      if (scalar_type.is_null())
-        throw PythonException(py_fetch_error());
-      PyObjectPtr date_type(PyObject_GetAttrString(datetime, "date"));
-      if (date_type.is_null())
-        throw PythonException(py_fetch_error());
+      PyObjectPtr scalar_type(get_attr(dtype, "type"));
+      PyObjectPtr date_type(get_attr(datetime, "date"));
       bool as_date = scalar_type.get() == date_type.get();
       return numpy_datetime_to_r(dates, IntegerVector(), as_date);
     }
 
-    PyObjectPtr nat(PyObject_GetAttrString(pandas, "NaT"));
-    if (nat.is_null())
-      throw PythonException(py_fetch_error());
+    PyObjectPtr nat(get_attr(pandas, "NaT"));
     PyObjectPtr datetime_type;
     PyObjectPtr second;
     if (kind == "M") {
-      datetime_type.assign(PyObject_GetAttrString(datetime, "datetime"));
-      if (datetime_type.is_null())
-        throw PythonException(py_fetch_error());
+      datetime_type.assign(get_attr(datetime, "datetime"));
     } else {
       // Older Arrow arrays yield Python timedeltas. A Python divisor works
       // with both scalar types and preserves pandas sub-microsecond values.
@@ -4246,18 +4239,14 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));
     if (pandas.is_null())
       throw PythonException(py_fetch_error());
-    PyObjectPtr period_dtype(PyObject_GetAttrString(pandas, "PeriodDtype"));
-    if (period_dtype.is_null())
-      throw PythonException(py_fetch_error());
+    PyObjectPtr period_dtype(get_attr(pandas, "PeriodDtype"));
     int is_period = PyObject_IsInstance(dtype, period_dtype);
     if (is_period < 0)
       throw PythonException(py_fetch_error());
     if (is_period) {
       // Keep the frequency and interval intact; callers can explicitly choose
       // labels or start/end timestamps in pandas before converting to R.
-      PyObjectPtr nat(PyObject_GetAttrString(pandas, "NaT"));
-      if (nat.is_null())
-        throw PythonException(py_fetch_error());
+      PyObjectPtr nat(get_attr(pandas, "NaT"));
       Py_ssize_t size = PyObject_Size(series);
       if (size < 0)
         throw PythonException(py_fetch_error());
@@ -4277,7 +4266,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       return result;
     }
 
-    PyObjectPtr values(PyObject_GetAttrString(series, "values"));
+    PyObjectPtr values(get_attr(series, "values"));
     R_obj = py_to_r(values, true);
 
   }

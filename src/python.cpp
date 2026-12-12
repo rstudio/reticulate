@@ -1290,7 +1290,7 @@ PyObject* numpy () {
   STATIC_MODULE("numpy")
 }
 
-RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims) {
+RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims, bool as_date = false) {
   PyObjectPtr dtype(PyObject_GetAttrString(x, "dtype"));
   if (dtype.is_null())
     throw PythonException(py_fetch_error());
@@ -1325,6 +1325,8 @@ RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims) {
   };
   Scale scale = scales.at(unit);
   scale.seconds *= multiplier;
+  if (as_date)
+    scale.units *= 86400;  // R dates count days since the Unix epoch.
 
   // Keep the integer counts until NaT has been identified. Converting them
   // to nanoseconds can overflow, and converting to double first loses the
@@ -1342,7 +1344,10 @@ RObject numpy_datetime_to_r(PyObject* x, const IntegerVector& dims) {
     result[i] = data[i] == INT64_MIN ? NA_REAL : data[i] * scale.seconds / scale.units;
   if (dims.size())
     result.attr("dim") = dims;
-  result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
+  if (as_date)
+    result.attr("class") = "Date";
+  else
+    result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
   return result;
 }
 
@@ -4128,11 +4133,34 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       return py_to_r(values, true);
     }
 
-    PyObjectPtr nat(PyObject_GetAttrString(pandas, "NaT"));
-    if (nat.is_null())
-      throw PythonException(py_fetch_error());
     PyObjectPtr datetime(PyImport_ImportModule("datetime"));
     if (datetime.is_null())
+      throw PythonException(py_fetch_error());
+
+    if (kind == "M" && py_has_attr(dtype, "pyarrow_dtype")) {
+      // Arrow exposes dates and timestamps as datetime64 arrays in their
+      // original units. Scalar timestamp() would round away nanoseconds.
+      PyObjectPtr values(PyObject_GetAttrString(series, "array"));
+      if (values.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr arrow(PyObject_CallMethod(values, "__arrow_array__", NULL));
+      if (arrow.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr dates(PyObject_CallMethod(arrow, "to_numpy", NULL));
+      if (dates.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr scalar_type(PyObject_GetAttrString(dtype, "type"));
+      if (scalar_type.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr date_type(PyObject_GetAttrString(datetime, "date"));
+      if (date_type.is_null())
+        throw PythonException(py_fetch_error());
+      bool as_date = scalar_type.get() == date_type.get();
+      return numpy_datetime_to_r(dates, IntegerVector(), as_date);
+    }
+
+    PyObjectPtr nat(PyObject_GetAttrString(pandas, "NaT"));
+    if (nat.is_null())
       throw PythonException(py_fetch_error());
     PyObjectPtr datetime_type;
     PyObjectPtr second;
@@ -4169,7 +4197,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       PyObjectPtr normalized;
       PyObject* scalar = value.get();
       if (kind == "M" && (PyObject*) Py_TYPE(value) == datetime_type.get()) {
-        // Older Arrow arrays yield Python datetimes, whose naive timestamp()
+        // Custom Series can yield Python datetimes, whose naive timestamp()
         // uses local time. Normalize them to pandas' UTC interpretation.
         normalized.assign(PyObject_CallMethod(pandas, "Timestamp", "O", value.get()));
         if (normalized.is_null())

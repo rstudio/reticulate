@@ -469,12 +469,38 @@ test_that("pandas timedelta columns convert to difftime", {
   expect_equal(as.numeric(actual), c(-1e-9, 0, 1e-9), tolerance = 1e-20)
 })
 
-test_that("Arrow timestamp columns preserve values and nulls", {
+test_that("Arrow date columns and Series preserve dates and nulls", {
+  skip_if_no_pandas()
+  skip_if_not(py_module_available("pyarrow"))
+  skip_if(pandas_version() < "2.0")
+  pd <- import("pandas", convert = FALSE)
+  pa <- import("pyarrow", convert = FALSE)
+  datetime <- import("datetime", convert = FALSE)
+
+  dates <- list(datetime$date(1937L, 1L, 1L), NULL, datetime$date(2500L, 1L, 1L))
+  for (type in list(pa$date32(), pa$date64())) {
+    for (values in list(dates, list(NULL))) {
+      column <- pd$Series(values, dtype = pd$ArrowDtype(type))
+      expected <- if (length(values) == 1L) as.Date(NA) else
+        as.Date(c("1937-01-01", NA, "2500-01-01"))
+      expect_identical(py_to_r(column$to_frame("x"))$x, expected)
+      expect_identical(unname(py_to_r(column)), expected)
+    }
+  }
+})
+
+test_that("Arrow timestamp columns and Series preserve values and nulls", {
   skip_if_no_pandas()
   skip_if_not(py_module_available("pyarrow"))
   pd <- import("pandas", convert = FALSE)
   skip_if(pandas_version() < "2.0")
   pa <- import("pyarrow", convert = FALSE)
+
+  type <- pa$timestamp("ns")
+  nanos <- pd$Series(pa$array(c(-1L, 0L, 1L), type = type),
+                     dtype = pd$ArrowDtype(type))
+  expect_identical(as.numeric(py_to_r(nanos$to_frame("x"))$x), c(-1e-9, 0, 1e-9))
+  expect_identical(as.numeric(py_to_r(nanos)), c(-1e-9, 0, 1e-9))
 
   for (tz in list(NULL, "America/New_York")) {
     dates <- list(pd$Timestamp("2020-01-01", tz = tz),
@@ -487,6 +513,7 @@ test_that("Arrow timestamp columns preserve values and nulls", {
       expected <- if (length(values) == 1L) NA_real_ else
         c(1577836800, 16725225600, NA_real_) + offset
       expect_identical(as.numeric(actual), expected)
+      expect_identical(unname(py_to_r(column)), actual)
     }
   }
 })

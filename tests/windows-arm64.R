@@ -84,6 +84,13 @@ test_windows_arm64 <- function(x64, arm64) {
   error <- tryCatch(reticulate::py_config(), error = conditionMessage)
   stopifnot(is.character(error), grepl("win-arm64", error), grepl("win-amd64", error))
 
+  # A package's optional request for x64 Python must not block a usable hint.
+  Sys.unsetenv("RETICULATE_PYTHON")
+  reticulate::use_python(x64, required = FALSE)
+  reticulate::use_python(arm64, required = FALSE)
+  config <- reticulate::py_discover_config()
+  stopifnot(normalizePath(config$python) == normalizePath(arm64))
+
   Sys.setenv(RETICULATE_PYTHON = python)
   stopifnot(reticulate::py_eval("__import__('sysconfig').get_platform()") == "win-arm64")
 }

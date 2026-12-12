@@ -287,13 +287,15 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   # check for `use_python(required = FALSE)`. This should rarely be triggered
   # any more by users, since the default value for `required` changed from FALSE to TRUE.
   # excepting if the use_*() call is within a `.onLoad()` call of a package.
-  # first call of use_*(,required = FALSE) wins
+  # The first compatible optional request wins.
   optional_requested_use_pythons <- reticulate_python_versions()
   for (python in optional_requested_use_pythons) {
-    try(return(python_config(
-      python, required_module,
-      forced = "use_python(, required = FALSE)"
-      )))
+    try({
+      config <- python_config(python, required_module,
+                              forced = "use_python(, required = FALSE)")
+      if (!is_incompatible_arch(config))
+        return(config)
+    })
   }
 
   # look in virtual environments that have a required module derived name,

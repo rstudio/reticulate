@@ -23,6 +23,7 @@ jobs:
         config:
           - { os: macOS-latest  , r: 'release', python: '' }
           - { os: windows-latest, r: 'release', python: '' }
+          - { os: windows-11-arm, r: 'release', python: '3.14' }
           - { os: ubuntu-latest , r: 'release', python: '' }
 
           - { os: ubuntu-latest, r: 'oldrel-1', python: '3.12' }
@@ -50,7 +51,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The discovery test puts x64 Python on PATH to verify that ARM64 R skips it.
+      # The package check embeds the native ARM64 Python installed in the next step.
       - uses: actions/setup-python@v7
+        if: matrix.config.os == 'windows-11-arm'
+        id: x64
+        with:
+          python-version: ${{ matrix.config.python }}
+          architecture: x64
+
+      - uses: actions/setup-python@v7
+        id: python
         if: matrix.config.python != '' && matrix.config.python != 'debug'
         with:
           python-version: ${{ matrix.config.python }}
@@ -60,6 +71,7 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.config.r }}
+          cran: ${{ matrix.config.os == 'windows-11-arm' && 'https://cran.r-universe.dev' || '' }}
           use-public-rspm: true
           # http-user-agent: ${{ matrix.config.http-user-agent }}
 
@@ -99,10 +111,7 @@ jobs:
           path_to_venv <- virtualenv_create(
             envname = "r-reticulate",
             python = Sys.which("python"), # placed on PATH by the setup-python action
-            packages = c(
-              "docutils", "pandas", "pyarrow", "scipy", "matplotlib", "ipython",
-              "tabulate", "plotly", "psutil", "kaleido", "wrapt", "altair"
-            )
+            requirements = "tests/ci/requirements.txt"
           )
           writeLines(
             paste0("RETICULATE_PYTHON=", virtualenv_python(path_to_venv)),
@@ -121,3 +130,6 @@ jobs:
 #           print(reticulate:::uv_get_or_create_env())
 
       - uses: r-lib/actions/check-r-package@v2
+        env:
+          RETICULATE_TEST_PYTHON_X64: ${{ steps.x64.outputs.python-path }}
+          RETICULATE_TEST_PYTHON_ARM64: ${{ steps.python.outputs.python-path }}

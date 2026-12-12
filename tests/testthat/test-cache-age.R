@@ -74,7 +74,7 @@ test_that("uv_run_tool() rejects an unusable managed uv install", {
       dir.create(dirname(uv), recursive = TRUE)
       stopifnot(file.copy(rscript, uv))
     },
-    resolve_python_version = function(...) {
+    uv_python_list = function(...) {
       stop("unusable uv reached the resolver", call. = FALSE)
     },
     .package = "reticulate"
@@ -115,7 +115,7 @@ test_that("uv_run_tool() caches a managed uv without rebuilding its path", {
         usable_calls <<- usable_calls + 1L
         TRUE
       },
-      resolve_python_version = function(constraints = NULL, uv = NULL) {
+      uv_python_list = function(uv, ...) {
         stopifnot(isTRUE(attr(uv, "reticulate-managed", exact = TRUE)))
         stop("resolved", call. = FALSE)
       },

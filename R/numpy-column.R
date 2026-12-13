@@ -106,6 +106,18 @@ vec_proxy_compare.np_array_column <- function(x, ...) {
 }
 
 #' @export
+`[<-.np_array_column` <- function(x, i, value) {
+  # rbind.data.frame() appends rows by assigning past the end of each column.
+  if (!missing(i) && is.numeric(i)) {
+    i <- vctrs::num_as_location(i, length(x), oob = "extend")
+    size <- max(length(x), i, na.rm = TRUE)
+    if (size > length(x))
+      length(x) <- size
+  }
+  NextMethod()
+}
+
+#' @export
 is.na.np_array_column <- function(x) {
   is.na(vctrs::field(x, "index"))
 }

@@ -38,6 +38,19 @@ test_that("NumPy columns have R row indexing in tibbles and data frames", {
   expect_error(np_array_column(x$view(np$recarray)), "subclass|ndarray")
 })
 
+test_that("base data frames can append NumPy rows when binding and merging", {
+  skip_if_no_numpy()
+  skip_if(getRversion() < "4.3.0")
+  skip_if_not_installed("vctrs", "0.7.0")
+  np <- import("numpy", convert = FALSE)
+  df <- data.frame(id = 1:3, pixels = np_array_column(np$arange(3L)))
+
+  bound <- rbind(df[3L, ], df[1:2, ])
+  expect_equal(as.array(bound$pixels), array(c(2L, 0L, 1L)))
+  joined <- merge(df, data.frame(id = 2:4), all = TRUE)
+  expect_identical(is.na(joined$pixels), c(FALSE, FALSE, FALSE, TRUE))
+})
+
 test_that("NumPy columns retain values and dtypes across layouts and binding", {
   skip_if_no_numpy()
   skip_if(getRversion() < "4.3.0")

@@ -2,6 +2,14 @@
 
 ## reticulate (development version)
 
+- [`as.array()`](https://rdrr.io/r/base/array.html) and
+  [`as.matrix()`](https://rdrr.io/r/base/matrix.html) now report a
+  conversion error when a NumPy array cannot be converted to R. This
+  prevents infinite recursion in
+  [`as.vector()`](https://rdrr.io/r/base/vector.html) and
+  [`as.double()`](https://rdrr.io/r/base/double.html)
+  ([\#1923](https://github.com/rstudio/reticulate/issues/1923)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   converts pandas datetime columns in bulk and preserves sub-microsecond
   precision when `POSIXct` can represent it

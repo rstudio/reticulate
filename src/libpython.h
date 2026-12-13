@@ -359,7 +359,8 @@ LIBPYTHON_EXTERN int (*PyObject_IsTrue)(PyObject *o);
 
 LIBPYTHON_EXTERN PyObject* (*Py_CompileStringExFlags)(const char *str, const char *filename, int start, PyCompilerFlags *flags, int optimize);
 
-#define PyObject_TypeCheck(o, tp) ((PyTypeObject*)Py_TYPE(o) == (tp)) || PyType_IsSubtype((PyTypeObject*)Py_TYPE(o), (tp))
+#define PyObject_TypeCheck(o, tp) \
+  ((PyTypeObject*)Py_TYPE(o) == (tp) || PyType_IsSubtype((PyTypeObject*)Py_TYPE(o), (tp)))
 
 
 #define PyModule_Check(op) PyObject_TypeCheck(op, PyModule_Type)

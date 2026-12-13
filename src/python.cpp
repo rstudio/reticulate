@@ -18,6 +18,7 @@ using namespace Rcpp;
 
 #include <climits>
 #include <fstream>
+#include <map>
 #include <time.h>
 
 #ifndef _WIN32
@@ -391,7 +392,6 @@ int narrow_array_typenum(int typenum) {
   case NPY_HALF:
   case NPY_FLOAT:
   case NPY_DOUBLE:
-  case NPY_DATETIME: // needs some additional special handling
     typenum = NPY_DOUBLE;
     break;
 
@@ -1267,56 +1267,20 @@ int scalar_list_type(PyObject* x) {
   return scalarType;
 }
 
-bool py_equal(PyObject* x, const std::string& str) {
-
-  PyObjectPtr pyStr(as_python_str(str));
-  if (pyStr.is_null())
-    throw PythonException(py_fetch_error());
-
-  return PyObject_RichCompareBool(x, pyStr, Py_EQ) == 1;
-
-}
-
-bool is_pandas_na(PyObject* x) {
-
-  // don't want to prematurely import pandas if we don't need it.
-  // ideally we would be able to do something like this
-  // static PyObject* pandas_NAType = NULL;
-  // if (pandas_NAType == NULL) {
-  //   PyObjectPtr inspect(py_import("pandas"));
-  //   if (inspect.is_null())
-  //     throw PythonException(py_fetch_error());
-  // }
-  //  PyObject* type = (PyObject*) Py_TYPE(object);
-  // if (type == NULL)
-  //   throw PythonException(py_fetch_error());
-
-  // call inspect.getmro to get the class and it's bases in
-  // method resolution order
-
-
-  // retrieve class object
-  PyObjectPtr pyClass(py_get_attr(x, "__class__"));
-  if (pyClass.is_null())
-    return false;
-
-  PyObjectPtr pyModule(py_get_attr(pyClass, "__module__"));
-  if (pyModule.is_null())
-    return false;
-
-  // check for expected module name
-  if (!py_equal(pyModule, "pandas._libs.missing"))
-    return false;
-
-  // retrieve class name
-  PyObjectPtr pyName(py_get_attr(pyClass, "__name__"));
-  if (pyName.is_null())
-    return false;
-
-  // check for expected names
-  return py_equal(pyName, "NAType") ||
-    py_equal(pyName, "C_NAType");
-
+// Return a new reference to pd.NA for this conversion, or NULL if unavailable.
+// NumPy conversions can run before pandas is imported.
+PyObject* get_pandas_na() {
+  static PyObject* pandas_name = as_python_str("pandas");
+  static PyObject* na_name = as_python_str("NA");
+  PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
+  // Python uses None in sys.modules to block an import.
+  if (pandas == NULL || !PyModule_Check(pandas))
+    return NULL;
+  // Compare by identity because NAType's module changes across pandas versions.
+  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), na_name); // borrowed
+  if (na)
+    Py_IncRef(na);
+  return na;
 }
 
 #define STATIC_MODULE(module)                                      \
@@ -1330,17 +1294,121 @@ PyObject* numpy () {
   STATIC_MODULE("numpy")
 }
 
+enum class TemporalType { Timestamp, Date, Duration };
+
+RObject numpy_temporal_to_r(PyObject* x, const IntegerVector& dims,
+                            TemporalType type = TemporalType::Timestamp,
+                            PyObject* nulls = NULL) {
+  requireNumPy();
+  PyObjectPtr dtype(PyObject_GetAttrString(x, "dtype"));
+  if (dtype.is_null())
+    throw PythonException(py_fetch_error());
+  PyObjectPtr metadata(PyObject_CallMethod(numpy(), "datetime_data", "O", dtype.get()));
+  if (metadata.is_null())
+    throw PythonException(py_fetch_error());
+  std::string unit = as_std_string(PyTuple_GetItem(metadata, 0));
+  int64_t multiplier = PyLong_AsLong(PyTuple_GetItem(metadata, 1));
+  if (PyErr_Occurred())
+    throw PythonException(py_fetch_error());
+
+  PyObjectPtr normalized;
+  if (unit == "Y" || unit == "M") {
+    // Calendar units have no fixed duration. Let NumPy resolve them to days;
+    // dates outside the datetime64[D] range are not supported here.
+    normalized.assign(PyObject_CallMethod(x, "astype", "s", "datetime64[D]"));
+    if (normalized.is_null())
+      throw PythonException(py_fetch_error());
+    x = normalized;
+    unit = "D";
+    multiplier = 1;
+  }
+
+  // Divide subsecond counts by an exact power of ten. Multiplying by
+  // 1e-9 can round an exact midnight into the previous day.
+  struct Scale { double seconds, units; };
+  const static std::map<std::string, Scale> scales = {
+    {"W", {604800, 1}}, {"D", {86400, 1}}, {"h", {3600, 1}},
+    {"m", {60, 1}}, {"s", {1, 1}}, {"generic", {1, 1}},
+    {"ms", {1, 1e3}}, {"us", {1, 1e6}}, {"ns", {1, 1e9}},
+    {"ps", {1, 1e12}}, {"fs", {1, 1e15}}, {"as", {1, 1e18}}
+  };
+  const Scale scale = scales.at(unit);
+  // Reduce the ratio before scaling large counts so equivalent dtypes
+  // (e.g. 1000ps and ns) round identically.
+  int64_t units = static_cast<int64_t>(scale.units);
+  int64_t gcd = units;
+  for (int64_t n = multiplier; n != 0; ) {
+    int64_t remainder = gcd % n;
+    gcd = n;
+    n = remainder;
+  }
+  const double seconds = scale.seconds * (multiplier / gcd);
+  units /= gcd;
+  if (type == TemporalType::Date)
+    units *= 86400;  // R dates count days since the Unix epoch.
+
+  // Keep the integer counts until NaT has been identified. Converting them
+  // to nanoseconds can overflow, and converting to double first loses the
+  // distinction between NaT and nearby valid int64 values.
+  PyObjectPtr counts(PyArray_FromAny(
+    x, PyArray_DescrFromType(NPY_LONGLONG), 0, 0,
+    NPY_ARRAY_FARRAY_RO | NPY_ARRAY_FORCECAST, NULL));
+  if (counts.is_null())
+    throw PythonException(py_fetch_error());
+  PyArrayObject* array = (PyArrayObject*) counts.get();
+  int64_t* data = (int64_t*) PyArray_DATA(array);
+  R_xlen_t size = PyArray_SIZE(array);
+
+  // Arrow can store INT64_MIN as a valid count. Only its null bitmap
+  // distinguishes that value from a null converted to NumPy NaT.
+  PyObjectPtr mask;
+  const npy_bool* missing = NULL;
+  if (nulls != NULL) {
+    mask.assign(PyArray_FromAny(nulls, PyArray_DescrFromType(NPY_BOOL),
+                                1, 1, NPY_ARRAY_FARRAY_RO, NULL));
+    if (mask.is_null())
+      throw PythonException(py_fetch_error());
+    PyArrayObject* flags = (PyArrayObject*) mask.get();
+    if (PyArray_SIZE(flags) != size)
+      stop("Temporal values and null mask differ in length");
+    missing = (const npy_bool*) PyArray_DATA(flags);
+  }
+
+  NumericVector result = no_init(size);
+  for (R_xlen_t i = 0; i < size; ++i) {
+    const int64_t count = data[i];
+    if (missing ? missing[i] : count == INT64_MIN) {
+      result[i] = NA_REAL;
+      continue;
+    }
+    // The count can exceed the exact integer range of a double even when
+    // the whole seconds fit. Divide before converting to floating point.
+    result[i] = (count / units) * seconds + (count % units) * seconds / units;
+  }
+  if (dims.size())
+    result.attr("dim") = dims;
+  if (type == TemporalType::Date) {
+    result.attr("class") = "Date";
+  } else if (type == TemporalType::Duration) {
+    result.attr("class") = "difftime";
+    result.attr("units") = "secs";
+  } else {
+    result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
+  }
+  return result;
+}
+
 PyObject* pandas_arrays () {
   STATIC_MODULE("pandas.arrays")
 }
 
-bool is_pandas_na_like(PyObject* x) {
+bool is_pandas_na_like(PyObject* x, PyObject* na) {
   const static PyObject* np_nan = PyObject_GetAttrString(numpy(), "nan");
-  return is_pandas_na(x) || (x == Py_None) || (x == (PyObject*)np_nan);
+  return x == na || x == Py_None || x == np_nan;
 }
 
-void set_string_element(SEXP rArray, int i, PyObject* pyStr) {
-  if (is_pandas_na_like(pyStr)) {
+void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
+  if (is_pandas_na_like(pyStr, na)) {
     SET_STRING_ELT(rArray, i, NA_STRING);
     return;
   }
@@ -1658,7 +1726,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
     // get the array
     PyArrayObject* array = (PyArrayObject*) x;
-    PyObjectPtr array_; // in case we need to decref before we're done;
 
     // get the dimensions -- treat 0-dim array (numpy scalar) as
     // a 1-dim for conversion to R (will end up with a single
@@ -1675,17 +1742,12 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
     // determine the target type of the array
     int og_typenum = PyArray_TYPE(array);
+    if (og_typenum == NPY_DATETIME)
+      return numpy_temporal_to_r(x, dimsVector);
     int typenum = narrow_array_typenum(og_typenum);
     if (typenum == -1) {
       simple = false;
       goto cant_convert;
-    }
-
-    if(og_typenum == NPY_DATETIME) {
-      PyObjectPtr dtype_str(as_python_str("datetime64[ns]"));
-      PyObject* array2 = PyObject_CallMethod(x, "astype", "O", (PyObject*) dtype_str.get()); // new ref
-      array_.assign(array2); // decref new array on scope exit
-      array = (PyArrayObject*) array2;
     }
 
     // Reuse compatible Fortran arrays; only the final R array needs its own
@@ -1733,15 +1795,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         double* rArray_ptr = REAL(rArray);
         for (int i=0; i<len; i++)
           rArray_ptr[i] = pData[i];
-        if(og_typenum == NPY_DATETIME) {
-          for (int i = 0; i<len; i++)
-            rArray_ptr[i] /= 1e9; // ns to s
-          RObject klass_(Rf_allocVector(STRSXP, 2));
-          SEXP klass = klass_;
-          Rf_setAttrib(rArray, R_ClassSymbol, klass); // protects, but rchk doesn't know
-          SET_STRING_ELT(klass, 0, Rf_mkChar("POSIXct"));
-          SET_STRING_ELT(klass, 1, Rf_mkChar("POSIXt"));
-        }
         break;
       }
 
@@ -1793,13 +1846,14 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           throw PythonException(py_fetch_error());
         }
 
+        PyObjectPtr na(get_pandas_na());
         for (int i=0; i<len; i++) {
           PyObjectPtr el(PyIter_Next(iter)); // returns an scalar array.
           PyObjectPtr pyStr(PyObject_CallMethod(el, "item", NULL));
           if (pyStr.is_null()) {
             throw PythonException(py_fetch_error());
           }
-          set_string_element(rArray, i, pyStr);
+          set_string_element(rArray, i, pyStr, na);
         }
         break;
       }
@@ -1810,10 +1864,11 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         PyObject** pData = (PyObject**)PyArray_DATA(array);
 
         // check for all strings
+        PyObjectPtr na(get_pandas_na());
         bool allStrings = true;
         for (npy_intp i=0; i<len; i++) {
           auto el = pData[i];
-          if (!is_python_str(el) && !is_pandas_na_like(el)) {
+          if (!is_python_str(el) && !is_pandas_na_like(el, na)) {
             allStrings = false;
             break;
           }
@@ -1824,7 +1879,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           rArray = Rf_allocArray(STRSXP, dimsVector);
           RObject protectArray(rArray);
           for (npy_intp i = 0; i < len; i++)
-            set_string_element(rArray, i, pData[i]);
+            set_string_element(rArray, i, pData[i], na);
           break;
         }
 
@@ -1870,17 +1925,12 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     // determine the type to convert to
     PyArray_DescrPtr descrPtr(PyArray_DescrFromScalar(x));
     int og_typenum = descrPtr.get()->type_num;
+    if (og_typenum == NPY_DATETIME)
+      return numpy_temporal_to_r(x, IntegerVector());
     int typenum = narrow_array_typenum(og_typenum);
     if (typenum == -1) {
       simple = false;
       goto cant_convert;
-    }
-
-    PyObjectPtr x_;
-    if(og_typenum == NPY_DATETIME) {
-      PyObjectPtr dtype_str(as_python_str("datetime64[ns]"));
-      x = PyObject_CallMethod(x, "astype", "O", (PyObject*) dtype_str.get()); // new ref
-      x_.assign(x); // decref new array on scope exit
     }
 
     PyArray_DescrPtr toDescr(PyArray_DescrFromType(typenum));
@@ -1908,13 +1958,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       npy_double value;
       PyArray_CastScalarToCtype(x, (void*)&value, toDescr);
       SEXP out = PROTECT(Rf_ScalarReal(value)); //  NumericVector::create(value);
-      if (og_typenum == NPY_DATETIME) {
-        REAL(out)[0] /= 1e9;
-        SEXP klass = Rf_allocVector(STRSXP, 2);
-        Rf_setAttrib(out, R_ClassSymbol, klass); // protects
-        SET_STRING_ELT(klass, 0, Rf_mkChar("POSIXct"));
-        SET_STRING_ELT(klass, 1, Rf_mkChar("POSIXt"));
-      }
       UNPROTECT(1);
       return out;
     }
@@ -4017,6 +4060,7 @@ RObject pandas_nullable_collect_values (PyObject* series) {
     throw PythonException(py_fetch_error());
   }
 
+  PyObjectPtr na(get_pandas_na());
   Vector<RTYPE> output(size, Rcpp::traits::get_na<RTYPE>());
   for(size_t i=0; i<size; i++) {
     PyObjectPtr item(PyIter_Next(iter));
@@ -4025,7 +4069,7 @@ RObject pandas_nullable_collect_values (PyObject* series) {
       throw PythonException(py_fetch_error());
     }
 
-    if (!is_pandas_na(item)) {
+    if (item.get() != na.get()) {
       output[i] = Rcpp::as<Vector<RTYPE>>(py_to_r(item, true))[0];
     }
   }
@@ -4065,9 +4109,16 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   GILScope _gil;
   PyObject* series = series_.get();
 
-  // extract dtype
-  PyObjectPtr dtype(PyObject_GetAttrString(series, "dtype"));
-  const auto name = as_std_string(PyObjectPtr(PyObject_GetAttrString(dtype, "name")));
+  auto get_attr = [](PyObject* object, const char* name) {
+    PyObject* attr = PyObject_GetAttrString(object, name);
+    if (attr == NULL)
+      throw PythonException(py_fetch_error());
+    return attr;
+  };
+
+  PyObjectPtr dtype(get_attr(series, "dtype"));
+  const auto name = as_std_string(PyObjectPtr(get_attr(dtype, "name")));
+  const auto kind = as_std_string(PyObjectPtr(get_attr(dtype, "kind")));
 
   const static std::set<std::string> nullable_dtypes({
     NULLABLE_INTEGERS,
@@ -4083,18 +4134,18 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   if (name == "category") {
 
     // get actual values and convert to R
-    PyObjectPtr cat(PyObject_GetAttrString(series, "cat"));
-    PyObjectPtr codes(PyObject_GetAttrString(cat, "codes"));
-    PyObjectPtr code_values(PyObject_GetAttrString(codes, "values"));
+    PyObjectPtr cat(get_attr(series, "cat"));
+    PyObjectPtr codes(get_attr(cat, "codes"));
+    PyObjectPtr code_values(get_attr(codes, "values"));
     IntegerVector factor = py_to_r(code_values, true);
 
     // get levels and convert to R
-    PyObjectPtr categories(PyObject_GetAttrString(dtype, "categories"));
-    PyObjectPtr category_values(PyObject_GetAttrString(categories, "values"));
+    PyObjectPtr categories(get_attr(dtype, "categories"));
+    PyObjectPtr category_values(get_attr(categories, "values"));
     RObject R_levels = py_to_r(category_values, true);
 
     // get "ordered" attribute
-    PyObjectPtr ordered(PyObject_GetAttrString(dtype, "ordered"));
+    PyObjectPtr ordered(get_attr(dtype, "ordered"));
 
 
     // Conversion already copied the codes into R-owned storage. Reindex in place.
@@ -4117,14 +4168,71 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
 
     R_obj = factor;
 
-  // special treatment for pd.TimeStamp
-  // if available, time zone information will be respected,
-  // but values returned to R will be in UTC
-  } else if (name == "datetime64[ns]" ||
+  // Datetimes and timedeltas both expose .dt, as do periods. Dispatch on
+  // dtype instead. timestamp() respects time zones and returns UTC seconds.
+  } else if (kind == "M" || kind == "m") {
 
-    // if a time zone is present, dtype is "object"
-    py_has_attr(series, "dt")) {
+    PyObjectPtr pandas(PyImport_ImportModule("pandas"));
+    if (pandas.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr sparse_dtype(get_attr(pandas, "SparseDtype"));
+    int is_sparse = PyObject_IsInstance(dtype, sparse_dtype);
+    if (is_sparse < 0)
+      throw PythonException(py_fetch_error());
+    if (is_sparse) {
+      // Keep sparse columns as Python arrays.
+      PyObjectPtr values(get_attr(series, "values"));
+      return py_to_r(values, true);
+    }
 
+    if (py_has_attr(dtype, "pyarrow_dtype")) {
+      // Iterating Arrow scalars can round timestamps or overflow long durations.
+      PyObjectPtr values(get_attr(series, "array"));
+      PyObjectPtr arrow(PyObject_CallMethod(values, "__arrow_array__", NULL));
+      if (arrow.is_null())
+        throw PythonException(py_fetch_error());
+
+      TemporalType type = TemporalType::Duration;
+      PyObjectPtr utc;
+      if (kind == "M") {
+        // Only Arrow timestamps expose tz, which is None for naive timestamps.
+        PyObjectPtr arrow_type(get_attr(arrow, "type"));
+        PyObject* tz;
+        if (PyObject_GetOptionalAttrString(arrow_type, "tz", &tz) < 0)
+          throw PythonException(py_fetch_error());
+        PyObjectPtr timezone(tz);
+        type = timezone.is_null() ? TemporalType::Date : TemporalType::Timestamp;
+        if (tz && tz != Py_None) {
+          // PyArrow 10 promotes zoned timestamps to nanoseconds in to_numpy().
+          // Drop the zone metadata while preserving the UTC counts and unit.
+          PyObjectPtr unit(get_attr(arrow_type, "unit"));
+          std::string target = "timestamp[" + as_std_string(unit) + "]";
+          utc.assign(PyObject_CallMethod(arrow, "cast", "s", target.c_str()));
+          if (utc.is_null())
+            throw PythonException(py_fetch_error());
+        }
+      }
+      PyObject* source = utc.is_null() ? arrow.get() : utc.get();
+      PyObjectPtr array(PyObject_CallMethod(source, "to_numpy", NULL));
+      if (array.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+      if (nulls.is_null())
+        throw PythonException(py_fetch_error());
+      return numpy_temporal_to_r(array, IntegerVector(), type, nulls);
+    }
+
+    if (kind == "m") {
+      PyObjectPtr values(get_attr(series, "values"));
+      return numpy_temporal_to_r(values, IntegerVector(), TemporalType::Duration);
+    }
+
+    PyObjectPtr datetime(PyImport_ImportModule("datetime"));
+    if (datetime.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr nat(get_attr(pandas, "NaT"));
+    PyObjectPtr na(get_pandas_na());
+    PyObjectPtr datetime_type(get_attr(datetime, "datetime"));
     Py_ssize_t size = PyObject_Size(series);
     if (size < 0)
       throw PythonException(py_fetch_error());
@@ -4132,23 +4240,38 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     if (iter.is_null())
       throw PythonException(py_fetch_error());
 
-    DatetimeVector R_posixct(size);
+    NumericVector result(size);
     for (Py_ssize_t i = 0; i < size; ++i) {
       PyObjectPtr value(PyIter_Next(iter));
       if (value.is_null())
         throw PythonException(py_fetch_error());
 
-      // timestamp() respects time zones; NaT raises instead of returning a value.
-      PyObjectPtr timestamp(PyObject_CallMethod(value, "timestamp", NULL));
-      if (timestamp.is_null()) {
-        R_posixct[i] = R_NaN;
-        PyErr_Clear();
-      } else {
-        R_posixct[i] = PyFloat_AsDouble(timestamp);
+      if (value.get() == nat.get() || value.get() == Py_None || value.get() == na.get()) {
+        result[i] = NA_REAL;
+        continue;
       }
+
+      PyObjectPtr normalized;
+      PyObject* scalar = value.get();
+      if ((PyObject*) Py_TYPE(value) == datetime_type.get()) {
+        // Custom Series can yield Python datetimes, whose naive timestamp()
+        // uses local time. Normalize them to pandas' UTC interpretation.
+        normalized.assign(PyObject_CallMethod(pandas, "Timestamp", "O", value.get()));
+        if (normalized.is_null())
+          throw PythonException(py_fetch_error());
+        scalar = normalized.get();
+      }
+
+      PyObjectPtr seconds(PyObject_CallMethod(scalar, "timestamp", NULL));
+      if (seconds.is_null())
+        throw PythonException(py_fetch_error());
+      result[i] = PyFloat_AsDouble(seconds);
+      if (PyErr_Occurred())
+        throw PythonException(py_fetch_error());
     }
 
-    return R_posixct;
+    result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
+    return result;
 
 
   // Data types starting with Capitalized case are used as the nullable datatypes in
@@ -4170,7 +4293,37 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   // default case
   } else {
 
-    PyObjectPtr values(PyObject_GetAttrString(series, "values"));
+    PyObjectPtr pandas(PyImport_ImportModule("pandas"));
+    if (pandas.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr period_dtype(get_attr(pandas, "PeriodDtype"));
+    int is_period = PyObject_IsInstance(dtype, period_dtype);
+    if (is_period < 0)
+      throw PythonException(py_fetch_error());
+    if (is_period) {
+      // Keep the frequency and interval intact; callers can explicitly choose
+      // labels or start/end timestamps in pandas before converting to R.
+      PyObjectPtr nat(get_attr(pandas, "NaT"));
+      Py_ssize_t size = PyObject_Size(series);
+      if (size < 0)
+        throw PythonException(py_fetch_error());
+      PyObjectPtr iter(PyObject_GetIter(series));
+      if (iter.is_null())
+        throw PythonException(py_fetch_error());
+      List result(size);
+      for (Py_ssize_t i = 0; i < size; ++i) {
+        PyObjectPtr value(PyIter_Next(iter));
+        if (value.is_null())
+          throw PythonException(py_fetch_error());
+        if (value.get() == nat.get())
+          result[i] = LogicalVector::create(NA_LOGICAL);
+        else
+          result[i] = py_to_r(value, true);
+      }
+      return result;
+    }
+
+    PyObjectPtr values(get_attr(series, "values"));
     R_obj = py_to_r(values, true);
 
   }

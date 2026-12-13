@@ -161,9 +161,16 @@ py_to_r.collections.OrderedDict <- function(x) {
 #' @export
 py_to_r.pandas.core.series.Series <- function(x) {
   local_conversion_scope(x, FALSE)
-  values <- py_to_r(x$values)
-  index <- py_to_r(x$index)
   bt <- import("builtins")
+  pd <- import("pandas", convert = FALSE)
+  dtype <- x$dtype
+  kind <- as_r_value(dtype$kind)
+  arrow_datetime <- kind == "M" && py_has_attr(dtype, "pyarrow_dtype")
+  values <- if (kind == "m" || arrow_datetime || bt$isinstance(dtype, pd$PeriodDtype))
+    py_convert_pandas_series(x)
+  else
+    py_to_r(x$values)
+  index <- py_to_r(x$index)
   names(values) <- as.character(bt$list(index$map(bt$str)))
   values
 }
@@ -305,19 +312,8 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
   attr(df, "row.names") <- c(NA_integer_, py_to_r(-x$shape[[0L]]))
   class(df) <- "data.frame"
 
-  # attempt to copy over index, and set as rownames when appropriate
-  #
-  # TODO: should we tag the R data.frame with the original Python index
-  # object in case users need it?
-  #
-  # TODO: Pandas allows for a large variety of index formats; we should
-  # try to explicitly whitelist a small family which we can represent
-  # effectively in R
+  # Keep the original index even when it can't be used as R row names.
   index <- x$index
-
-  # tag the returned object with the Python index, in case
-  # the user needs to explicitly access / munge the index
-  # for some need
   attr(df, "pandas.index") <- index
 
   if (inherits(index, c("pandas.core.indexes.base.Index",
@@ -325,16 +321,11 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
                         "pandas.Index"
                       ))) {
 
-    if (inherits(index, c("pandas.core.indexes.range.RangeIndex",
-                          "pandas.indexes.range.RangeIndex",
-                          "pandas.RangeIndex"
-                        )) &&
-        np$issubdtype(index$dtype, np$number))
-    {
-      # check for a range index from 0 -> n. in such a case, we don't need
-      # to copy or translate the index. note that we need to translate from
-      # Python's 0-based indexing to R's one-based indexing.
-      #
+    is_range <- inherits(index, c("pandas.core.indexes.range.RangeIndex",
+                                  "pandas.indexes.range.RangeIndex",
+                                  "pandas.RangeIndex")) &&
+      np$issubdtype(index$dtype, np$number)
+    if (is_range) {
       # NOTE: `_start` and friends were deprecated with Pandas 0.25.0,
       # with non-private versions preferred for access instead
       if (reticulate::py_has_attr(index, "start"))
@@ -350,43 +341,32 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
         step  <- py_to_r(index[["_step"]])
       }
 
-      if (start != 0 || stop != nrow(df) || step != 1) {
-        values <- tryCatch(py_to_r(index$values), error = identity)
-        if (is.numeric(values)) {
-          rownames(df) <- values + 1
-        }
-      }
+      # Keep R's compact automatic row names without materializing the index.
+      if (start == 0L && stop == nrow(df) && step == 1L)
+        return(df)
     }
 
-    else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
-                               "pandas.tseries.index.DatetimeIndex",
-                               "pandas.DatetimeIndex"
-                              ))) {
-
-      converted <- tryCatch(py_to_r(index$values), error = identity)
-
+    converted <- tryCatch(py_to_r(index$values), error = identity)
+    if (is_range && is.numeric(converted)) {
+      # Preserve the existing one-based adjustment for nondefault ranges.
+      converted <- converted + 1
+    } else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
+                                 "pandas.tseries.index.DatetimeIndex",
+                                 "pandas.DatetimeIndex"))) {
       tz <- index[["tz"]]
-      if (inherits(tz, "pytz.tzinfo.BaseTzInfo") ||
-          inherits(tz, "pytz.UTC"))
-      {
+      if (inherits(tz, c("pytz.tzinfo.BaseTzInfo", "pytz.UTC"))) {
         zone <- tryCatch(py_to_r(tz$zone), error = function(e) NULL)
         if (!is.null(zone) && zone %in% OlsonNames())
           attr(converted, "tzone") <- zone
       }
-
-      rownames(df) <- converted
     }
 
-    else {
-      converted <- tryCatch(py_to_r(index$values), error = identity)
-      if (is.character(converted) || is.numeric(converted)) {
-        if (any(duplicated(converted))) {
-          warning("index contains duplicated values: row names not set")
-        } else {
-          rownames(df) <- converted
-        }
-      }
-
+    if (is.character(converted) || is.numeric(converted) ||
+        inherits(converted, "POSIXct")) {
+      # Check for missing values before formatting turns NaN into "NaN".
+      # make.names = NA uses automatic row names if formatted labels collide.
+      if (!anyNA(converted))
+        .rowNamesDF(df, make.names = NA) <- converted
     }
   }
 

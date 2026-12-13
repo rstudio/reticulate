@@ -1,5 +1,16 @@
 # reticulate (development version)
 
+- `py_to_r()` converts pandas timedelta columns to `difftime` and preserves
+  period values as Python objects in list columns. With pandas 2.0 or later,
+  Arrow-backed dates convert to `Date`, timestamps to `POSIXct`, and durations
+  to `difftime` in both columns and standalone Series. Missing temporal values
+  become `NA`. Unrelated conversion errors are reported. NumPy datetime
+  conversion preserves dates outside the nanosecond range, including year 2500.
+
+- `py_to_r()` now uses automatic R row names without warning when pandas
+  index labels are missing or would produce duplicate row names. The
+  original index remains available in the `pandas.index` attribute.
+
 - Native R on Windows ARM64 can now use ARM64 Python. Discovery finds ARM64
   installations in the Windows registry and on `PATH`, even when an x64
   `python.exe` comes first. Managed environments created by `py_require()`
@@ -32,7 +43,7 @@
   original streams, so subsequent logging no longer writes to a previous
   capture buffer. Explicit handler stream changes made during capture are
   preserved.
-  
+
 - R callbacks invoked by Python background threads now return interrupts and
   `SystemExit` to the requesting thread. Callback scheduling no longer blocks
   Python from draining a full pending-call queue, and event polling retries

@@ -7,9 +7,9 @@
   become `NA`. Unrelated conversion errors are reported. NumPy datetime
   conversion preserves dates outside the nanosecond range, including year 2500.
 
-- When converting a pandas index to R row names, `py_to_r()` warns and keeps
-  the default row names if any labels are missing or become duplicates.
-  The original index remains available in the `pandas.index` attribute.
+- `py_to_r()` now uses automatic R row names without warning when pandas
+  index labels are missing or would produce duplicate row names. The
+  original index remains available in the `pandas.index` attribute.
 
 - Native R on Windows ARM64 can now use ARM64 Python. Discovery finds ARM64
   installations in the Windows registry and on `PATH`, even when an x64

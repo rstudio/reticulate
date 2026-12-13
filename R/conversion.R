@@ -312,19 +312,8 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
   attr(df, "row.names") <- c(NA_integer_, py_to_r(-x$shape[[0L]]))
   class(df) <- "data.frame"
 
-  # attempt to copy over index, and set as rownames when appropriate
-  #
-  # TODO: should we tag the R data.frame with the original Python index
-  # object in case users need it?
-  #
-  # TODO: Pandas allows for a large variety of index formats; we should
-  # try to explicitly whitelist a small family which we can represent
-  # effectively in R
+  # Keep the original index even when it can't be used as R row names.
   index <- x$index
-
-  # tag the returned object with the Python index, in case
-  # the user needs to explicitly access / munge the index
-  # for some need
   attr(df, "pandas.index") <- index
 
   if (inherits(index, c("pandas.core.indexes.base.Index",
@@ -337,10 +326,6 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
                                   "pandas.RangeIndex")) &&
       np$issubdtype(index$dtype, np$number)
     if (is_range) {
-      # check for a range index from 0 -> n. in such a case, we don't need
-      # to copy or translate the index. note that we need to translate from
-      # Python's 0-based indexing to R's one-based indexing.
-      #
       # NOTE: `_start` and friends were deprecated with Pandas 0.25.0,
       # with non-private versions preferred for access instead
       if (reticulate::py_has_attr(index, "start"))
@@ -356,12 +341,14 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
         step  <- py_to_r(index[["_step"]])
       }
 
-      if (start == 0 && stop == nrow(df) && step == 1)
+      # Keep R's compact automatic row names without materializing the index.
+      if (start == 0L && stop == nrow(df) && step == 1L)
         return(df)
     }
 
     converted <- tryCatch(py_to_r(index$values), error = identity)
     if (is_range && is.numeric(converted)) {
+      # Preserve the existing one-based adjustment for nondefault ranges.
       converted <- converted + 1
     } else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
                                  "pandas.tseries.index.DatetimeIndex",
@@ -376,14 +363,10 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
 
     if (is.character(converted) || is.numeric(converted) ||
         inherits(converted, "POSIXct")) {
-      if (anyNA(converted)) {
-        warning("index contains missing values: row names not set")
-      } else if (anyDuplicated(as.character(converted))) {
-        # Distinct numbers or timestamps can format to the same R row name.
-        warning("index contains duplicated values: row names not set")
-      } else {
-        rownames(df) <- converted
-      }
+      # Check for missing values before formatting turns NaN into "NaN".
+      # make.names = NA uses automatic row names if formatted labels collide.
+      if (!anyNA(converted))
+        .rowNamesDF(df, make.names = NA) <- converted
     }
   }
 

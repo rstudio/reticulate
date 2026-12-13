@@ -315,43 +315,37 @@ test_that("integer pandas indexes retain integer R row names", {
   expect_identical(rownames(actual), c("1", "2", "4"))
 })
 
-test_that("missing pandas index labels preserve the table and original index", {
+test_that("default, missing and duplicate pandas indexes keep automatic row names", {
   skip_if_no_pandas()
+  withr::local_envvar(TZ = "UTC")
   pd <- import("pandas", convert = FALSE)
   np <- import("numpy", convert = FALSE)
   dates <- pd$DatetimeIndex(list("2020-01-01", pd$NaT))
-  indexes <- list(dates, dates$tz_localize("America/New_York"),
-                  pd$DatetimeIndex(list(pd$NaT, pd$NaT)),
-                  pd$Index(list("a", NULL), dtype = "object"),
-                  pd$Index(list(1, np$nan)))
-  for (index in indexes) {
-    frame <- pd$DataFrame(dict(x = c(10, 20)), index = index)
-    expect_warning(actual <- py_to_r(frame),
-                   "index contains missing values: row names not set")
-    expect_identical(actual$x, c(10, 20))
-    expect_identical(rownames(actual), c("1", "2"))
-    expect_true(py_to_r(index$equals(attr(actual, "pandas.index"))))
-  }
-})
-
-test_that("pandas index labels must be unique as R row names", {
-  skip_if_no_pandas()
-  pd <- import("pandas", convert = FALSE)
-  withr::local_envvar(TZ = "UTC")
   indexes <- list(
+    pd$RangeIndex(2L),
+    dates, dates$tz_localize("America/New_York"),
+    pd$DatetimeIndex(list(pd$NaT, pd$NaT)),
+    pd$Index(list("a", NULL), dtype = "object"),
+    pd$Index(list(1, np$nan)),
+    pd$Index(c("a", "a")),
     pd$DatetimeIndex(c("2020-01-01", "2020-01-01")),
     pd$to_datetime(c(1000000000L, 1000000001L), unit = "ns"),
     pd$RangeIndex(1e15, 1e15 + 2) # both labels format as 1e+15
   )
   for (index in indexes) {
     frame <- pd$DataFrame(dict(x = c(10, 20)), index = index)
-    expect_warning(actual <- py_to_r(frame),
-                   "index contains duplicated values: row names not set")
+    expect_no_warning(actual <- py_to_r(frame))
     expect_identical(actual$x, c(10, 20))
     expect_identical(rownames(actual), c("1", "2"))
     expect_true(py_to_r(index$equals(attr(actual, "pandas.index"))))
+    expect_identical(py_to_r(r_to_py(actual)$index$tolist()), 0:1)
   }
+})
 
+test_that("valid datetime and nondefault range indexes become R row names", {
+  skip_if_no_pandas()
+  withr::local_envvar(TZ = "UTC")
+  pd <- import("pandas", convert = FALSE)
   index <- pd$DatetimeIndex(c("2020-01-01", "2020-01-02"))
   actual <- py_to_r(pd$DataFrame(dict(x = c(10, 20)), index = index))
   expect_identical(rownames(actual), c("2020-01-01", "2020-01-02"))
@@ -440,10 +434,7 @@ test_that("pandas datetime columns retain timestamps and missing values", {
     dates <- pd$DatetimeIndex(values)$tz_localize(tz)
     for (index in list(c("x", "y", "z"), c("x", "x", "z"))) {
       frame <- pd$DataFrame(dict(x = dates), index = index)
-      if (anyDuplicated(index))
-        expect_warning(converted <- py_to_r(frame), "index contains duplicated values")
-      else
-        converted <- py_to_r(frame)
+      expect_no_warning(converted <- py_to_r(frame))
       actual <- converted$x
       expect_s3_class(actual, "POSIXct")
       offset <- if (is.null(tz)) 0 else 5 * 3600

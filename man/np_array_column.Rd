@@ -31,13 +31,15 @@ Row binding requires matching dtypes and trailing dimensions.
 Use \code{\link[=r_to_py]{r_to_py()}} to retrieve the selected rows as a NumPy array. An unchanged
 column can return its original array; other selections are gathered in
 batches. \code{\link[=np_array]{np_array()}} also accepts a column and applies its \code{dtype} and
-\code{order} arguments. \code{as.array()} converts the selected values to an R array.
+\code{order} arguments. \code{as.array()} uses \code{\link[=py_to_r]{py_to_r()}} to convert the selected
+values to R. Arrays with unsupported dtypes, such as structured arrays,
+remain NumPy arrays.
 Passing a column to a Python function performs the same conversion as
 \code{r_to_py()}.
 
-Arithmetic with another column or an R scalar runs in NumPy and returns a
-column. Columns must have matching trailing dimensions and compatible row
-counts (equal lengths, or one column with a single row). This also works in
+Arithmetic with another column or a non-missing R scalar runs in NumPy and
+returns a column. Columns must have matching trailing dimensions and either
+equal lengths or a single row in one column. This also works in
 grouped dplyr mutations. Use \code{np_array()} when you need other NumPy operations
 or explicit broadcasting.
 

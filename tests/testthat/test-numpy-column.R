@@ -163,7 +163,10 @@ test_that("NumPy column arithmetic handles both operands and unary operators", {
 
   # Rows are observations, so they must not broadcast as trailing features.
   matrix_column <- np_array_column(np$ones(c(2L, 3L), dtype = "int16"))
-  scalar_rows <- np_array_column(np$arange(3L, dtype = "int16"))
+  scalar_rows <- np_array_column(np$arange(3L))
+  expect_error(scalar_rows + NA, "non-missing scalar")
+  expect_error(NA_integer_ + scalar_rows, "non-missing scalar")
+  expect_error(scalar_rows + matrix(2L), "non-missing scalar")
   expect_error(matrix_column + scalar_rows, "trailing dimensions")
   expect_error(matrix_column + np_array_column(np$ones(c(3L, 3L))), "recycle|size")
   expect_true(py_to_r(np$array_equal(np_array(matrix_column + matrix_column[1L]),

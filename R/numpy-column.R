@@ -22,13 +22,15 @@
 #' Use [r_to_py()] to retrieve the selected rows as a NumPy array. An unchanged
 #' column can return its original array; other selections are gathered in
 #' batches. [np_array()] also accepts a column and applies its `dtype` and
-#' `order` arguments. `as.array()` converts the selected values to an R array.
+#' `order` arguments. `as.array()` uses [py_to_r()] to convert the selected
+#' values to R. Arrays with unsupported dtypes, such as structured arrays,
+#' remain NumPy arrays.
 #' Passing a column to a Python function performs the same conversion as
 #' `r_to_py()`.
 #'
-#' Arithmetic with another column or an R scalar runs in NumPy and returns a
-#' column. Columns must have matching trailing dimensions and compatible row
-#' counts (equal lengths, or one column with a single row). This also works in
+#' Arithmetic with another column or a non-missing R scalar runs in NumPy and
+#' returns a column. Columns must have matching trailing dimensions and either
+#' equal lengths or a single row in one column. This also works in
 #' grouped dplyr mutations. Use `np_array()` when you need other NumPy operations
 #' or explicit broadcasting.
 #'
@@ -183,7 +185,8 @@ Ops.np_array_column <- function(e1, e2) {
   operand <- function(x) {
     if (inherits(x, "np_array_column"))
       return(r_to_py(x))
-    stopifnot(is.atomic(x), length(x) == 1L)
+    if (!is.atomic(x) || length(x) != 1L || !is.null(dim(x)) || anyNA(x))
+      stop("NumPy column arithmetic requires another column or a non-missing scalar.")
     x
   }
   args <- if (missing(e2)) list(operand(e1)) else list(operand(e1), operand(e2))

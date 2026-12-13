@@ -164,6 +164,9 @@ test_that("numpy non-simple arrays work", {
   expect_s3_class(rec_array, "numpy.ndarray")
   expect_s3_class(rec_array, "python.builtin.object")
 
+  for (coerce in list(as.array, as.matrix, as.vector, as.double))
+    expect_error(coerce(rec_array), "Cannot convert a NumPy array with dtype")
+
   skip_if_no_pandas()
   # Test that a registered S3 method for the non-simple numpy array will be
   # called. (Note, some packages, like {zellkonverter}, will register this
@@ -188,7 +191,17 @@ test_that("numpy non-simple arrays work", {
   arr <- py_to_r(result$rec_array)
   expect_identical(arr, rbind(c(1, 2),
                               c(3, 4)))
+  expect_identical(as.array(rec_array), arr)
 
+})
+
+test_that("array coercion reports when NumPy was unavailable at startup (#1923)", {
+  skip_if_no_numpy()
+  message <- in_fresh_r({
+    x <- reticulate::import("numpy")$array(1:3)
+    tryCatch(as.vector(x), error = conditionMessage)
+  }, python = py_exe(), delay_numpy = TRUE)
+  expect_match(message, "NumPy was unavailable when Python initialized")
 })
 
 test_that("NumPy strings convert when pandas imports are blocked", {

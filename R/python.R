@@ -640,13 +640,22 @@ names.python.builtin.module <- function(x) {
 
 #' @export
 as.array.numpy.ndarray <- function(x, ...) {
-  py_to_r(x)
+  a <- py_to_r(x)
+  if (!inherits(a, "numpy.ndarray"))
+    return(a)
+
+  # Returning an ndarray would send as.vector() and as.double() back here.
+  if (!py_numpy_available())
+    stop("NumPy was unavailable when Python initialized. ",
+         "Restart R with NumPy installed in the selected Python environment.",
+         call. = FALSE)
+
+  stop("Cannot convert a NumPy array with dtype ", py_str(x$dtype), " to R.",
+       call. = FALSE)
 }
 
 #' @export
-as.matrix.numpy.ndarray <- function(x, ...) {
-  py_to_r(x)
-}
+as.matrix.numpy.ndarray <- as.array.numpy.ndarray
 
 #' @export
 as.vector.numpy.ndarray <- function(x, mode = "any") {

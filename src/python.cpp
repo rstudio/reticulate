@@ -4168,8 +4168,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
 
     R_obj = factor;
 
-  // Datetimes and timedeltas both expose .dt, as do periods. Dispatch on
-  // dtype instead. timestamp() respects time zones and returns UTC seconds.
+  // Datetimes ("M") and timedeltas ("m") share the .dt accessor with periods.
   } else if (kind == "M" || kind == "m") {
 
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));
@@ -4227,52 +4226,20 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       return numpy_temporal_to_r(values, IntegerVector(), TemporalType::Duration);
     }
 
-    PyObjectPtr datetime(PyImport_ImportModule("datetime"));
-    if (datetime.is_null())
-      throw PythonException(py_fetch_error());
-    PyObjectPtr nat(get_attr(pandas, "NaT"));
-    PyObjectPtr na(get_pandas_na());
-    PyObjectPtr datetime_type(get_attr(datetime, "datetime"));
-    Py_ssize_t size = PyObject_Size(series);
-    if (size < 0)
-      throw PythonException(py_fetch_error());
-    PyObjectPtr iter(PyObject_GetIter(series));
-    if (iter.is_null())
-      throw PythonException(py_fetch_error());
-
-    NumericVector result(size);
-    for (Py_ssize_t i = 0; i < size; ++i) {
-      PyObjectPtr value(PyIter_Next(iter));
-      if (value.is_null())
-        throw PythonException(py_fetch_error());
-
-      if (value.get() == nat.get() || value.get() == Py_None || value.get() == na.get()) {
-        result[i] = NA_REAL;
-        continue;
-      }
-
-      PyObjectPtr normalized;
-      PyObject* scalar = value.get();
-      if ((PyObject*) Py_TYPE(value) == datetime_type.get()) {
-        // Custom Series can yield Python datetimes, whose naive timestamp()
-        // uses local time. Normalize them to pandas' UTC interpretation.
-        normalized.assign(PyObject_CallMethod(pandas, "Timestamp", "O", value.get()));
-        if (normalized.is_null())
-          throw PythonException(py_fetch_error());
-        scalar = normalized.get();
-      }
-
-      PyObjectPtr seconds(PyObject_CallMethod(scalar, "timestamp", NULL));
-      if (seconds.is_null())
-        throw PythonException(py_fetch_error());
-      result[i] = PyFloat_AsDouble(seconds);
-      if (PyErr_Occurred())
-        throw PythonException(py_fetch_error());
+    requireNumPy();
+    PyObjectPtr array;
+    if (py_has_attr(dtype, "tz")) {
+      // Without an explicit dtype, zoned timestamps become Python objects.
+      // Request UTC instants in the original unit to avoid nanosecond overflow.
+      PyObjectPtr unit(get_attr(dtype, "unit"));
+      std::string target = "datetime64[" + as_std_string(unit) + "]";
+      array.assign(PyObject_CallMethod(series, "to_numpy", "s", target.c_str()));
+    } else {
+      array.assign(PyObject_CallMethod(series, "to_numpy", NULL));
     }
-
-    result.attr("class") = CharacterVector::create("POSIXct", "POSIXt");
-    return result;
-
+    if (array.is_null())
+      throw PythonException(py_fetch_error());
+    return py_to_r(array, true);
 
   // Data types starting with Capitalized case are used as the nullable datatypes in
   // Pandas. They use pd.NA to represent missing values and we preserve them in the R

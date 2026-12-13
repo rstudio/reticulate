@@ -1,5 +1,8 @@
 # reticulate (development version)
 
+- `py_to_r()` converts pandas datetime columns in bulk and preserves
+  sub-microsecond precision when `POSIXct` can represent it (#1962).
+
 - `py_to_r()` converts pandas timedelta columns to `difftime` and preserves
   period values as Python objects in list columns. With pandas 2.0 or later,
   Arrow-backed dates convert to `Date`, timestamps to `POSIXct`, and durations

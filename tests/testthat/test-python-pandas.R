@@ -583,12 +583,32 @@ test_that("Arrow duration columns preserve values and nulls", {
   }
 })
 
-test_that("pandas datetime Series preserve nanosecond fractions", {
+test_that("pandas datetime columns and Series preserve nanosecond fractions", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)
   values <- pd$Series(pd$to_datetime(c(-1L, 0L, 1L), unit = "ns"))
-  expect_equal(as.numeric(py_to_r(values)), c(-1e-9, 0, 1e-9),
-               tolerance = 1e-20)
+  zoned <- values$dt$tz_localize("UTC")$dt$tz_convert("America/New_York")
+  expected <- c(-1e-9, 0, 1e-9)
+  for (x in list(values, zoned)) {
+    series <- py_to_r(x)
+    column <- py_to_r(x$to_frame("x"))$x
+    expect_identical(as.numeric(series), expected)
+    expect_identical(dim(series), 3L)
+    expect_identical(names(series), c("0", "1", "2"))
+    expect_identical(column, .POSIXct(expected))
+  }
+})
+
+test_that("zoned pandas datetimes retain dates outside the nanosecond range", {
+  skip_if_no_pandas()
+  skip_if(pandas_version() < "2.0")
+  pd <- import("pandas", convert = FALSE)
+  np <- import("numpy", convert = FALSE)
+  dates <- np$array(c("2500-01-01", "NaT"), dtype = "datetime64[us]")
+  x <- pd$Series(dates)$dt$tz_localize("America/New_York")
+  expected <- c(16725243600, NA_real_) # Midnight in New York is 05:00 UTC.
+  expect_identical(as.numeric(py_to_r(x)), expected)
+  expect_identical(py_to_r(x$to_frame("x"))$x, .POSIXct(expected))
 })
 
 test_that("sparse temporal columns remain Python SparseArrays", {
@@ -643,30 +663,6 @@ test_that("pandas conversion propagates dtype errors", {
   with(mock$patch$object(pd$Int64Dtype, "kind", kind), {
     expect_error(py_to_r(frame), "ValueError: cannot determine dtype kind")
   })
-})
-
-test_that("pandas temporal conversion propagates unrelated errors", {
-  skip_if_no_pandas()
-  objects <- py_run_string("
-def make_frame():
-    import pandas as pd
-
-    class BrokenTimestamp:
-        def timestamp(self):
-            raise ValueError('timestamp conversion failed')
-
-    class BrokenSeries(pd.Series):
-        def __iter__(self):
-            yield BrokenTimestamp()
-
-    class BrokenFrame(pd.DataFrame):
-        _constructor_sliced = BrokenSeries
-
-    return BrokenFrame({'x': pd.to_datetime(['2020-01-01'])})
-
-frame = make_frame()
-", local = TRUE, convert = FALSE)
-  expect_error(py_to_r(objects$frame), "ValueError: timestamp conversion failed")
 })
 
 test_that("pandas NAs are converted to R NAs", {

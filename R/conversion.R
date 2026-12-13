@@ -165,8 +165,7 @@ py_to_r.pandas.core.series.Series <- function(x) {
   pd <- import("pandas", convert = FALSE)
   dtype <- x$dtype
   kind <- as_r_value(dtype$kind)
-  arrow_datetime <- kind == "M" && py_has_attr(dtype, "pyarrow_dtype")
-  values <- if (kind == "m" || arrow_datetime || bt$isinstance(dtype, pd$PeriodDtype))
+  values <- if (kind %in% c("M", "m") || bt$isinstance(dtype, pd$PeriodDtype))
     py_convert_pandas_series(x)
   else
     py_to_r(x$values)

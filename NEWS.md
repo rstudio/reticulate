@@ -1,5 +1,9 @@
 # reticulate (development version)
 
+- `as.array()` and `as.matrix()` now report a conversion error when a NumPy
+  array cannot be converted to R. This prevents infinite recursion in
+  `as.vector()` and `as.double()` (#1923).
+
 - `py_to_r()` converts pandas datetime columns in bulk and preserves
   sub-microsecond precision when `POSIXct` can represent it (#1962).
 

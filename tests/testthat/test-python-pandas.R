@@ -484,19 +484,13 @@ skip_if_no_pandas_arrow <- function() {
 
 test_that("Arrow conversion requires NumPy at Python initialization", {
   skip_if_no_pandas_arrow()
-  message <- callr::r(function(python) {
+  message <- in_fresh_r({
     library(reticulate)
-    # Hide NumPy during discovery, then make it available to pandas.
-    blocker <- file.path(tempdir(), "numpy.py")
-    writeLines("raise ImportError('NumPy unavailable')", blocker)
-    Sys.setenv(RETICULATE_PYTHON = python, PYTHONPATH = tempdir())
-    stopifnot(py_available(initialize = TRUE), !py_numpy_available())
-    unlink(blocker)
     pd <- import("pandas", convert = FALSE)
     pa <- import("pyarrow", convert = FALSE)
     x <- pd$Series(list(NULL), dtype = pd$ArrowDtype(pa$timestamp("us")))
     tryCatch(py_to_r(x), error = conditionMessage)
-  }, args = list(py_exe()))
+  }, python = py_exe(), delay_numpy = TRUE)
   expect_match(message, "Required version of NumPy not available")
 })
 

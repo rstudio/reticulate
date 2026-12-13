@@ -9,19 +9,6 @@ testthat::test_that("Python initializes with the same pointer width as R", {
   expect_identical(size, .Machine$sizeof.pointer)
 })
 
-in_fresh_r <- function(code, python = NULL) {
-  source_path <- if (pkgload::is_dev_package("reticulate"))
-    getNamespaceInfo("reticulate", "path")
-
-  callr::r(function(path, code, python) {
-    if (!is.null(python))
-      Sys.setenv(RETICULATE_PYTHON = python)
-    if (!is.null(path))
-      pkgload::load_all(path, export_all = FALSE, helpers = FALSE)
-    eval(code, globalenv())
-  }, args = list(source_path, substitute(code), python))
-}
-
 test_that("embedding a venv preserves its environment and base prefixes", {
   venv <- tempfile("venv")
   withr::defer(unlink(venv, recursive = TRUE))

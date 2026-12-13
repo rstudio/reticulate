@@ -53,6 +53,7 @@ reference:
   - title: "Arrays"
     contents:
       - np_array
+      - np_array_column
       - array_reshape
 
   - title: "Persistence"

@@ -6,6 +6,59 @@
   Grouped dplyr operations and joins can retain missing rows until conversion
   to NumPy. Requires R >= 4.3 and vctrs >= 0.7.0 (#1481).
 
+- `py_to_r()` converts pandas timedelta columns to `difftime` and preserves
+  period values as Python objects in list columns. With pandas 2.0 or later,
+  Arrow-backed dates convert to `Date`, timestamps to `POSIXct`, and durations
+  to `difftime` in both columns and standalone Series. Missing temporal values
+  become `NA`. Unrelated conversion errors are reported. NumPy datetime
+  conversion preserves dates outside the nanosecond range, including year 2500.
+
+- `py_to_r()` now uses automatic R row names without warning when pandas
+  index labels are missing or would produce duplicate row names. The
+  original index remains available in the `pandas.index` attribute.
+
+- Native R on Windows ARM64 can now use ARM64 Python. Discovery finds ARM64
+  installations in the Windows registry and on `PATH`, even when an x64
+  `python.exe` comes first. Managed environments created by `py_require()`
+  also use ARM64 Python when x64 Python is installed (#1958).
+
+- On Windows, `virtualenv_starter()` and `virtualenv_create()` now reject a
+  Python built for a different architecture than R (#1958).
+
+- A `RETICULATE_PYTHON` interpreter that exists but fails to run is now an
+  error. Previously, reticulate selected a different Python (#1958).
+
+- On Windows, NumPy arrays and scalars with the 32-bit signed C `long` dtype now
+  convert to R integers instead of doubles. This fixes integer vectors and
+  data-frame columns changing to doubles after a round trip through NumPy or
+  pandas (#1959).
+
+- Python integers outside the 32-bit signed range now convert to R doubles
+  instead of being truncated. Lists containing such integers convert to double
+  vectors. Integers too large for a double raise an error
+  (#1647, #1835, #1956).
+
+- Virtual environments now use their base Python installation to find the
+  standard library. This fixes a startup warning with Python 3.15.
+
+- Python errors raised while converting arguments to an R function are now
+  raised in the calling Python code, where they can be handled by `except`
+  and `finally` blocks (#1957).
+
+- `py_capture_output()` restores redirected Python logging handlers to their
+  original streams, so subsequent logging no longer writes to a previous
+  capture buffer. Explicit handler stream changes made during capture are
+  preserved.
+
+- R callbacks invoked by Python background threads now return interrupts and
+  `SystemExit` to the requesting thread. Callback scheduling no longer blocks
+  Python from draining a full pending-call queue, and event polling retries
+  when its queue submission fails (#1954).
+
+- Fixed a reference-counting error that could crash Python 3.11 and earlier
+  after repeated data-frame conversions with
+  `options(reticulate.pandas_use_nullable_dtypes = TRUE)` (#1952).
+
 - Native conversion uses fewer temporary buffers for NumPy integer arrays,
   pandas categorical and datetime columns, dictionaries, and R callbacks (#1950).
 

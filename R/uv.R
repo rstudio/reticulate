@@ -200,23 +200,30 @@ uv_get_or_create_env <- function(packages = py_reqs_get()$packages,
   exclude_newer <- format_exclude_newer(exclude_newer)
   uv <- uv_binary() %||% return()
 
-  resolved_python_version <-
-    resolve_python_version(constraints = python_version, uv = uv)
-
-  if (!length(resolved_python_version))
-    return()
+  # Keep additional system Pythons on PATH until uv runs the selected build.
+  native_windows <- is_windows()
+  pythons <- uv_python_list(
+    uv, native_windows = native_windows, .local_envir = environment()
+  )
+  version <- select_python_version(python_version, pythons$version)
 
   call_args <- list(
     packages = packages,
     python_version = python_version %||%
-      paste(resolved_python_version, "(reticulate default)"),
+      paste(version, "(reticulate default)"),
     exclude_newer = exclude_newer
   )
 
   if (length(packages))
     packages <- as.vector(rbind("--with", packages))
 
-  python_version <- c("--python", resolved_python_version)
+  # A version alone lets uv choose an emulated interpreter on Windows.
+  # The full key fixes the architecture while respecting uv's choice of
+  # system or managed installation. An explicit path overrides that choice.
+  python <- if (native_windows)
+    pythons$key[match(version, pythons$version)]
+  else
+    version
 
   if (!is.null(exclude_newer))
     exclude_newer <- c("--exclude-newer", exclude_newer)
@@ -227,7 +234,7 @@ uv_get_or_create_env <- function(packages = py_reqs_get()$packages,
   uv_args <- c(
     "tool", "run",
     "--isolated",
-    python_version,
+    "--python", python,
     exclude_newer,
     packages,
     "--",
@@ -351,9 +358,9 @@ uv_run_tool <- function(tool,
   key <- python_version %||% "default"
   python <- .globals$cached_uv_run_tool_python_version[[key]]
   if (is.null(python)) {
-    .globals$cached_uv_run_tool_python_version[[key]] <-
-      python <-
-      resolve_python_version(constraints = python_version, uv = uv)
+    pythons <- uv_python_list(uv, native_windows = FALSE)
+    python <- select_python_version(python_version, pythons$version)
+    .globals$cached_uv_run_tool_python_version[[key]] <- python
   }
 
   uv_exec(c(
@@ -377,7 +384,9 @@ uv_run_tool <- function(tool,
 # return a dataframe of python options sorted by default reticulate preference
 uv_python_list <- function(
   uv = uv_binary(),
-  python_preference = Sys.getenv("UV_PYTHON_PREFERENCE", "only-managed")
+  python_preference = Sys.getenv("UV_PYTHON_PREFERENCE", "only-managed"),
+  native_windows = is_windows(),
+  .local_envir = environment()
 ) {
   # valid values of python_preference are: only-managed, managed, system, only-system
   # https://docs.astral.sh/uv/reference/settings/#python-preference
@@ -387,13 +396,17 @@ uv_python_list <- function(
     # To help uv find them, we temporarily place them on the PATH.
     withr::local_path(
       dirname(virtualenv_starter(all = TRUE)$path),
-      action = "suffix"
+      action = "suffix",
+      .local_envir = if (native_windows) .local_envir else environment()
     )
   }
 
+  # uv can hide the native download when another build of the same version
+  # is installed. Only embedded Python needs to match the architecture of R.
   x <- uv_exec(c(
     "python list",
     "--all-versions",
+    if (native_windows) "--all-arches",
     "--color never",
     "--output-format json",
     "--python-preference ", python_preference
@@ -405,15 +418,21 @@ uv_python_list <- function(
   x <- paste0(x, collapse = "")
   x <- jsonlite::parse_json(x, simplifyVector = TRUE)
 
-  if (!length(x) &&
-        missing(python_preference) &&
-        is.na(Sys.getenv("UV_PYTHON_PREFERENCE", NA))) {
-    return(uv_python_list(uv, "only-system"))
+  if (length(x)) {
+    x <- x[is.na(x$symlink), ]             # ignore local filesystem symlinks
+    x <- x[x$variant == "default", ]        # ignore "freethreaded"
+    x <- x[x$implementation == "cpython", ] # ignore "pypy"
+    if (native_windows) {
+      arch <- switch(R.version$arch, i386 = "x86", R.version$arch)
+      x <- x[x$arch == arch, ]
+    }
   }
 
-  x <- x[is.na(x$symlink) , ]             # ignore local filesystem symlinks
-  x <- x[x$variant == "default", ]        # ignore "freethreaded"
-  x <- x[x$implementation == "cpython", ] # ignore "pypy"
+  if (!length(x$version)) {
+    if (missing(python_preference) && is.na(Sys.getenv("UV_PYTHON_PREFERENCE", NA)))
+      return(uv_python_list(uv, "only-system", native_windows, .local_envir))
+    stop("uv found no compatible Python for ", R.version$arch, ".")
+  }
 
   x$is_prerelease <- x$version != paste(x$version_parts$major,
                                         x$version_parts$minor,
@@ -483,6 +502,10 @@ uv_exec <- function(args, ..., uv = uv_binary()) {
 }
 
 resolve_python_version <- function(constraints = NULL, uv = uv_binary()) {
+  select_python_version(constraints, uv_python_list(uv)$version)
+}
+
+select_python_version <- function(constraints, versions) {
   constraints <- as.character(constraints %||% "")
   constraints <- trimws(unlist(strsplit(constraints, ",", fixed = TRUE)))
   constraints <- constraints[nzchar(constraints)]
@@ -491,21 +514,16 @@ resolve_python_version <- function(constraints = NULL, uv = uv_binary()) {
   # uv tends to select the latest version, which often lack package support
   # See: https://devguide.python.org/versions/
 
-  # Get latest patch for each minor version
-  # E.g., candidates might be:
-  #  c("3.13.1", "3.12.8", "3.11.11", "3.10.16", "3.9.21", "3.8.20" , ...)
-  all_candidates <- candidates <- uv_python_list(uv)$version
-
   if (length(constraints) == 0L) {
-    return(as.character(candidates[1L])) # default
+    return(as.character(versions[1L])) # default
   }
 
   # reflect a direct version specification like "3.14.0a3"
-  if (length(constraints) == 1L && constraints %in% candidates) {
+  if (length(constraints) == 1L && constraints %in% versions) {
     return(constraints)
   }
 
-  candidates <- numeric_version(candidates, strict = FALSE)
+  candidates <- numeric_version(versions, strict = FALSE)
   candidates <- candidates[!is.na(candidates)]
 
   for (check in as_version_constraint_checkers(constraints)) {
@@ -519,7 +537,7 @@ resolve_python_version <- function(constraints = NULL, uv = uv_binary()) {
       'Requested Python version constraints could not be satisfied.\n',
       '  constraints: "', constraints, '"\n',
       'Hint: Call `py_require(python_version = <string>, action = "set")` to replace constraints.\n',
-      'Available Python versions found: ', paste0(all_candidates, collapse = ", "), "\n"
+      'Available Python versions found: ', paste0(versions, collapse = ", "), "\n"
     )
     stop(msg)
   }

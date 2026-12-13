@@ -1267,16 +1267,20 @@ int scalar_list_type(PyObject* x) {
   return scalarType;
 }
 
-bool is_pandas_na(PyObject* x) {
-  // Compare the singleton: NAType's module changes across pandas versions.
-  // Look up only an already imported module, without caching its absence.
+// Return a new reference to pd.NA for this conversion, or NULL if unavailable.
+// NumPy conversions can run before pandas is imported.
+PyObject* get_pandas_na() {
   static PyObject* pandas_name = as_python_str("pandas");
   static PyObject* na_name = as_python_str("NA");
   PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
   // Python uses None in sys.modules to block an import.
   if (pandas == NULL || !PyModule_Check(pandas))
-    return false;
-  return x == PyDict_GetItem(PyModule_GetDict(pandas), na_name);
+    return NULL;
+  // Compare by identity because NAType's module changes across pandas versions.
+  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), na_name); // borrowed
+  if (na)
+    Py_IncRef(na);
+  return na;
 }
 
 #define STATIC_MODULE(module)                                      \
@@ -1398,13 +1402,13 @@ PyObject* pandas_arrays () {
   STATIC_MODULE("pandas.arrays")
 }
 
-bool is_pandas_na_like(PyObject* x) {
+bool is_pandas_na_like(PyObject* x, PyObject* na) {
   const static PyObject* np_nan = PyObject_GetAttrString(numpy(), "nan");
-  return is_pandas_na(x) || (x == Py_None) || (x == (PyObject*)np_nan);
+  return x == na || x == Py_None || x == np_nan;
 }
 
-void set_string_element(SEXP rArray, int i, PyObject* pyStr) {
-  if (is_pandas_na_like(pyStr)) {
+void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
+  if (is_pandas_na_like(pyStr, na)) {
     SET_STRING_ELT(rArray, i, NA_STRING);
     return;
   }
@@ -1842,13 +1846,14 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           throw PythonException(py_fetch_error());
         }
 
+        PyObjectPtr na(get_pandas_na());
         for (int i=0; i<len; i++) {
           PyObjectPtr el(PyIter_Next(iter)); // returns an scalar array.
           PyObjectPtr pyStr(PyObject_CallMethod(el, "item", NULL));
           if (pyStr.is_null()) {
             throw PythonException(py_fetch_error());
           }
-          set_string_element(rArray, i, pyStr);
+          set_string_element(rArray, i, pyStr, na);
         }
         break;
       }
@@ -1859,10 +1864,11 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         PyObject** pData = (PyObject**)PyArray_DATA(array);
 
         // check for all strings
+        PyObjectPtr na(get_pandas_na());
         bool allStrings = true;
         for (npy_intp i=0; i<len; i++) {
           auto el = pData[i];
-          if (!is_python_str(el) && !is_pandas_na_like(el)) {
+          if (!is_python_str(el) && !is_pandas_na_like(el, na)) {
             allStrings = false;
             break;
           }
@@ -1873,7 +1879,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           rArray = Rf_allocArray(STRSXP, dimsVector);
           RObject protectArray(rArray);
           for (npy_intp i = 0; i < len; i++)
-            set_string_element(rArray, i, pData[i]);
+            set_string_element(rArray, i, pData[i], na);
           break;
         }
 
@@ -4054,6 +4060,7 @@ RObject pandas_nullable_collect_values (PyObject* series) {
     throw PythonException(py_fetch_error());
   }
 
+  PyObjectPtr na(get_pandas_na());
   Vector<RTYPE> output(size, Rcpp::traits::get_na<RTYPE>());
   for(size_t i=0; i<size; i++) {
     PyObjectPtr item(PyIter_Next(iter));
@@ -4062,7 +4069,7 @@ RObject pandas_nullable_collect_values (PyObject* series) {
       throw PythonException(py_fetch_error());
     }
 
-    if (!is_pandas_na(item)) {
+    if (item.get() != na.get()) {
       output[i] = Rcpp::as<Vector<RTYPE>>(py_to_r(item, true))[0];
     }
   }
@@ -4224,6 +4231,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     if (datetime.is_null())
       throw PythonException(py_fetch_error());
     PyObjectPtr nat(get_attr(pandas, "NaT"));
+    PyObjectPtr na(get_pandas_na());
     PyObjectPtr datetime_type(get_attr(datetime, "datetime"));
     Py_ssize_t size = PyObject_Size(series);
     if (size < 0)
@@ -4238,7 +4246,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       if (value.is_null())
         throw PythonException(py_fetch_error());
 
-      if (value.get() == nat.get() || value.get() == Py_None || is_pandas_na(value)) {
+      if (value.get() == nat.get() || value.get() == Py_None || value.get() == na.get()) {
         result[i] = NA_REAL;
         continue;
       }

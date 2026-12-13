@@ -734,7 +734,7 @@ Other dunder's worth knowing about are:
 
 -   `__enter__` and `__exit__`: functions invoked by `with`.
 
--   Many [built-in](https://docs.python.org/3/library/functions.html)
+-   Many [built-in](https://docs.python.org/3/builtins/functions.html)
     Python functions are just sugar for invoking the dunder. For
     example: calling `repr(x)` is identical to `x.__repr__()`. Other
     builtins that are just sugar for invoking the dunder are `next()`,

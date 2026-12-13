@@ -18,6 +18,9 @@
 #' and row indices without copying array contents or creating a Python object
 #' per row. Metadata can use memory proportional to the number of rows.
 #' Row binding requires matching dtypes and trailing dimensions.
+#' Use `rbind()` to append rows to a base data frame. Assigning to a new
+#' row with `df[i, ] <- value` strips the column class during expansion and
+#' can leave the NumPy column shorter than the data frame.
 #'
 #' Use [r_to_py()] to retrieve the selected rows as a NumPy array. An unchanged
 #' column can return its original array; other selections are gathered in
@@ -34,12 +37,16 @@
 #' grouped dplyr mutations. Use `np_array()` when you need other NumPy operations
 #' or explicit broadcasting.
 #'
-#' Missing rows, including those introduced by joins, are represented in the
-#' wrapper and can be inspected with `is.na()`. Remove or replace missing rows
-#' before conversion to NumPy, for example with `column[!is.na(column)]`.
-#' NumPy has no missing-row representation for every dtype. Use ordinary
-#' metadata columns for grouping, ordering, and equality comparisons;
-#' comparing array columns in vctrs is not supported.
+#' Joins can introduce missing rows. NumPy has no missing-row representation
+#' for every dtype, so remove or replace missing rows before conversion.
+#' Use `column[!is.na(column)]` to keep complete rows or
+#' `column[is.na(column)] <- replacement` to fill missing rows with a
+#' compatible one-row column.
+#'
+#' Use metadata columns for grouping, ordering, and equality comparisons.
+#' Comparing array columns in vctrs is unsupported. This also affects
+#' `dplyr::coalesce()` and `tidyr::drop_na()`, which use the vctrs equality
+#' proxy to detect missing values. Use `is.na()` for NumPy columns.
 #'
 #' Columns retain references to their source arrays, including after row
 #' subsetting. Changes to those arrays are visible in the columns. Do not

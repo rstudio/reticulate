@@ -27,6 +27,9 @@ Slicing, printing, binding, and grouping manipulate shared array references
 and row indices without copying array contents or creating a Python object
 per row. Metadata can use memory proportional to the number of rows.
 Row binding requires matching dtypes and trailing dimensions.
+Use \code{rbind()} to append rows to a base data frame. Assigning to a new
+row with \code{df[i, ] <- value} strips the column class during expansion and
+can leave the NumPy column shorter than the data frame.
 
 Use \code{\link[=r_to_py]{r_to_py()}} to retrieve the selected rows as a NumPy array. An unchanged
 column can return its original array; other selections are gathered in
@@ -43,12 +46,16 @@ equal lengths or a single row in one column. This also works in
 grouped dplyr mutations. Use \code{np_array()} when you need other NumPy operations
 or explicit broadcasting.
 
-Missing rows, including those introduced by joins, are represented in the
-wrapper and can be inspected with \code{is.na()}. Remove or replace missing rows
-before conversion to NumPy, for example with \code{column[!is.na(column)]}.
-NumPy has no missing-row representation for every dtype. Use ordinary
-metadata columns for grouping, ordering, and equality comparisons;
-comparing array columns in vctrs is not supported.
+Joins can introduce missing rows. NumPy has no missing-row representation
+for every dtype, so remove or replace missing rows before conversion.
+Use \code{column[!is.na(column)]} to keep complete rows or
+\code{column[is.na(column)] <- replacement} to fill missing rows with a
+compatible one-row column.
+
+Use metadata columns for grouping, ordering, and equality comparisons.
+Comparing array columns in vctrs is unsupported. This also affects
+\code{dplyr::coalesce()} and \code{tidyr::drop_na()}, which use the vctrs equality
+proxy to detect missing values. Use \code{is.na()} for NumPy columns.
 
 Columns retain references to their source arrays, including after row
 subsetting. Changes to those arrays are visible in the columns. Do not

@@ -1,6 +1,184 @@
 # Changelog
 
+## reticulate 1.48.0
+
+### Python versions and environments
+
+- reticulate now requires Python 3 or newer. Selecting a Python 2
+  interpreter reports an error before initialization
+  ([\#1232](https://github.com/rstudio/reticulate/issues/1232)).
+
+- If `RETICULATE_PYTHON` points to an interpreter that exists but fails
+  to run, reticulate now reports an error. Previously, it selected a
+  different Python
+  ([\#1958](https://github.com/rstudio/reticulate/issues/1958)).
+
+- Native R on Windows ARM64 can now use ARM64 Python. Discovery finds
+  ARM64 installations in the Windows registry and on `PATH`, even when
+  an x64 `python.exe` comes first. Managed environments created by
+  [`py_require()`](https://rstudio.github.io/reticulate/reference/py_require.md)
+  also use ARM64 Python when x64 Python is installed
+  ([\#1958](https://github.com/rstudio/reticulate/issues/1958)).
+
+- Virtual environments now use their base Python installation to find
+  the standard library. This fixes a startup warning with Python 3.15
+  ([\#1960](https://github.com/rstudio/reticulate/issues/1960)).
+
+- On Windows,
+  [`virtualenv_starter()`](https://rstudio.github.io/reticulate/reference/virtualenv-tools.md)
+  and
+  [`virtualenv_create()`](https://rstudio.github.io/reticulate/reference/virtualenv-tools.md)
+  now reject a Python interpreter built for a different architecture
+  than R ([\#1958](https://github.com/rstudio/reticulate/issues/1958)).
+
+- [`virtualenv_starter()`](https://rstudio.github.io/reticulate/reference/virtualenv-tools.md)
+  now respects absolute paths supplied through
+  `RETICULATE_VIRTUALENV_STARTER` or the `reticulate.virtualenv.starter`
+  option on Windows. Previously, it split paths like
+  `C:/Python312/python.exe` at the drive letter. Separate multiple paths
+  with `.Platform$path.sep` (`;` on Windows and `:` elsewhere)
+  ([@kbenoit](https://github.com/kbenoit),
+  [\#1941](https://github.com/rstudio/reticulate/issues/1941)).
+
+### Conversion
+
+- Python integers outside the 32-bit signed range now convert to R
+  doubles instead of being truncated. Lists of integers that include
+  such values convert to double vectors. Integers too large for a double
+  raise an error
+  ([\#1647](https://github.com/rstudio/reticulate/issues/1647),
+  [\#1835](https://github.com/rstudio/reticulate/issues/1835),
+  [\#1956](https://github.com/rstudio/reticulate/issues/1956)).
+
+- On Windows, NumPy arrays and scalars with the 32-bit signed C `long`
+  dtype now convert to R integers. This keeps integer vectors and data
+  frame columns from becoming doubles after a round trip through NumPy
+  or pandas
+  ([\#1959](https://github.com/rstudio/reticulate/issues/1959)).
+
+- [`as.array()`](https://rdrr.io/r/base/array.html) and
+  [`as.matrix()`](https://rdrr.io/r/base/matrix.html) now report a
+  conversion error when a NumPy array cannot be converted to R. This
+  prevents infinite recursion in
+  [`as.vector()`](https://rdrr.io/r/base/vector.html) and
+  [`as.double()`](https://rdrr.io/r/base/double.html)
+  ([\#1923](https://github.com/rstudio/reticulate/issues/1923),
+  [\#1963](https://github.com/rstudio/reticulate/issues/1963)).
+
+- [`iterate()`](https://rstudio.github.io/reticulate/reference/iterate.md)
+  preserves an empty, non-scalar, or classed first result when
+  simplifying the collected values
+  ([\#1950](https://github.com/rstudio/reticulate/issues/1950)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  converts pandas datetime columns in bulk and preserves sub-microsecond
+  precision when `POSIXct` can represent it
+  ([\#1962](https://github.com/rstudio/reticulate/issues/1962)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  converts pandas timedelta columns to `difftime` and preserves pandas
+  periods as Python objects in list columns. With pandas 2.0 or later,
+  Arrow-backed dates convert to `Date`, timestamps to `POSIXct`, and
+  durations to `difftime` in both columns and standalone Series. Missing
+  temporal values become `NA`. Unrelated conversion errors are reported
+  ([\#1955](https://github.com/rstudio/reticulate/issues/1955)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  preserves NumPy dates outside the nanosecond range, including dates in
+  the year 2500
+  ([\#1955](https://github.com/rstudio/reticulate/issues/1955)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  now uses automatic R row names without warning when pandas index
+  labels are missing or would produce duplicate row names. The original
+  index remains available in the `pandas.index` attribute
+  ([\#1955](https://github.com/rstudio/reticulate/issues/1955)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  uses less temporary memory when converting compatible NumPy arrays
+  ([\#1946](https://github.com/rstudio/reticulate/issues/1946)).
+
+- [`r_to_py()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  converts factor columns to pandas directly from their integer codes,
+  reducing conversion time and temporary allocations
+  ([\#1948](https://github.com/rstudio/reticulate/issues/1948)).
+
+- [`r_to_py()`](https://rstudio.github.io/reticulate/reference/r-py-conversion.md)
+  avoids a redundant copy of data frame columns when pandas
+  copy-on-write is disabled
+  ([\#1947](https://github.com/rstudio/reticulate/issues/1947)).
+
+- Native conversion uses fewer temporary buffers for NumPy integer
+  arrays, pandas categorical and datetime columns, dictionaries, and R
+  callbacks
+  ([\#1950](https://github.com/rstudio/reticulate/issues/1950)).
+
+- Fixed a reference-counting error that could crash Python 3.11 and
+  earlier after repeated data frame conversions with
+  `options(reticulate.pandas_use_nullable_dtypes = TRUE)`
+  ([\#1952](https://github.com/rstudio/reticulate/issues/1952)).
+
+### Errors and callbacks
+
+- Python errors raised while converting arguments to an R function now
+  reach the calling Python code, where they can be handled by `except`
+  and `finally` blocks
+  ([\#1957](https://github.com/rstudio/reticulate/issues/1957)).
+
+- R callbacks invoked by Python background threads now return interrupts
+  and `SystemExit` to the requesting thread. Callback scheduling no
+  longer blocks Python from draining a full pending-call queue, and
+  event polling retries when its queue submission fails
+  ([\#1954](https://github.com/rstudio/reticulate/issues/1954)).
+
+- Python dictionary insertion errors are reported at the failing
+  operation. Converting a dictionary whose key raises an error in
+  `__str__()` now reports the Python error instead of crashing
+  ([\#1950](https://github.com/rstudio/reticulate/issues/1950)).
+
+- Long Python exception messages are now truncated correctly, even when
+  the first two lines exceed `getOption("warning.length")`. Previously,
+  a `SyntaxError` on a long line could produce a `basic_string::substr`
+  error that obscured the Python message
+  ([@simonbeyer1](https://github.com/simonbeyer1),
+  [\#1929](https://github.com/rstudio/reticulate/issues/1929)).
+
+- Fixed a hang (Linux) or crash (macOS) when another Python error was
+  formatted while reticulate was still formatting the first Python error
+  of the session, for example when RStudio listed Python objects in the
+  Environment pane as the Python REPL started
+  ([\#1935](https://github.com/rstudio/reticulate/issues/1935),
+  [\#1936](https://github.com/rstudio/reticulate/issues/1936)).
+
+### Output and compatibility
+
+- Completion help now closes the parentheses around empty and large
+  sequence defaults in Python function signatures
+  ([\#1945](https://github.com/rstudio/reticulate/issues/1945)).
+
+- The Python knitr engine now recognizes Altair `ConcatChart` objects
+  and gives each HTML output a unique container ID. This prevents charts
+  from replacing earlier outputs in R Markdown and Quarto documents
+  ([@joelostblom](https://github.com/joelostblom),
+  [\#1938](https://github.com/rstudio/reticulate/issues/1938)).
+
+- [`py_capture_output()`](https://rstudio.github.io/reticulate/reference/py_capture_output.md)
+  restores redirected Python logging handlers to their original streams,
+  so subsequent logging no longer writes to a previous capture buffer.
+  Explicit handler stream changes made during capture are preserved
+  ([\#1953](https://github.com/rstudio/reticulate/issues/1953)).
+
+- Fixed `KeyError: '__annotations__'` when starting a reticulate Python
+  console in Positron with Python 3.14
+  ([\#1930](https://github.com/rstudio/reticulate/issues/1930)).
+
+- Compatibility updates for changes to S4 in R 4.7
+  ([@jaganmn](https://github.com/jaganmn),
+  [\#1939](https://github.com/rstudio/reticulate/issues/1939)).
+
 ## reticulate 1.47.0
+
+CRAN release: 2026-09-03
 
 ### Python requirements and environments
 

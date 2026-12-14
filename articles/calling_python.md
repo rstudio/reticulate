@@ -25,8 +25,8 @@ Functions and other data within Python modules and classes can be
 accessed via the `$` operator (analogous to the way you would interact
 with an R list, environment, or reference class).
 
-The **reticulate** package is compatible with all versions of Python \>=
-2.7. Integration with NumPy is optional and requires NumPy \>= 1.6.
+The **reticulate** package requires Python 3 or newer. Integration with
+NumPy is optional and requires NumPy \>= 1.6.
 
 ## Python Version
 
@@ -325,11 +325,48 @@ conversion, but a couple extensions are provided:
 | Factor | Categorical Variable                      |
 | POSIXt | NumPy array with dtype = `datetime64[ns]` |
 
-If the R data frame has row names, the generated Pandas DataFrame will
-be re-indexed using those row names (and vice versa). Special handling
-is also available for a `DatetimeIndex` associated with a Pandas
-DataFrame; however, because R only supports character vectors for row
-names they are converted to character first.
+Explicit row names in an R data frame become the index of the pandas
+DataFrame. When converting a pandas DataFrame to R, reticulate uses R’s
+compact automatic row names for the default pandas index. For other
+indexes, reticulate uses character, numeric, or `POSIXct` labels as row
+names when possible. If any labels are missing or become duplicates when
+formatted as row names, reticulate silently keeps the automatic row
+names.
+
+The original pandas index is available in the `pandas.index` attribute.
+For example, this copies repeated string labels into an `id` column in
+the converted data frame `df`.
+
+``` r
+
+index <- attr(df, "pandas.index")
+df$id <- as.character(py_to_r(index$values))
+```
+
+Pandas datetime columns convert to `POSIXct`, and timedelta columns
+convert to `difftime` in seconds. Missing temporal values become `NA`.
+These conversions also apply to standalone pandas Series.
+
+Converting Arrow-backed dates, timestamps, and durations in pandas
+columns and standalone Series requires pandas 2.0 or later. Arrow
+`date32` and `date64` values convert to `Date`, timestamps to `POSIXct`,
+and durations to `difftime` in seconds.
+
+Sparse columns in data frames remain Python `SparseArray` objects.
+
+Pandas periods represent intervals with a frequency, such as a month or
+a quarter. They convert to list columns containing Python `Period`
+objects, with `NA` for missing periods, preserving the interval and its
+frequency. To use labels or dates in R, choose the representation in
+pandas before conversion:
+
+``` r
+
+# x is a pandas Series with a period dtype
+py_to_r(x$astype("str"))                     # labels, such as "2020-01"
+py_to_r(x$dt$to_timestamp(how = "start"))     # interval starts
+py_to_r(x$dt$to_timestamp(how = "end"))       # interval ends
+```
 
 ### Using Pandas nullable data types
 

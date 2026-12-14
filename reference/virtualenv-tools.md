@@ -163,4 +163,6 @@ default location by defining the `RETICULATE_VIRTUALENV_ROOT` or
 
 Virtual environments are created from another "starter" or "seed" Python
 already installed on the system. Suitable Pythons installed on the
-system are found by `virtualenv_starter()`.
+system are found by `virtualenv_starter()`. On Windows, a Python built
+for a different architecture than R is not suitable, because R cannot
+load it.

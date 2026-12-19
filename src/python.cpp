@@ -214,7 +214,7 @@ void Rcpp_precious_remove_main_thread(SEXP object) {
     // increment total wait time and print a warning every 60 seconds
     waited_ms += wait_ms;
     if ((waited_ms % 60000) == 0)
-        PySys_WriteStderr("Waiting to schedule object finalizer on main R interpeter thread...\n");
+        PySys_WriteStderr("Waiting to schedule object finalizer on main R interpreter thread...\n");
     else if (waited_ms > 60000 * 2) {
         // if we've waited more than 2 minutes, something is wrong
         PySys_WriteStderr("Error: unable to register R object finalizer on main thread\n");
@@ -2816,7 +2816,7 @@ extern "C" PyObject* schedule_python_function_on_main_thread(
     // increment total wait time and print a warning every 60 seconds
     waited_ms += wait_ms;
     if ((waited_ms % 60000) == 0)
-      PySys_WriteStderr("Waiting to schedule call on main R interpeter thread...\n");
+      PySys_WriteStderr("Waiting to schedule call on main R interpreter thread...\n");
   }
 
   pending_py_calls_notifier::notify();

@@ -4,6 +4,8 @@
 
 ## reticulate 1.48.0
 
+CRAN release: 2026-12-14
+
 ### Python versions and environments
 
 - reticulate now requires Python 3 or newer. Selecting a Python 2

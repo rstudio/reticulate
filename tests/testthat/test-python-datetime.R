@@ -20,11 +20,13 @@ test_that("missing R dates are converted to None", {
 test_that("a one-row data frame of dates keeps its row", {
   skip_if_no_pandas()
 
-  df <- r_to_py(data.frame(day = as.Date("2024-01-01"), missing = as.Date(NA)))
+  day <- as.Date("2024-01-01")
+  df <- r_to_py(data.frame(day = day, missing = as.Date(NA)))
   expect_equal(dim(df), c(1L, 2L))
-  expect_equal(py_to_r(df$day$tolist()), list(as.Date("2024-01-01")))
+  expect_equal(py_to_r(df$day$tolist()), list(day))
   expect_equal(py_to_r(df$missing$tolist()), list(NULL))
 
+  expect_equal(dim(r_to_py(data.frame(day = day))), c(1L, 1L))
   expect_equal(dim(r_to_py(data.frame(day = as.Date(NA)))), c(1L, 1L))
 })
 

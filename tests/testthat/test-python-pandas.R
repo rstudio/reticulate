@@ -134,6 +134,15 @@ test_that("data.frame construction preserves column order and shape", {
   expect_identical(dim(after), dim(before))
 })
 
+test_that("one-row data frames preserve both scalar and list inputs", {
+  skip_if_no_pandas()
+
+  for (x in list(I(TRUE), I(list(TRUE)))) {
+    df <- r_to_py(data.frame(x = x))
+    expect_identical(py_to_r(df)$x, TRUE)
+  }
+})
+
 test_that("converted pandas data.frames can be modified independently", {
   skip_if_no_pandas()
 

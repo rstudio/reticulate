@@ -595,9 +595,8 @@ r_convert_dataframe_column <- function(column, convert) {
     np_array(as.numeric(column) * 1E9, dtype = "datetime64[ns]")
   } else {
     value <- r_to_py(column)
-    # A single date converts to a scalar, which has no row count for pandas.
-    if (length(column) == 1L &&
-        (py_is_none(value) || inherits(value, "datetime.date")))
+    # pandas can't infer the row count from scalars alone.
+    if (length(column) == 1L && as_r_value(pd$api$types$is_scalar(value)))
       value <- r_to_py(list(value))
     value
   }

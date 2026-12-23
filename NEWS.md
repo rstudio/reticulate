@@ -5,6 +5,10 @@
   columns can also be converted now. Previously, both were errors
   (@greglum, #460, #1967).
 
+- `py_to_r()` now converts a pandas `Series` with a nullable data type, such as
+  `Int64` or `boolean`. Previously, this was an error, although the same column
+  in a data frame was converted (@greglum, #1968).
+
 # reticulate 1.48.0
 
 ## Python versions and environments

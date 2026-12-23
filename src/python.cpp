@@ -4531,6 +4531,11 @@ namespace {
 PyObject* r_convert_date_impl(PyObject* datetime,
                               Date date)
 {
+  // datetime.date can't represent a missing date
+  if (date.is_na()) {
+    Py_IncRef(Py_None);
+    return Py_None;
+  }
 
   PyObjectPtr py_date(PyObject_CallMethod(
       datetime, "date", "iii",

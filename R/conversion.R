@@ -594,7 +594,11 @@ r_convert_dataframe_column <- function(column, convert) {
   } else if (inherits(column, "POSIXt")) {
     np_array(as.numeric(column) * 1E9, dtype = "datetime64[ns]")
   } else {
-    r_to_py(column)
+    value <- r_to_py(column)
+    # pandas can't infer the row count from scalars alone.
+    if (length(column) == 1L && as_r_value(pd$api$types$is_scalar(value)))
+      value <- r_to_py(list(value))
+    value
   }
 
 }

@@ -5,6 +5,9 @@
   Missing values become `NA`. This also applies to pandas object columns.
   A single `pandas.NaT` now converts to `NA` instead of raising an error.
 
+- Pandas categoricals and categorical Series now use their category codes
+  when converting to R factors, preserving observations with datetime levels.
+
 - `r_to_py()` now converts missing dates to `None`, so data frames with an `NA`
   in a `Date` column can be converted. Data frames with one row and only `Date`
   columns can also be converted now. Previously, both were errors

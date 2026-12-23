@@ -732,6 +732,21 @@ test_that("direct pandas categoricals are converted to factors", {
   expect_identical(as.character(r_cat), c("a", "b", NA_character_))
 })
 
+test_that("zoned datetime categoricals retain their codes and levels", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  dates <- pd$date_range("2024-01-01", periods = 3L, tz = "UTC")
+  x <- pd$Categorical$from_codes(c(1L, -1L, 0L, 1L), categories = dates,
+                                 ordered = TRUE)
+  s <- pd$Series(x)
+  expected <- py_to_r(s$to_frame("x"))$x
+  expect_identical(as.integer(expected), c(2L, NA_integer_, 1L, 2L))
+  expect_identical(nlevels(expected), 3L)
+  expect_identical(py_to_r(x), expected)
+  expect_identical(unname(py_to_r(s)), expected)
+})
+
 test_that("can cast from pandas nullable types", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)

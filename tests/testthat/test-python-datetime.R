@@ -8,18 +8,20 @@ test_that("Python lists of dates simplify to Date vectors", {
   expect_identical(py_to_r(r_to_py(lapply(dates, list))), as.list(dates))
 })
 
-test_that("custom conversions to Date preserve the surrounding list", {
+test_that("custom conversions alongside dates preserve the surrounding list", {
   skip_if_no_python()
 
   day <- as.Date("2024-01-01")
   entry <- py_eval("type('CalendarEntry', (), {})()", convert = FALSE)
-  registerS3method("py_to_r", "__main__.CalendarEntry", function(x) day,
+  registerS3method("py_to_r", "__main__.CalendarEntry", function(x) value,
                    asNamespace("reticulate"))
   on.exit(rm("py_to_r.__main__.CalendarEntry",
              envir = environment(py_to_r)$.__S3MethodsTable__.))
 
-  for (x in list(list(entry, day), list(day, entry)))
-    expect_identical(py_to_r(r_to_py(x)), list(day, day))
+  for (value in list(day, NULL, NA, NaN)) {
+    expect_identical(py_to_r(r_to_py(list(entry, day))), list(value, day))
+    expect_identical(py_to_r(r_to_py(list(day, entry))), list(day, value))
+  }
 })
 
 test_that("leading missing values do not determine the date or datetime type", {

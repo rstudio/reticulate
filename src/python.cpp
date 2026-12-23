@@ -1574,6 +1574,7 @@ struct TemporalScalars {
   SEXP klass = R_NilValue;
   SEXP tz = R_NilValue;
   PyObjectPtr zone_key;
+  PyObjectPtr na;
   PyObjectPtr nat;
   bool checked_nat = false;
 
@@ -1585,6 +1586,24 @@ struct TemporalScalars {
       checked_nat = true;
     }
     return item == nat.get();
+  }
+
+  // A nested list or a custom method can also return a scalar missing
+  // value. Only simplify when the Python input itself is missing.
+  bool is_missing(PyObject* item, SEXP value) {
+    if (value == R_NilValue)
+      return item == Py_None;
+    if ((TYPEOF(value) != REALSXP && TYPEOF(value) != LGLSXP) ||
+        Rf_xlength(value) != 1 || !ISNAN(Rf_asReal(value)) ||
+        reticulate_get_attrib_count(value) != 0)
+      return false;
+    if (TYPEOF(value) == REALSXP)
+      return PyFloat_Check(item) || isPyArrayScalar(item);
+    if (item == nat.get())
+      return true;
+    if (na.is_null())
+      na.assign(get_pandas_na());
+    return item == na.get();
   }
 
   bool accepts(PyObject* item, SEXP value) {
@@ -1627,13 +1646,6 @@ struct TemporalScalars {
   }
 };
 
-bool is_bare_missing(SEXP value) {
-  return value == R_NilValue ||
-    ((TYPEOF(value) == REALSXP || TYPEOF(value) == LGLSXP) &&
-     Rf_xlength(value) == 1 && ISNAN(Rf_asReal(value)) &&
-     reticulate_get_attrib_count(value) == 0);
-}
-
 template <typename GetItem>
 SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   List values(len);
@@ -1663,11 +1675,10 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     }
     SET_VECTOR_ELT(values, i, value);
 
-    // A nested list can itself simplify to a scalar NaN.
     if (simplify)
       simplify = is_date && Rf_isObject(value)
         ? scalars.accepts(item, value)
-        : !PyList_CheckExact(item) && is_bare_missing(value);
+        : scalars.is_missing(item, value);
   }
   if (!simplify || scalars.klass == R_NilValue)
     return values;

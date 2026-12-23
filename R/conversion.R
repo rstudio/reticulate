@@ -216,6 +216,13 @@ py_to_r.pandas._libs.missing.C_NAType <- function(x) {
   NA
 }
 
+# NaT is a datetime subclass whose timestamp() raises. The public NaTType
+# moved in pandas 3.1, but its _NaT base class has the same name.
+#' @export
+py_to_r.pandas._libs.tslibs.nattype._NaT <- function(x) {
+  NA
+}
+
 py_object_shape <- function(object) {
   unlist(as_r_value(object$shape))
 }

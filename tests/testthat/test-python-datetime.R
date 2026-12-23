@@ -36,6 +36,10 @@ test_that("custom conversions alongside dates preserve the surrounding list", {
     np <- import("numpy", convert = FALSE)
     expect_list(np$timedelta64(7L, "D"), NaN)
   }
+  if (py_module_available("pandas")) {
+    pd <- import("pandas", convert = FALSE)
+    expect_list(pd$NaT, "missing", "x")
+  }
 })
 
 test_that("leading missing values do not determine the date or datetime type", {
@@ -45,6 +49,7 @@ test_that("leading missing values do not determine the date or datetime type", {
   np <- import("numpy", convert = FALSE)
   day <- as.Date("2024-01-01")
   utc <- pd$Timestamp(1e9, unit = "s", tz = "UTC")
+  expect_identical(py_to_r(pd$NaT), NA)
   roundtrip <- function(...) py_to_r(r_to_py(list(...)))
   for (x in list(NULL, NaN, pd$`NA`, pd$NaT, np$datetime64("NaT", "s"))) {
     expect_identical(roundtrip(x, day), c(as.Date(NA), day))

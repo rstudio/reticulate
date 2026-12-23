@@ -198,6 +198,7 @@ in Python. Mixing representations such as `ZoneInfo("UTC")` and
 `datetime.timezone.utc` keeps the result as a list.
 
 `None`, `NaN`, `pandas.NA`, and `pandas.NaT` become `NA` in these vectors.
+On its own, `pandas.NaT` converts to a logical `NA`, just like `pandas.NA`.
 At least one non-missing value is needed to infer the type. For example,
 `[None, None]` still converts to `list(NULL, NULL)`. Mixing dates and datetimes
 or datetimes with different time zones also gives a list.

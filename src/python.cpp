@@ -1506,8 +1506,7 @@ SEXP py_to_r_wrapper(SEXP x) {
 }
 
 
-SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple = true,
-                 PyObject* missing = NULL);
+SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple = true);
 
 //' Check if x is a Python object
 //'
@@ -1577,38 +1576,33 @@ struct TemporalScalars {
   PyObjectPtr zone_key;
   PyObjectPtr na;
   PyObjectPtr nat;
-  bool checked_nat = false;
 
-  // NaT is a datetime subclass whose timestamp() raises.
-  bool is_nat(PyObject* item, SEXP wrapper) {
-    if (!checked_nat && Rf_inherits(wrapper, "datetime.datetime")) {
-      static PyObject* name = as_python_str("NaT");
-      nat.assign(get_pandas_singleton(name));
-      checked_nat = true;
+  bool accepts(PyObject* item, SEXP input, SEXP value) {
+    // Only look up a pandas singleton when dispatch actually returned NA.
+    if (TYPEOF(value) == LGLSXP && Rf_xlength(value) == 1 &&
+        Rf_asLogical(value) == NA_LOGICAL &&
+        reticulate_get_attrib_count(value) == 0) {
+      if (Rf_inherits(input, "datetime.datetime")) {
+        static PyObject* name = as_python_str("NaT");
+        if (nat.is_null())
+          nat.assign(get_pandas_singleton(name));
+        return item == nat.get();
+      }
+      if (na.is_null())
+        na.assign(get_pandas_na());
+      return item == na.get();
     }
-    return item == nat.get();
-  }
 
-  bool is_missing_singleton(PyObject* item, SEXP value) {
-    if (value == R_NilValue)
-      return item == Py_None;
-    if (TYPEOF(value) != LGLSXP || Rf_xlength(value) != 1 ||
-        Rf_asLogical(value) != NA_LOGICAL || reticulate_get_attrib_count(value) != 0)
-      return false;
-    if (item == nat.get())
-      return true;
-    if (na.is_null())
-      na.assign(get_pandas_na());
-    return item == na.get();
-  }
-
-  bool accepts(PyObject* item, SEXP value) {
-    if (TYPEOF(value) != REALSXP || Rf_xlength(value) != 1 ||
-        ISNAN(Rf_asReal(value)))
+    if (TYPEOF(value) != REALSXP || Rf_xlength(value) != 1)
       return false;
 
     bool datetime = Rf_inherits(value, "POSIXct");
     if (!datetime && !Rf_inherits(value, "Date"))
+      return false;
+
+    // NumPy datetime64 scalars are already POSIXct before S3 dispatch.
+    bool numpy_datetime = datetime && input == value && isPyArrayScalar(item);
+    if (!numpy_datetime && !Rf_inherits(input, "datetime.date"))
       return false;
 
     // Preserve names, dimensions and other metadata from custom methods.
@@ -1617,6 +1611,8 @@ struct TemporalScalars {
     SEXP zone_name = Rf_getAttrib(value, tzone);
     if (reticulate_get_attrib_count(value) != (zone_name == R_NilValue ? 1 : 2))
       return false;
+    if (ISNAN(Rf_asReal(value)))
+      return numpy_datetime;
 
     if (klass == R_NilValue) {
       klass = cls;
@@ -1657,28 +1653,25 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     Py_IncRef(item);
     PyObjectPtr protect(item);
 
-    SEXP value = py_to_r_cpp(item, /*convert=*/true, /*simple=*/true, scalars.nat);
-    // Recognize NaN and NumPy NaT before S3 dispatch. A custom method
-    // or a nested list can also produce a missing scalar.
-    bool native_missing = simplify && TYPEOF(value) == REALSXP &&
-      Rf_xlength(value) == 1 && ISNAN(Rf_asReal(value)) &&
-      (PyFloat_Check(item) || isPyArrayScalar(item)) && !Rf_isArray(value);
-    bool is_date = false;
-    if (Rf_isObject(value)) {
-      Shield<SEXP> shield(value);
-      // Python dates are still wrappers here. NumPy datetime64 scalars
-      // have already been converted to POSIXct.
-      is_date = Rf_inherits(value, "datetime.date") ||
-        (Rf_inherits(value, "POSIXct") && isPyArrayScalar(item));
-      value = is_date && scalars.is_nat(item, value) ?
-        Rf_ScalarLogical(NA_LOGICAL) : py_to_r_dispatch(value);
+    SEXP input = py_to_r_cpp(item, true);
+    if (!Rf_isObject(input)) {
+      SET_VECTOR_ELT(values, i, input);
+      // Only None and scalar NaN qualify here. A nested list can also
+      // convert to a single NaN, but must keep its own level.
+      if (simplify)
+        simplify = item == Py_None ||
+          (TYPEOF(input) == REALSXP && Rf_xlength(input) == 1 &&
+           ISNAN(Rf_asReal(input)) &&
+           (PyFloat_Check(item) || isPyArrayScalar(item)) &&
+           reticulate_get_attrib_count(input) == 0);
+      continue;
     }
-    SET_VECTOR_ELT(values, i, value);
 
-    if (simplify && !native_missing)
-      simplify = is_date && Rf_isObject(value)
-        ? scalars.accepts(item, value)
-        : scalars.is_missing_singleton(item, value);
+    Shield<SEXP> shield(input);
+    SEXP value = py_to_r_dispatch(input);
+    SET_VECTOR_ELT(values, i, value);
+    if (simplify)
+      simplify = scalars.accepts(item, input, value);
   }
   if (!simplify || scalars.klass == R_NilValue)
     return values;
@@ -1726,7 +1719,7 @@ SEXP py_to_r_cpp(SEXP x) {
 }
 
 // fast path
-SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple, PyObject* missing) {
+SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
   // object is assumed to be simple unless proven otherwise.
   // simple==false allows for skipping all the checks.
   // an object can pass through here multiple times during conversion
@@ -2151,9 +2144,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple, PyObject* missing) {
   } // end convert == true && simple == true
 
   cant_convert:
-  // A known missing singleton doesn't need a Python wrapper or S3 dispatch.
-  if (x == missing)
-    return Rf_ScalarLogical(NA_LOGICAL);
   Py_IncRef(x);
   return PyObjectRef(x, convert, simple);
 

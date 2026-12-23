@@ -3,6 +3,7 @@
 - `py_to_r()` now converts Python lists and NumPy object arrays of dates to
   `Date` vectors and datetimes with a common time zone to `POSIXct` vectors.
   Missing values become `NA`. This also applies to pandas object columns.
+  A single `pandas.NaT` now converts to `NA` instead of raising an error.
 
 - `r_to_py()` now converts missing dates to `None`, so data frames with an `NA`
   in a `Date` column can be converted. Data frames with one row and only `Date`

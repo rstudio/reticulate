@@ -9,6 +9,25 @@ test_that("R dates can be converted to / from Python datetimes", {
   expect_equal(before, after)
 })
 
+test_that("missing R dates are converted to None", {
+  skip_if_no_python()
+
+  dates <- as.Date(c("2024-01-01", NA))
+  expect_equal(py_to_r(r_to_py(dates)), list(dates[[1]], NULL))
+  expect_true(py_is_none(r_to_py(dates[2])))
+})
+
+test_that("a one-row data frame of dates keeps its row", {
+  skip_if_no_pandas()
+
+  df <- r_to_py(data.frame(day = as.Date("2024-01-01"), missing = as.Date(NA)))
+  expect_equal(dim(df), c(1L, 2L))
+  expect_equal(py_to_r(df$day$tolist()), list(as.Date("2024-01-01")))
+  expect_equal(py_to_r(df$missing$tolist()), list(NULL))
+
+  expect_equal(dim(r_to_py(data.frame(day = as.Date(NA)))), c(1L, 1L))
+})
+
 test_that("R times can be converted to / from Python datetimes", {
   skip_if_no_numpy()
 

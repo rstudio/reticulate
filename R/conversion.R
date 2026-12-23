@@ -594,7 +594,12 @@ r_convert_dataframe_column <- function(column, convert) {
   } else if (inherits(column, "POSIXt")) {
     np_array(as.numeric(column) * 1E9, dtype = "datetime64[ns]")
   } else {
-    r_to_py(column)
+    value <- r_to_py(column)
+    # A single date converts to a scalar, which has no row count for pandas.
+    if (length(column) == 1L &&
+        (py_is_none(value) || inherits(value, "datetime.date")))
+      value <- r_to_py(list(value))
+    value
   }
 
 }

@@ -12,15 +12,29 @@ test_that("custom conversions alongside dates preserve the surrounding list", {
   skip_if_no_python()
 
   day <- as.Date("2024-01-01")
-  entry <- py_eval("type('CalendarEntry', (), {})()", convert = FALSE)
-  registerS3method("py_to_r", "__main__.CalendarEntry", function(x) value,
-                   asNamespace("reticulate"))
-  on.exit(rm("py_to_r.__main__.CalendarEntry",
-             envir = environment(py_to_r)$.__S3MethodsTable__.))
+  expect_list <- function(obj, value, other = day) {
+    cls <- class(obj)[[1L]]
+    registerS3method("py_to_r", cls, function(x) value, asNamespace("reticulate"))
+    on.exit(rm(list = paste0("py_to_r.", cls),
+               envir = environment(py_to_r)$.__S3MethodsTable__.))
+    expected <- list(value, py_to_r(other))
+    expect_identical(py_to_r(r_to_py(list(obj, other))), expected)
+    expect_identical(py_to_r(r_to_py(list(other, obj))), rev(expected))
+  }
 
-  for (value in list(day, NULL, NA, NaN)) {
-    expect_identical(py_to_r(r_to_py(list(entry, day))), list(value, day))
-    expect_identical(py_to_r(r_to_py(list(day, entry))), list(day, value))
+  entry <- py_eval("type('CalendarEntry', (), {})()", convert = FALSE)
+  for (value in list(day, NULL, NA, NaN))
+    expect_list(entry, value)
+
+  dt <- import("datetime", convert = FALSE)
+  subdate <- py_eval("type('SpecialDate', (__import__('datetime').date,), {})",
+                     convert = FALSE)
+  expect_list(subdate(2024L, 1L, 1L), as.Date(NA),
+              dt$datetime$fromtimestamp(1e9, dt$timezone$utc))
+
+  if (py_module_available("numpy")) {
+    np <- import("numpy", convert = FALSE)
+    expect_list(np$timedelta64(7L, "D"), NaN)
   }
 })
 

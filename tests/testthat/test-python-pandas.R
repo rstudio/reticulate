@@ -734,6 +734,8 @@ test_that("direct pandas categoricals are converted to factors", {
   categories <- list(TRUE, "True", pd$Period("2020Q1"))
   mixed <- pd$Categorical(categories, categories = categories)
   expect_identical(as.character(py_to_r(mixed)), c("TRUE", "True", "2020Q1"))
+  pair <- pd$Categorical(list(tuple(1L, 2L), as.Date("2020-01-02")))
+  expect_identical(as.character(py_to_r(pair))[[2L]], "2020-01-02")
   periods <- pd$Categorical(pd$period_range("2020Q1", periods = 2L, freq = "Q"))
   expect_identical(levels(py_to_r(periods)), c("2020Q1", "2020Q2"))
 })

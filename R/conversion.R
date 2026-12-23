@@ -196,13 +196,13 @@ py_to_r.pandas.Categorical <- py_to_r.pandas.core.categorical.Categorical
 # original index to format classed values (including offsets and subseconds)
 # and keep R's labels for plain scalars, e.g. TRUE and "True".
 pandas_category_labels <- function(index, values) {
-  labels <- function() py_to_r(index$astype("str")$to_numpy())
+  labels <- function(x) py_to_r(x$astype("str")$to_numpy())
   if (is.object(values))
-    return(labels())
+    return(labels(index))
 
-  classed <- vapply(values, is.object, logical(1))
-  if (any(classed))
-    values[classed] <- labels()[classed]
+  positions <- which(vapply(values, is.object, logical(1)))
+  if (length(positions))
+    values[positions] <- labels(index$take(as.list(positions - 1L)))
   as.character(values)
 }
 

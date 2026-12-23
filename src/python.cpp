@@ -1555,7 +1555,8 @@ SEXP py_to_r(PyObject* x, bool convert) {
 // zoneinfo identifiers when available, otherwise compare the tzinfo objects.
 // An offset can't identify a zone and utcoffset(None) needn't be supported.
 PyObject* datetime_zone_key(PyObject* item) {
-  PyObjectPtr tz(py_get_attr(item, "tzinfo"));
+  // NumPy datetime64 has no time zone. Avoid a failed lookup per scalar.
+  PyObjectPtr tz(isPyArrayScalar(item) ? NULL : py_get_attr(item, "tzinfo"));
   if (tz.is_null() || tz.get() == Py_None) {
     Py_IncRef(Py_None);
     return Py_None;

@@ -274,12 +274,12 @@ Pandas datetime columns convert to `POSIXct`, and timedelta columns convert to
 also apply to standalone pandas Series.
 
 Pandas categoricals convert to R factors. For timestamp categories,
-`py_to_r()` uses the UTC offsets supplied by pandas. In pandas 1.5.3,
-converting a `DatetimeIndex` that uses `zoneinfo.ZoneInfo` to an index with
-`dtype=object` can give the wrong offset for the second occurrence of a
-repeated hour when daylight saving time ends. This can produce an incorrect
-factor label or a duplicate-level error if both occurrences are present.
-To avoid this, use the original `DatetimeIndex` as the categories.
+`py_to_r()` uses the UTC offsets supplied by pandas. Before pandas 2.0.0,
+converting a `DatetimeIndex` with a `zoneinfo` or `dateutil` time zone to
+`dtype=object` could give both occurrences of a repeated hour the same
+offset when daylight saving time ends. This can produce an incorrect factor
+label or a duplicate-level error if both occurrences are present. On these
+versions, keep the original `DatetimeIndex` as the categories.
 
 Converting Arrow-backed dates, timestamps, and durations in pandas columns
 and standalone Series requires pandas 2.0 or later. Arrow `date32` and

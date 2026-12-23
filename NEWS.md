@@ -7,10 +7,10 @@
 
 - Pandas categoricals and categorical Series now use their category codes
   when converting to R factors, preserving observations with datetime levels.
-  Timestamp labels use the UTC offsets supplied by pandas. In pandas 1.5.3,
-  an object index of timestamps with a `zoneinfo.ZoneInfo` time zone can
-  show the wrong offset during the repeated hour at the end of daylight
-  saving time.
+  Timestamp labels use the UTC offsets supplied by pandas. Before pandas
+  2.0.0, converting a `DatetimeIndex` to `dtype=object` could give both
+  occurrences of a repeated hour the same offset with `zoneinfo` or
+  `dateutil` time zones.
 
 - `r_to_py()` now converts missing dates to `None`, so data frames with an `NA`
   in a `Date` column can be converted. Data frames with one row and only `Date`

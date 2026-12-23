@@ -46,7 +46,9 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="reticulate-development-version">reticulate (development version)<a class="anchor" aria-label="anchor" href="#reticulate-development-version"></a></h2>
-</div>
+<ul><li>
+<code><a href="../reference/r-py-conversion.html">r_to_py()</a></code> now converts missing dates to <code>None</code>, so data frames with an <code>NA</code> in a <code>Date</code> column can be converted. Data frames with one row and only <code>Date</code> columns can also be converted now. Previously, both were errors (<a href="https://github.com/greglum" class="external-link">@greglum</a>, <a href="https://github.com/rstudio/reticulate/issues/460" class="external-link">#460</a>, <a href="https://github.com/rstudio/reticulate/issues/1967" class="external-link">#1967</a>).</li>
+</ul></div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="1.48.0" id="reticulate-1480">reticulate 1.48.0<a class="anchor" aria-label="anchor" href="#reticulate-1480"></a></h2><p class="text-muted">CRAN release: 2026-12-14</p>
 <div class="section level3">

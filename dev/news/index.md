@@ -2,6 +2,14 @@
 
 ## reticulate (development version)
 
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts missing dates to `None`, so data frames with an `NA` in a
+  `Date` column can be converted. Data frames with one row and only
+  `Date` columns can also be converted now. Previously, both were errors
+  ([@greglum](https://github.com/greglum),
+  [\#460](https://github.com/rstudio/reticulate/issues/460),
+  [\#1967](https://github.com/rstudio/reticulate/issues/1967)).
+
 ## reticulate 1.48.0
 
 CRAN release: 2026-12-14

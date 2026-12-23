@@ -8,6 +8,35 @@ test_that("Python lists of dates simplify to Date vectors", {
   expect_identical(py_to_r(r_to_py(lapply(dates, list))), as.list(dates))
 })
 
+test_that("custom conversions to Date preserve the surrounding list", {
+  skip_if_no_python()
+
+  day <- as.Date("2024-01-01")
+  entry <- py_eval("type('CalendarEntry', (), {})()", convert = FALSE)
+  registerS3method("py_to_r", "__main__.CalendarEntry", function(x) day,
+                   asNamespace("reticulate"))
+  on.exit(rm("py_to_r.__main__.CalendarEntry",
+             envir = environment(py_to_r)$.__S3MethodsTable__.))
+
+  for (x in list(list(entry, day), list(day, entry)))
+    expect_identical(py_to_r(r_to_py(x)), list(day, day))
+})
+
+test_that("leading missing values do not determine the date or datetime type", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  np <- import("numpy", convert = FALSE)
+  day <- as.Date("2024-01-01")
+  utc <- pd$Timestamp(1e9, unit = "s", tz = "UTC")
+  roundtrip <- function(...) py_to_r(r_to_py(list(...)))
+  for (x in list(NULL, NaN, pd$`NA`, pd$NaT, np$datetime64("NaT", "s"))) {
+    expect_identical(roundtrip(x, day), c(as.Date(NA), day))
+    expect_identical(roundtrip(x, utc), .POSIXct(c(NA, 1e9), tz = "UTC"))
+  }
+  expect_identical(roundtrip(pd$NaT, NULL), list(NA, NULL))
+})
+
 test_that("missing R dates are converted to None", {
   skip_if_no_python()
 
@@ -96,10 +125,13 @@ test_that("NumPy object arrays preserve dates, missing values and dimensions", {
 
   np <- import("numpy", convert = FALSE)
   day <- as.Date("2024-01-01")
-  x <- np$array(list(list(day, NULL), list(day + 1, np$nan)), dtype = "object")
-  expected <- as.Date(c("2024-01-01", "2024-01-02", NA, NA))
+  x <- np$array(list(list(np$nan, day), list(NULL, day + 1)), dtype = "object")
+  expected <- as.Date(c(NA, NA, "2024-01-01", "2024-01-02"))
   dim(expected) <- c(2L, 2L)
   expect_identical(py_to_r(x), expected)
+
+  stamp <- np$datetime64("1970-01-01T00:00:07")
+  expect_identical(py_to_r(r_to_py(list(NULL, stamp))), .POSIXct(c(NA, 7)))
 })
 
 test_that("pandas object columns simplify dates and datetimes with missing values", {

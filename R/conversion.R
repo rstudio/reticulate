@@ -192,6 +192,20 @@ py_to_r.pandas.core.arrays.categorical.Categorical <-
 #' @export
 py_to_r.pandas.Categorical <- py_to_r.pandas.core.categorical.Categorical
 
+# Coercing a list to character drops the classes of its elements. Ask the
+# original index to format classed values (including offsets and subseconds)
+# and keep R's labels for plain scalars, e.g. TRUE and "True".
+pandas_category_labels <- function(index, values) {
+  labels <- function() py_to_r(index$astype("str")$to_numpy())
+  if (is.object(values))
+    return(labels())
+
+  classed <- vapply(values, is.object, logical(1))
+  if (any(classed))
+    values[classed] <- labels()[classed]
+  as.character(values)
+}
+
 #' @export
 py_to_r.pandas.arrays.NumpyExtensionArray <- function(x) {
   py_to_r(x$to_numpy())

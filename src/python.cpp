@@ -60,6 +60,7 @@ SEXP r_func_py_callable_as_function;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
 SEXP r_func_py_to_r_wrapper;
+SEXP r_func_pandas_category_labels;
 SEXP r_func_r_convert_dataframe_column;
 SEXP r_func_py_resolve_module_proxy;
 
@@ -97,6 +98,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
+  r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
   r_func_r_convert_dataframe_column = reticulate_get_ns_var("r_convert_dataframe_column");
   r_func_py_resolve_module_proxy = reticulate_get_ns_var("py_resolve_module_proxy");
@@ -4274,19 +4276,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     PyObjectPtr categories(get_attr(dtype, "categories"));
     PyObjectPtr category_values(get_attr(categories, "values"));
     RObject R_levels = py_to_r(category_values, true);
-    // Format timestamps on the original index to retain offsets and
-    // subseconds. Extension arrays also need one label per category.
-    if (Rf_inherits(R_levels, "POSIXct") || is_py_object(R_levels)) {
-      PyObjectPtr labels(PyObject_CallMethod(categories, "astype", "s", "str"));
-      if (labels.is_null())
-        throw PythonException(py_fetch_error());
-      PyObjectPtr strings(PyObject_CallMethod(labels, "to_numpy", NULL));
-      if (strings.is_null())
-        throw PythonException(py_fetch_error());
-      R_levels = py_to_r(strings, true);
-    } else if (TYPEOF(R_levels) == VECSXP) {
-      // Keep factor()'s R labels for mixed categories, e.g. TRUE and "True".
-      R_levels = Rf_coerceVector(R_levels, STRSXP);
+    if (Rf_isObject(R_levels) || TYPEOF(R_levels) == VECSXP) {
+      PyObjectRef index(categories.detach(), false);
+      R_levels = eval_call(r_func_pandas_category_labels, index, R_levels);
     }
 
     // get "ordered" attribute

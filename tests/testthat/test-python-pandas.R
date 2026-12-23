@@ -731,8 +731,11 @@ test_that("direct pandas categoricals are converted to factors", {
   expect_true(is.ordered(r_cat))
   expect_identical(as.character(r_cat), c("a", "b", NA_character_))
 
-  mixed <- pd$Categorical(list(TRUE, "True"))
-  expect_identical(as.character(py_to_r(mixed)), c("TRUE", "True"))
+  categories <- list(TRUE, "True", pd$Period("2020Q1"))
+  mixed <- pd$Categorical(categories, categories = categories)
+  expect_identical(as.character(py_to_r(mixed)), c("TRUE", "True", "2020Q1"))
+  periods <- pd$Categorical(pd$period_range("2020Q1", periods = 2L, freq = "Q"))
+  expect_identical(levels(py_to_r(periods)), c("2020Q1", "2020Q2"))
 })
 
 test_that("categorical levels distinguish repeated times across a DST change", {
@@ -744,7 +747,8 @@ test_that("categorical levels distinguish repeated times across a DST change", {
   labels <- c("2024-11-03 00:00:00-04:00", "2024-11-03 01:00:00-04:00",
               "2024-11-03 01:00:00-05:00")
   expected <- ordered(labels[c(2L, NA, 3L, 2L)], levels = labels)
-  for (index in list(dates, pd$Index(dates, dtype = "object"))) {
+  fixed <- pd$Index(lapply(labels, pd$Timestamp), dtype = "object")
+  for (index in list(dates, pd$Index(dates, dtype = "object"), fixed)) {
     x <- pd$Categorical$from_codes(c(1L, -1L, 2L, 1L), categories = index,
                                    ordered = TRUE)
     s <- pd$Series(x)

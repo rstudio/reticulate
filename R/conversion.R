@@ -180,13 +180,9 @@ py_to_r.pandas.Series <- py_to_r.pandas.core.series.Series
 #' @export
 py_to_r.pandas.core.categorical.Categorical <- function(x) {
   local_conversion_scope(x, FALSE)
-  # Use the category codes as for DataFrame columns. Matching formatted
-  # datetimes against POSIXct levels can turn every value into NA.
-  codes <- as.integer(py_to_r(x$codes)) + 1L
-  codes[codes == 0L] <- NA_integer_
-  levels(codes) <- as.character(py_to_r(x$categories$values))
-  class(codes) <- c(if (py_to_r(x$dtype$ordered)) "ordered", "factor")
-  codes
+  # Use the same codes and levels as a categorical DataFrame column.
+  pd <- import("pandas", convert = FALSE)
+  py_convert_pandas_series(pd$Series(x))
 }
 
 #' @export

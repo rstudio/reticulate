@@ -730,21 +730,38 @@ test_that("direct pandas categoricals are converted to factors", {
   expect_true(is.factor(r_cat))
   expect_true(is.ordered(r_cat))
   expect_identical(as.character(r_cat), c("a", "b", NA_character_))
+
+  mixed <- pd$Categorical(list(TRUE, "True"))
+  expect_identical(as.character(py_to_r(mixed)), c("TRUE", "True"))
 })
 
-test_that("zoned datetime categoricals retain their codes and levels", {
+test_that("categorical levels distinguish repeated times across a DST change", {
   skip_if_no_pandas()
 
   pd <- import("pandas", convert = FALSE)
-  dates <- pd$date_range("2024-01-01", periods = 3L, tz = "UTC")
-  x <- pd$Categorical$from_codes(c(1L, -1L, 0L, 1L), categories = dates,
-                                 ordered = TRUE)
-  s <- pd$Series(x)
-  expected <- py_to_r(s$to_frame("x"))$x
-  expect_identical(as.integer(expected), c(2L, NA_integer_, 1L, 2L))
-  expect_identical(nlevels(expected), 3L)
-  expect_identical(py_to_r(x), expected)
-  expect_identical(unname(py_to_r(s)), expected)
+  dates <- pd$date_range("2024-11-03", periods = 3L, freq = "h",
+                         tz = "America/New_York")
+  labels <- c("2024-11-03 00:00:00-04:00", "2024-11-03 01:00:00-04:00",
+              "2024-11-03 01:00:00-05:00")
+  expected <- ordered(labels[c(2L, NA, 3L, 2L)], levels = labels)
+  for (index in list(dates, pd$Index(dates, dtype = "object"))) {
+    x <- pd$Categorical$from_codes(c(1L, -1L, 2L, 1L), categories = index,
+                                   ordered = TRUE)
+    s <- pd$Series(x)
+    expect_identical(py_to_r(s$to_frame("x"))$x, expected)
+    expect_identical(py_to_r(x), expected)
+    expect_identical(unname(py_to_r(s)), expected)
+  }
+})
+
+test_that("interval categoricals get one label per interval", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  x <- pd$cut(c(0, 0.5, 1), bins = 2L)
+  bins <- py_to_r(x)
+  expect_identical(nlevels(bins), 2L)
+  expect_identical(as.character(bins), levels(bins)[c(1L, 1L, 2L)])
+  expect_identical(py_to_r(pd$Series(x)$to_frame("x"))$x, bins)
 })
 
 test_that("can cast from pandas nullable types", {

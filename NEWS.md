@@ -7,6 +7,8 @@
 
 - Pandas categoricals and categorical Series now use their category codes
   when converting to R factors, preserving observations with datetime levels.
+  Timestamp labels retain their UTC offsets so repeated times at the end of
+  daylight saving time stay distinct.
 
 - `r_to_py()` now converts missing dates to `None`, so data frames with an `NA`
   in a `Date` column can be converted. Data frames with one row and only `Date`

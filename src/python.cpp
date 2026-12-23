@@ -4274,6 +4274,20 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     PyObjectPtr categories(get_attr(dtype, "categories"));
     PyObjectPtr category_values(get_attr(categories, "values"));
     RObject R_levels = py_to_r(category_values, true);
+    // Format timestamps on the original index to retain offsets and
+    // subseconds. Extension arrays also need one label per category.
+    if (Rf_inherits(R_levels, "POSIXct") || is_py_object(R_levels)) {
+      PyObjectPtr labels(PyObject_CallMethod(categories, "astype", "s", "str"));
+      if (labels.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr strings(PyObject_CallMethod(labels, "to_numpy", NULL));
+      if (strings.is_null())
+        throw PythonException(py_fetch_error());
+      R_levels = py_to_r(strings, true);
+    } else if (TYPEOF(R_levels) == VECSXP) {
+      // Keep factor()'s R labels for mixed categories, e.g. TRUE and "True".
+      R_levels = Rf_coerceVector(R_levels, STRSXP);
+    }
 
     // get "ordered" attribute
     PyObjectPtr ordered(get_attr(dtype, "ordered"));
@@ -4290,6 +4304,8 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     // populate character vector to hold levels
     CharacterVector factor_levels(R_levels);
     factor_levels.attr("dim") = R_NilValue;
+    if (Rf_any_duplicated(factor_levels, FALSE))
+      stop("Distinct pandas categories have identical factor labels");
 
     factor.attr("levels") = factor_levels;
     if (PyObject_IsTrue(ordered))

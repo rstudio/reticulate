@@ -1,20 +1,20 @@
 context("datetime")
 
-test_that("R dates can be converted to / from Python datetimes", {
+test_that("Python lists of dates simplify to Date vectors", {
   skip_if_no_python()
 
-  before <- list(Sys.Date(), as.Date("2019-04-06"))
-  after  <- py_to_r(r_to_py(before))
-
-  expect_equal(before, after)
+  dates <- as.Date(c("2019-04-06", "2024-01-01"))
+  expect_identical(py_to_r(r_to_py(as.list(dates))), dates)
+  expect_identical(py_to_r(r_to_py(lapply(dates, list))), as.list(dates))
 })
 
 test_that("missing R dates are converted to None", {
   skip_if_no_python()
 
-  dates <- as.Date(c("2024-01-01", NA))
-  expect_equal(py_to_r(r_to_py(dates)), list(dates[[1]], NULL))
-  expect_true(py_is_none(r_to_py(dates[2])))
+  dates <- as.Date(c(NA, "2024-01-01", NA))
+  expect_identical(py_to_r(r_to_py(dates)), dates)
+  expect_true(py_eval("lambda x: x is None")(dates[1]))
+  expect_identical(py_to_r(r_to_py(dates[c(1, 3)])), list(NULL, NULL))
 })
 
 test_that("a one-row data frame of dates keeps its row", {
@@ -23,7 +23,7 @@ test_that("a one-row data frame of dates keeps its row", {
   day <- as.Date("2024-01-01")
   df <- r_to_py(data.frame(day = day, missing = as.Date(NA)))
   expect_equal(dim(df), c(1L, 2L))
-  expect_equal(py_to_r(df$day$tolist()), list(day))
+  expect_identical(py_to_r(df$day$tolist()), day)
   expect_equal(py_to_r(df$missing$tolist()), list(NULL))
 
   expect_equal(dim(r_to_py(data.frame(day = day))), c(1L, 1L))
@@ -40,15 +40,80 @@ test_that("R times can be converted to / from Python datetimes", {
   expect_equal(as.numeric(before), as.numeric(after))
 })
 
-test_that("lists of times are converted", {
+test_that("datetimes simplify only when their time zones agree", {
   skip_if_no_python()
 
-  dates <- replicate(3, Sys.Date(), simplify = FALSE)
-  expect_equal(
-    py_to_r(r_to_py(dates)),
-    dates
-  )
+  dt <- import("datetime", convert = FALSE)
+  utc <- dt$datetime$fromtimestamp(1e9, dt$timezone$utc)
+  naive <- dt$datetime$fromtimestamp(1e9)
+  day <- as.Date("2024-01-01")
+  roundtrip <- function(...) py_to_r(r_to_py(list(...)))
 
+  expect_identical(roundtrip(utc, NULL, utc$replace(microsecond = 250000L)),
+                   .POSIXct(c(1e9, NA, 1e9 + 0.25), tz = "UTC"))
+  expect_identical(roundtrip(NULL, naive), .POSIXct(c(NA, 1e9)))
+  expect_identical(roundtrip(utc, naive), list(py_to_r(utc), py_to_r(naive)))
+  expect_identical(roundtrip(day, utc), list(day, py_to_r(utc)))
+})
+
+test_that("a display name or current offset alone doesn't identify a time zone", {
+  skip_if_no_python()
+  skip_if_not(py_module_available("dateutil.tz"))
+
+  tz <- import("dateutil.tz", convert = FALSE)
+  naive <- import("datetime", convert = FALSE)$datetime(2024L, 1L, 1L)
+  east1 <- naive$replace(tzinfo = tz$tzoffset(NULL, 3600L))
+  east2 <- naive$replace(tzinfo = tz$tzoffset(NULL, 7200L))
+  fixed <- naive$replace(tzinfo = tz$tzoffset("EST", -18000L))
+  seasonal <- naive$replace(tzinfo = tz$tzstr("EST5EDT,M3.2.0,M11.1.0"))
+
+  for (x in list(list(east1, naive), list(east1, east2), list(fixed, seasonal)))
+    expect_identical(py_to_r(r_to_py(x)), lapply(x, py_to_r))
+})
+
+test_that("datetimes simplify by zone identifier across a DST change", {
+  skip_if_no_python()
+  skip_if(py_version() < "3.9")
+
+  tz <- "America/New_York"
+  zone <- import("zoneinfo", convert = FALSE)$ZoneInfo$no_cache
+  dt <- import("datetime", convert = FALSE)
+  first <- dt$datetime(2024L, 11L, 3L, 1L, 30L, tzinfo = zone(tz))
+  second <- first$replace(fold = 1L, tzinfo = zone(tz))
+  expect_identical(py_to_r(r_to_py(list(first, second))),
+                   .POSIXct(c(1730611800, 1730615400), tz = tz))
+
+  # A fixed offset can share the zone's name and match one of the two hours.
+  fixed <- dt$timezone(dt$timedelta(hours = -5L), tz)
+  times <- list(second, first, second$replace(tzinfo = fixed))
+  utc <- list(first$astimezone(zone("UTC")), first$astimezone(dt$timezone$utc))
+  for (x in list(times, rev(times), utc))
+    expect_identical(py_to_r(r_to_py(x)), lapply(x, py_to_r))
+})
+
+test_that("NumPy object arrays preserve dates, missing values and dimensions", {
+  skip_if_no_numpy()
+
+  np <- import("numpy", convert = FALSE)
+  day <- as.Date("2024-01-01")
+  x <- np$array(list(list(day, NULL), list(day + 1, np$nan)), dtype = "object")
+  expected <- as.Date(c("2024-01-01", "2024-01-02", NA, NA))
+  dim(expected) <- c(2L, 2L)
+  expect_identical(py_to_r(x), expected)
+})
+
+test_that("pandas object columns simplify dates and datetimes with missing values", {
+  skip_if_no_pandas()
+
+  dates <- as.Date(c("2024-01-01", NA, "2024-01-03"))
+  expect_identical(py_to_r(r_to_py(data.frame(day = dates)))$day, dates)
+
+  pd <- import("pandas", convert = FALSE)
+  utc <- pd$Timestamp(1e9, unit = "s", tz = "UTC")
+  x <- pd$Series(list(pd$NaT, utc, pd$`NA`), dtype = "object")
+  expect_identical(py_to_r(x$to_frame("time"))$time,
+                   .POSIXct(c(NA, 1e9, NA), tz = "UTC"))
+  expect_identical(names(py_to_r(x)), c("0", "1", "2"))
 })
 
 test_that("R times are converted to NumPy datetime64", {

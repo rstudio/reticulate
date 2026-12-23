@@ -1267,20 +1267,23 @@ int scalar_list_type(PyObject* x) {
   return scalarType;
 }
 
-// Return a new reference to pd.NA for this conversion, or NULL if unavailable.
-// NumPy conversions can run before pandas is imported.
-PyObject* get_pandas_na() {
+// Return a new reference to pd.NA or pd.NaT without importing pandas.
+PyObject* get_pandas_singleton(PyObject* name) {
   static PyObject* pandas_name = as_python_str("pandas");
-  static PyObject* na_name = as_python_str("NA");
   PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
   // Python uses None in sys.modules to block an import.
   if (pandas == NULL || !PyModule_Check(pandas))
     return NULL;
   // Compare by identity because NAType's module changes across pandas versions.
-  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), na_name); // borrowed
+  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), name); // borrowed
   if (na)
     Py_IncRef(na);
   return na;
+}
+
+PyObject* get_pandas_na() {
+  static PyObject* na_name = as_python_str("NA");
+  return get_pandas_singleton(na_name);
 }
 
 #define STATIC_MODULE(module)                                      \
@@ -1548,6 +1551,114 @@ SEXP py_to_r(PyObject* x, bool convert) {
   return eval_call(r_func_py_to_r, result);
 }
 
+// R's tzone can be missing or just a display name. Compare pytz and
+// zoneinfo identifiers when available, otherwise compare the tzinfo objects.
+// An offset can't identify a zone and utcoffset(None) needn't be supported.
+PyObject* datetime_zone_key(PyObject* item) {
+  PyObjectPtr tz(py_get_attr(item, "tzinfo"));
+  if (tz.is_null() || tz.get() == Py_None) {
+    Py_IncRef(Py_None);
+    return Py_None;
+  }
+  for (auto name : {"zone", "key"}) {
+    PyObjectPtr id(py_get_attr(tz, name));
+    if (!id.is_null() && PyUnicode_Check(id.get()))
+      return id.detach();
+  }
+  return tz.detach();
+}
+
+// Use the scalar conversions so that dates and datetimes keep their usual
+// class and time zone. Missing values alone don't determine either.
+struct TemporalScalars {
+  SEXP klass = R_NilValue;
+  SEXP tz = R_NilValue;
+  PyObjectPtr zone_key;
+
+  bool accepts(PyObject* item, SEXP value) {
+    if (value == R_NilValue)
+      return true;
+    if ((TYPEOF(value) != REALSXP && TYPEOF(value) != LGLSXP) ||
+        Rf_xlength(value) != 1)
+      return false;
+    if (!Rf_isObject(value))
+      return ISNAN(Rf_asReal(value)) && reticulate_get_attrib_count(value) == 0;
+
+    bool datetime = Rf_inherits(value, "POSIXct");
+    if (!datetime && !Rf_inherits(value, "Date"))
+      return false;
+
+    // Preserve names, dimensions and other metadata from custom methods.
+    static SEXP tzone = Rf_install("tzone");
+    SEXP cls = Rf_getAttrib(value, R_ClassSymbol);
+    SEXP zone_name = Rf_getAttrib(value, tzone);
+    if (reticulate_get_attrib_count(value) != (zone_name == R_NilValue ? 1 : 2))
+      return false;
+    if (ISNAN(Rf_asReal(value)))
+      return true;
+
+    if (klass == R_NilValue) {
+      klass = cls;
+      tz = zone_name;
+      if (datetime)
+        zone_key.assign(datetime_zone_key(item));
+      return true;
+    }
+    if (!R_compute_identical(klass, cls, 0) ||
+        !R_compute_identical(tz, zone_name, 0))
+      return false;
+    if (!datetime)
+      return true;
+
+    PyObjectPtr other(datetime_zone_key(item));
+    if (Py_TYPE(zone_key.get()) != Py_TYPE(other.get()))
+      return false;
+    int same = PyObject_RichCompareBool(zone_key, other, Py_EQ);
+    if (same < 0)
+      throw PythonException(py_fetch_error());
+    return same;
+  }
+};
+
+template <typename GetItem>
+SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
+  static PyObject* nat_name = as_python_str("NaT");
+  PyObjectPtr nat(get_pandas_singleton(nat_name));
+  List values(len);
+  if (dims != R_NilValue)
+    values.attr("dim") = dims;
+
+  TemporalScalars scalars;
+  bool simplify = true;
+  for (R_xlen_t i = 0; i < len; ++i) {
+    PyObject* item = get(i); // borrowed
+    if (item == NULL)
+      throw PythonException(py_fetch_error());
+    // A custom conversion can remove the item from the source list.
+    Py_IncRef(item);
+    PyObjectPtr protect(item);
+    // pd.NaT is a datetime subclass whose timestamp() raises.
+    values[i] = item == nat.get() ? Rf_ScalarLogical(NA_LOGICAL) : py_to_r(item, true);
+    // Even a length-one nested list must keep its own level.
+    if (simplify)
+      simplify = !PyList_CheckExact(item) && scalars.accepts(item, values[i]);
+  }
+  if (!simplify || scalars.klass == R_NilValue)
+    return values;
+
+  NumericVector result = no_init(len);
+  for (R_xlen_t i = 0; i < len; ++i) {
+    double x = Rf_asReal(values[i]);
+    result[i] = ISNAN(x) ? NA_REAL : x;
+  }
+  result.attr("class") = scalars.klass;
+  if (scalars.tz != R_NilValue)
+    result.attr("tzone") = scalars.tz;
+  if (dims != R_NilValue)
+    result.attr("dim") = dims;
+  return result;
+}
+
 
 // [[Rcpp::export]]
 SEXP py_to_r_cpp(SEXP x) {
@@ -1666,11 +1777,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       for (Py_ssize_t i = 0; i<len; i++)
         vec[i] = as_utf8_r_string(PyList_GetItem(x, i));
       return vec;
-    } else { // not a homegenous list of scalars, return a list
-      Rcpp::List list(len);
-      for (Py_ssize_t i = 0; i<len; i++)
-        list[i] = py_to_r(PyList_GetItem(x, i), convert); // borrowed ref
-      return list;
+    } else {
+      return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
     }
   }
 
@@ -1883,15 +1991,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           break;
         }
 
-        // otherwise return a list of objects
-        rArray = Rf_allocArray(VECSXP, dimsVector);
-        RObject protectArray(rArray);
-        for (npy_intp i = 0; i < len; i++) {
-          SEXP data = py_to_r(pData[i], convert);
-          SET_VECTOR_ELT(rArray, i, data);
-        }
-
-        break;
+        return py_to_r_objects(len, [pData](R_xlen_t i) { return pData[i]; },
+                               dimsVector);
       }
 
     case NPY_VOID: {

@@ -183,6 +183,25 @@ dict(foo = "bar", index = 42L)
 
 This might be useful if you need to pass a dictionary that uses a more complex object (as opposed to a string) as its key.
 
+### Dates and datetimes
+
+Python lists of `datetime.date` objects convert to R `Date` vectors. Lists of
+`datetime.datetime` objects convert to `POSIXct` vectors if all the datetimes
+are naive or share a time zone and convert to the same R `tzone`. The same
+rules apply to NumPy object arrays, which keep their dimensions, and to
+pandas object columns.
+
+Reticulate compares time zones by their `zoneinfo` or `pytz` identifiers.
+This lets dates in `America/New_York` span a daylight-saving change. Without
+an identifier, the `tzinfo` objects must have the same type and compare equal
+in Python. Mixing representations such as `ZoneInfo("UTC")` and
+`datetime.timezone.utc` keeps the result as a list.
+
+`None`, `NaN`, `pandas.NA`, and `pandas.NaT` become `NA` in these vectors.
+At least one non-missing value is needed to infer the type. For example,
+`[None, None]` still converts to `list(NULL, NULL)`. Mixing dates and datetimes
+or datetimes with different time zones also gives a list.
+
 ## Numeric Types and Indexes
 
 R and Python have different default numeric types. If you write `42` in R it is considered a floating point number whereas `42` in Python is considered an integer.

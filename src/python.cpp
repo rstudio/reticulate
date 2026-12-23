@@ -4296,7 +4296,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     // populate character vector to hold levels
     CharacterVector factor_levels(R_levels);
     factor_levels.attr("dim") = R_NilValue;
-    if (Rf_any_duplicated(factor_levels, FALSE))
+    if (Rf_any_duplicated(factor_levels, static_cast<Rboolean>(false)))
       stop("Distinct pandas categories have identical factor labels");
 
     factor.attr("levels") = factor_levels;

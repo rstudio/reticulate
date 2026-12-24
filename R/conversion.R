@@ -212,17 +212,30 @@ pandas_can_format_categories <- function(classes) {
   TRUE # Periods normally have no py_to_r method.
 }
 
-# Coercing a list to character drops the classes of its elements. Ask the
-# original index to format classed values (including offsets and subseconds)
-# and keep R's labels for plain scalars, e.g. TRUE and "True".
+# Keep labels supplied by custom methods. Use the original index for Python
+# objects and built-in timestamps, whose offsets and subseconds R can lose.
 pandas_category_labels <- function(index, values) {
   labels <- function(x) py_to_r(x$astype("str")$to_numpy())
-  if (is.null(values) || is.object(values))
+  if (is.null(values) || is_py_object(values))
     return(labels(index))
+  if (inherits(values, "POSIXct"))
+    values <- as.list(values)
+  if (is.object(values))
+    return(as.character(values))
 
+  use_index <- function(i) {
+    value <- values[[i]]
+    if (!inherits(value, "POSIXct"))
+      return(is_py_object(value))
+    classes <- class(index$values[[i - 1L]])
+    "numpy.datetime64" %in% classes || pandas_can_format_categories(classes)
+  }
   positions <- which(vapply(values, is.object, logical(1)))
-  if (length(positions))
-    values[positions] <- labels(index$take(as.list(positions - 1L)))
+  from_index <- positions[vapply(positions, use_index, logical(1))]
+  if (length(from_index))
+    values[from_index] <- labels(index$take(as.list(from_index - 1L)))
+  # as.character(list(...)) would drop the classes of individual labels.
+  values[positions] <- lapply(values[positions], as.character)
   as.character(values)
 }
 

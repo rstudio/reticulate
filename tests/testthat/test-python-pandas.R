@@ -761,7 +761,7 @@ class Holiday(date): pass
 holiday = Holiday(2024, 1, 1)
 ", local = TRUE, convert = FALSE)$holiday
   cls <- class(holiday)[[1L]]
-  registerS3method("py_to_r", cls, function(x) "New Year's Day",
+  registerS3method("py_to_r", cls, function(x) I("New Year's Day"),
                    asNamespace("reticulate"))
   on.exit(rm(list = paste0("py_to_r.", cls),
              envir = environment(py_to_r)$.__S3MethodsTable__.))

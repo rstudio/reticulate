@@ -740,6 +740,38 @@ test_that("direct pandas categoricals are converted to factors", {
   expect_identical(levels(py_to_r(periods)), c("2020Q1", "2020Q2"))
 })
 
+test_that("datetime category labels do not require a Unix timestamp", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  dt <- import("datetime", convert = FALSE)$datetime
+  dates <- pd$Index(list(dt(1L, 1L, 1L), dt(2000L, 1L, 1L)), dtype = "object")
+  x <- pd$Categorical$from_codes(c(1L, -1L, 0L), categories = dates)
+  expect_identical(levels(py_to_r(x)),
+                   c("0001-01-01 00:00:00", "2000-01-01 00:00:00"))
+})
+
+test_that("categorical date labels respect custom py_to_r methods", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  holiday <- py_run_string("
+from datetime import date
+class Holiday(date): pass
+holiday = Holiday(2024, 1, 1)
+", local = TRUE, convert = FALSE)$holiday
+  cls <- class(holiday)[[1L]]
+  registerS3method("py_to_r", cls, function(x) "New Year's Day",
+                   asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_to_r.", cls),
+             envir = environment(py_to_r)$.__S3MethodsTable__.))
+
+  single <- pd$Categorical(list(holiday))
+  mixed <- pd$Categorical(list(as.Date("2023-12-31"), holiday))
+  expect_identical(levels(py_to_r(single)), "New Year's Day")
+  expect_identical(levels(py_to_r(mixed)), c("2023-12-31", "New Year's Day"))
+})
+
 test_that("categorical levels distinguish repeated times across a DST change", {
   skip_if_no_pandas()
 

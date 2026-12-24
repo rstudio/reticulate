@@ -4237,6 +4237,41 @@ SEXPTYPE nullable_typename_to_sexptype (const std::string& name) {
   Rcpp::stop("Can't cast column with type name: " + name);
 }
 
+// Native datetimes need only their labels. For object arrays, checking S3
+// dispatch once is sufficient only if all levels have the same Python type.
+bool pandas_can_format_categories(PyObject* values) {
+  if (!isPyArray(values))
+    return false;
+  auto* array = (PyArrayObject*) values;
+  int type = PyArray_TYPE(array);
+  if (type != NPY_OBJECT)
+    return type == NPY_DATETIME;
+
+  // A sliced index can have non-contiguous or reversed storage.
+  PyObjectPtr contiguous(PyArray_FromAny(
+    values, NULL, 0, 0, NPY_ARRAY_CARRAY_RO, NULL));
+  if (contiguous.is_null())
+    throw PythonException(py_fetch_error());
+  array = (PyArrayObject*) contiguous.get();
+  npy_intp n = PyArray_SIZE(array);
+  auto** items = (PyObject**) PyArray_DATA(array);
+  if (!n || PyUnicode_Check(items[0]))
+    return false;
+  for (npy_intp i = 1; i < n; ++i)
+    if (Py_TYPE(items[i]) != Py_TYPE(items[0]))
+      return false;
+
+  // NumPy datetime64 scalars also convert before S3 dispatch.
+  if (isPyArrayScalar(items[0])) {
+    PyArray_DescrPtr dtype(PyArray_DescrFromScalar(items[0]));
+    return dtype.get()->type_num == NPY_DATETIME;
+  }
+
+  RObject classes = py_class_names(items[0]);
+  SEXP can_format = reticulate_get_ns_var("pandas_can_format_categories");
+  return Rf_asLogical(eval_call(can_format, classes));
+}
+
 // [[Rcpp::export]]
 SEXP py_convert_pandas_series(PyObjectRef series_) {
   GILScope _gil;
@@ -4275,8 +4310,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     // get levels and convert to R
     PyObjectPtr categories(get_attr(dtype, "categories"));
     PyObjectPtr category_values(get_attr(categories, "values"));
-    RObject R_levels = py_to_r(category_values, true);
-    if (Rf_isObject(R_levels) || TYPEOF(R_levels) == VECSXP) {
+    bool format = pandas_can_format_categories(category_values);
+    RObject R_levels = format ? R_NilValue : py_to_r(category_values, true);
+    if (format || Rf_isObject(R_levels) || TYPEOF(R_levels) == VECSXP) {
       PyObjectRef index(categories.detach(), false);
       R_levels = eval_call(r_func_pandas_category_labels, index, R_levels);
     }

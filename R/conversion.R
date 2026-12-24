@@ -192,12 +192,27 @@ py_to_r.pandas.core.arrays.categorical.Categorical <-
 #' @export
 py_to_r.pandas.Categorical <- py_to_r.pandas.core.categorical.Categorical
 
+# Skip scalar conversion only when no custom py_to_r method takes precedence.
+pandas_can_format_categories <- function(classes) {
+  temporal <- c("datetime.date", "pandas.Period", "pandas._libs.tslibs.period.Period")
+  if (!any(classes %in% temporal))
+    return(FALSE)
+
+  for (cls in classes) {
+    method <- utils::getS3method("py_to_r", cls, optional = TRUE)
+    if (!is.null(method))
+      return(identical(method, py_to_r.datetime.date) ||
+             identical(method, py_to_r.datetime.datetime))
+  }
+  TRUE # Periods normally have no py_to_r method.
+}
+
 # Coercing a list to character drops the classes of its elements. Ask the
 # original index to format classed values (including offsets and subseconds)
 # and keep R's labels for plain scalars, e.g. TRUE and "True".
 pandas_category_labels <- function(index, values) {
   labels <- function(x) py_to_r(x$astype("str")$to_numpy())
-  if (is.object(values))
+  if (is.null(values) || is.object(values))
     return(labels(index))
 
   positions <- which(vapply(values, is.object, logical(1)))

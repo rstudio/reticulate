@@ -70,6 +70,23 @@ posix_tzone <- function(x) {
     tz[[1L]] %""% NULL
 }
 
+# Resolve named zones the same way for standalone vectors and data frames.
+# Older pandas versions interpret string names using pytz, whose transition
+# tables can end in 2037 even when zoneinfo knows later DST rules.
+python_timezone <- function(tz) {
+  if (is.null(tz))
+    return(NULL)
+  if (grepl("^UTC[+-]", tz)) {
+    # datetime.timezone names fixed offsets like UTC+03:00.
+    time <- import("datetime", convert = FALSE)$time
+    return(time$fromisoformat(paste0("00:00:00", substring(tz, 4L)))$tzinfo)
+  }
+  if (py_version() >= "3.9")
+    import("zoneinfo", convert = FALSE)$ZoneInfo(tz)
+  else
+    import("pytz", convert = FALSE)$timezone(tz)
+}
+
 #' @export
 r_to_py.POSIXt <- function(x, convert = FALSE) {
   tz <- posix_tzone(x)
@@ -82,13 +99,7 @@ r_to_py.POSIXt <- function(x, convert = FALSE) {
     return(np_array$astype(dtype = "datetime64[ns]"))
   }
 
-  if (!is.null(tz)) {
-    if (py_version() >= "3.9")
-      tz <- import("zoneinfo", convert = FALSE)$ZoneInfo(tz)
-    else
-      tz <- import("pytz")$timezone(tz)
-  }
-  python_datetimes(as.double(x), tz)
+  python_datetimes(as.double(x), python_timezone(tz))
 }
 
 python_datetimes <- function(x, tz, scalar = length(x) == 1L) {
@@ -657,15 +668,14 @@ r_convert_dataframe_column <- function(column, convert) {
         us[is.na(us)] <- -2^63 # NumPy NaT
         return(np_array(us, dtype = "datetime64[us]")$tolist())
       }
-      zone <- pd$DatetimeTZDtype(tz = tz)$tz
-      return(python_datetimes(seconds, zone, scalar = FALSE))
+      return(python_datetimes(seconds, python_timezone(tz), scalar = FALSE))
     }
 
     values <- np_array(ns, dtype = "datetime64[ns]")
     if (is.null(tz))
       values
     else
-      pd$DatetimeIndex(values, tz = "UTC")$tz_convert(tz)
+      pd$DatetimeIndex(values, tz = "UTC")$tz_convert(python_timezone(tz))
   } else {
     value <- r_to_py(column)
     # pandas can't infer the row count from scalars alone.

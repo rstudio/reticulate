@@ -110,10 +110,14 @@ test_that("missing zoned datetimes round-trip as None", {
   skip_if_no_python()
 
   dt <- import("datetime", convert = FALSE)
-  utc <- dt$datetime$fromtimestamp(1e9, dt$timezone$utc)
-  times <- py_to_r(r_to_py(list(utc, NULL)))
+  zone <- dt$timezone(dt$timedelta(hours = 3L))
+  stamp <- dt$datetime$fromtimestamp(1e9, zone)
+  times <- py_to_r(r_to_py(list(stamp, NULL)))
   expect_true(py_eval("lambda x: x[1] is None")(times))
-  expect_true(py_eval("lambda x: x is None")(times[2]))
+  expect_identical(py_to_r(r_to_py(times)), times)
+
+  # A missing value doesn't need a resolvable time zone.
+  expect_true(py_eval("lambda x: x is None")(.POSIXct(NA_real_, tz = "EDT")))
 })
 
 test_that("a display name or current offset alone doesn't identify a time zone", {
@@ -184,9 +188,11 @@ test_that("zoned object columns round-trip inside and outside the nanosecond ran
 
   pd <- import("pandas", convert = FALSE)
   dt <- import("datetime", convert = FALSE)
-  zone <- dt$timezone(dt$timedelta(hours = 3L))
-  for (year in c(2024L, 2500L)) {
-    stamp <- dt$datetime(year, 1L, 1L, tzinfo = zone)
+  zones <- list(dt$timezone(dt$timedelta(hours = 3L)))
+  if (py_version() >= "3.9")
+    zones[[2L]] <- import("zoneinfo", convert = FALSE)$ZoneInfo("America/New_York")
+  for (zone in zones) for (year in c(2040L, 2500L)) {
+    stamp <- dt$datetime(year, 7L, 1L, 0L, 30L, tzinfo = zone)
     frame <- pd$Series(list(stamp, NULL), dtype = "object")$to_frame("time")
     result <- r_to_py(py_to_r(frame))$time
     expect_identical(py_to_r(result$iloc[[0L]]$isoformat()),

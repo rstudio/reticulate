@@ -17,6 +17,7 @@ using namespace Rcpp;
 #include "pending_py_calls_notifier.h"
 
 #include <climits>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <time.h>
@@ -60,6 +61,7 @@ SEXP r_func_py_callable_as_function;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
 SEXP r_func_py_to_r_wrapper;
+SEXP r_func_pandas_category_labels;
 SEXP r_func_r_convert_dataframe_column;
 SEXP r_func_py_resolve_module_proxy;
 
@@ -97,6 +99,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
+  r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
   r_func_r_convert_dataframe_column = reticulate_get_ns_var("r_convert_dataframe_column");
   r_func_py_resolve_module_proxy = reticulate_get_ns_var("py_resolve_module_proxy");
@@ -1267,20 +1270,23 @@ int scalar_list_type(PyObject* x) {
   return scalarType;
 }
 
-// Return a new reference to pd.NA for this conversion, or NULL if unavailable.
-// NumPy conversions can run before pandas is imported.
-PyObject* get_pandas_na() {
+// Return a new reference to pd.NA or pd.NaT without importing pandas.
+PyObject* get_pandas_singleton(PyObject* name) {
   static PyObject* pandas_name = as_python_str("pandas");
-  static PyObject* na_name = as_python_str("NA");
   PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
   // Python uses None in sys.modules to block an import.
   if (pandas == NULL || !PyModule_Check(pandas))
     return NULL;
   // Compare by identity because NAType's module changes across pandas versions.
-  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), na_name); // borrowed
+  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), name); // borrowed
   if (na)
     Py_IncRef(na);
   return na;
+}
+
+PyObject* get_pandas_na() {
+  static PyObject* na_name = as_python_str("NA");
+  return get_pandas_singleton(na_name);
 }
 
 #define STATIC_MODULE(module)                                      \
@@ -1529,6 +1535,11 @@ bool is_py_object(SEXP x) {
   return false;
 }
 
+inline SEXP py_to_r_dispatch(SEXP result) {
+  // ideally this would call in userenv, so UseMethod() finds methods there.
+  return is_py_object(result) ? eval_call(r_func_py_to_r, result) : result;
+}
+
 // convert a python object to an R object
 // if we fail to convert, this creates a new reference to x
 // (i.e, caller should call Py_DecRef() / PyObjectPtr.detach() for any refs caller created)
@@ -1539,13 +1550,146 @@ SEXP py_to_r(PyObject* x, bool convert) {
     return py_ref(x, convert);
   }
 
-  // first try the fast path
-  SEXP result = py_to_r_cpp(x, true);
-  if(!is_py_object(result))
-    return(result);
+  return py_to_r_dispatch(py_to_r_cpp(x, true));
+}
 
-  // ideally this would call in userenv, so UseMethod() finds methods there.
-  return eval_call(r_func_py_to_r, result);
+// R's tzone can be missing or just a display name. Compare pytz and
+// zoneinfo identifiers when available, otherwise compare the tzinfo objects.
+// An offset can't identify a zone and utcoffset(None) needn't be supported.
+PyObject* datetime_zone_key(PyObject* item) {
+  // NumPy datetime64 has no time zone. Avoid a failed lookup per scalar.
+  PyObjectPtr tz(isPyArrayScalar(item) ? NULL : py_get_attr(item, "tzinfo"));
+  if (tz.is_null() || tz.get() == Py_None) {
+    Py_IncRef(Py_None);
+    return Py_None;
+  }
+  for (auto name : {"zone", "key"}) {
+    PyObjectPtr id(py_get_attr(tz, name));
+    if (!id.is_null() && PyUnicode_Check(id.get()))
+      return id.detach();
+  }
+  return tz.detach();
+}
+
+// Use the scalar conversions so that dates and datetimes keep their usual
+// class and time zone. Missing values alone don't determine either.
+struct TemporalScalars {
+  SEXP klass = R_NilValue;
+  SEXP tz = R_NilValue;
+  PyObjectPtr zone_key;
+  PyObjectPtr na;
+  PyObjectPtr nat;
+
+  bool accepts(PyObject* item, SEXP input, SEXP value) {
+    // Only look up a pandas singleton when dispatch actually returned NA.
+    if (TYPEOF(value) == LGLSXP && Rf_xlength(value) == 1 &&
+        Rf_asLogical(value) == NA_LOGICAL &&
+        reticulate_get_attrib_count(value) == 0) {
+      if (Rf_inherits(input, "datetime.datetime")) {
+        static PyObject* name = as_python_str("NaT");
+        if (nat.is_null())
+          nat.assign(get_pandas_singleton(name));
+        return item == nat.get();
+      }
+      if (na.is_null())
+        na.assign(get_pandas_na());
+      return item == na.get();
+    }
+
+    if (TYPEOF(value) != REALSXP || Rf_xlength(value) != 1)
+      return false;
+
+    bool datetime = Rf_inherits(value, "POSIXct");
+    if (!datetime && !Rf_inherits(value, "Date"))
+      return false;
+
+    // NumPy datetime64 scalars are already POSIXct before S3 dispatch.
+    bool numpy_datetime = datetime && input == value && isPyArrayScalar(item);
+    if (!numpy_datetime && !Rf_inherits(input, "datetime.date"))
+      return false;
+
+    // Preserve names, dimensions and other metadata from custom methods.
+    static SEXP tzone = Rf_install("tzone");
+    SEXP cls = Rf_getAttrib(value, R_ClassSymbol);
+    SEXP zone_name = Rf_getAttrib(value, tzone);
+    if (reticulate_get_attrib_count(value) != (zone_name == R_NilValue ? 1 : 2))
+      return false;
+    if (ISNAN(Rf_asReal(value)))
+      return numpy_datetime;
+
+    if (klass == R_NilValue) {
+      klass = cls;
+      tz = zone_name;
+      if (datetime)
+        zone_key.assign(datetime_zone_key(item));
+      return true;
+    }
+    if (!R_compute_identical(klass, cls, 0) ||
+        !R_compute_identical(tz, zone_name, 0))
+      return false;
+    if (!datetime)
+      return true;
+
+    PyObjectPtr other(datetime_zone_key(item));
+    if (Py_TYPE(zone_key.get()) != Py_TYPE(other.get()))
+      return false;
+    int same = PyObject_RichCompareBool(zone_key, other, Py_EQ);
+    if (same < 0)
+      throw PythonException(py_fetch_error());
+    return same;
+  }
+};
+
+template <typename GetItem>
+SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
+  List values(len);
+  if (dims != R_NilValue)
+    values.attr("dim") = dims;
+
+  TemporalScalars scalars;
+  bool simplify = true;
+  for (R_xlen_t i = 0; i < len; ++i) {
+    PyObject* item = get(i); // borrowed
+    if (item == NULL)
+      throw PythonException(py_fetch_error());
+    // A custom conversion can remove the item from the source list.
+    Py_IncRef(item);
+    PyObjectPtr protect(item);
+
+    SEXP input = py_to_r_cpp(item, true);
+    if (!Rf_isObject(input)) {
+      SET_VECTOR_ELT(values, i, input);
+      // Only None and scalar NaN qualify here. A nested list can also
+      // convert to a single NaN, but must keep its own level.
+      if (simplify)
+        simplify = item == Py_None ||
+          (TYPEOF(input) == REALSXP && Rf_xlength(input) == 1 &&
+           ISNAN(Rf_asReal(input)) &&
+           (PyFloat_Check(item) || isPyArrayScalar(item)) &&
+           reticulate_get_attrib_count(input) == 0);
+      continue;
+    }
+
+    Shield<SEXP> shield(input);
+    SEXP value = py_to_r_dispatch(input);
+    SET_VECTOR_ELT(values, i, value);
+    if (simplify)
+      simplify = scalars.accepts(item, input, value);
+  }
+  if (!simplify || scalars.klass == R_NilValue)
+    return values;
+
+  NumericVector result = no_init(len);
+  for (R_xlen_t i = 0; i < len; ++i) {
+    double x = Rf_asReal(values[i]);
+    result[i] = ISNAN(x) ? NA_REAL : x;
+  }
+  result.attr("class") = scalars.klass;
+  if (scalars.tz != R_NilValue)
+    result.attr("tzone") = scalars.tz;
+  if (dims != R_NilValue)
+    result.attr("dim") = dims;
+  return result;
 }
 
 
@@ -1666,11 +1810,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       for (Py_ssize_t i = 0; i<len; i++)
         vec[i] = as_utf8_r_string(PyList_GetItem(x, i));
       return vec;
-    } else { // not a homegenous list of scalars, return a list
-      Rcpp::List list(len);
-      for (Py_ssize_t i = 0; i<len; i++)
-        list[i] = py_to_r(PyList_GetItem(x, i), convert); // borrowed ref
-      return list;
+    } else {
+      return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
     }
   }
 
@@ -1883,15 +2024,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           break;
         }
 
-        // otherwise return a list of objects
-        rArray = Rf_allocArray(VECSXP, dimsVector);
-        RObject protectArray(rArray);
-        for (npy_intp i = 0; i < len; i++) {
-          SEXP data = py_to_r(pData[i], convert);
-          SET_VECTOR_ELT(rArray, i, data);
-        }
-
-        break;
+        return py_to_r_objects(len, [pData](R_xlen_t i) { return pData[i]; },
+                               dimsVector);
       }
 
     case NPY_VOID: {
@@ -4104,6 +4238,41 @@ SEXPTYPE nullable_typename_to_sexptype (const std::string& name) {
   Rcpp::stop("Can't cast column with type name: " + name);
 }
 
+// Native datetimes need only their labels. For object arrays, checking S3
+// dispatch once is sufficient only if all levels have the same Python type.
+bool pandas_can_format_categories(PyObject* values) {
+  if (!isPyArray(values))
+    return false;
+  auto* array = (PyArrayObject*) values;
+  int type = PyArray_TYPE(array);
+  if (type != NPY_OBJECT)
+    return type == NPY_DATETIME;
+
+  // A sliced index can have non-contiguous or reversed storage.
+  PyObjectPtr contiguous(PyArray_FromAny(
+    values, NULL, 0, 0, NPY_ARRAY_CARRAY_RO, NULL));
+  if (contiguous.is_null())
+    throw PythonException(py_fetch_error());
+  array = (PyArrayObject*) contiguous.get();
+  npy_intp n = PyArray_SIZE(array);
+  auto** items = (PyObject**) PyArray_DATA(array);
+  if (!n || PyUnicode_Check(items[0]))
+    return false;
+  for (npy_intp i = 1; i < n; ++i)
+    if (Py_TYPE(items[i]) != Py_TYPE(items[0]))
+      return false;
+
+  // NumPy datetime64 scalars also convert before S3 dispatch.
+  if (isPyArrayScalar(items[0])) {
+    PyArray_DescrPtr dtype(PyArray_DescrFromScalar(items[0]));
+    return dtype.get()->type_num == NPY_DATETIME;
+  }
+
+  RObject classes = py_class_names(items[0]);
+  SEXP can_format = reticulate_get_ns_var("pandas_can_format_categories");
+  return Rf_asLogical(eval_call(can_format, classes));
+}
+
 // [[Rcpp::export]]
 SEXP py_convert_pandas_series(PyObjectRef series_) {
   GILScope _gil;
@@ -4142,7 +4311,12 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     // get levels and convert to R
     PyObjectPtr categories(get_attr(dtype, "categories"));
     PyObjectPtr category_values(get_attr(categories, "values"));
-    RObject R_levels = py_to_r(category_values, true);
+    bool format = pandas_can_format_categories(category_values);
+    RObject R_levels = format ? R_NilValue : py_to_r(category_values, true);
+    if (format || Rf_isObject(R_levels) || TYPEOF(R_levels) == VECSXP) {
+      PyObjectRef index(categories.detach(), false);
+      R_levels = eval_call(r_func_pandas_category_labels, index, R_levels);
+    }
 
     // get "ordered" attribute
     PyObjectPtr ordered(get_attr(dtype, "ordered"));
@@ -4159,6 +4333,8 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     // populate character vector to hold levels
     CharacterVector factor_levels(R_levels);
     factor_levels.attr("dim") = R_NilValue;
+    if (Rf_any_duplicated(factor_levels, static_cast<Rboolean>(false)))
+      stop("Distinct pandas categories have identical factor labels");
 
     factor.attr("levels") = factor_levels;
     if (PyObject_IsTrue(ordered))
@@ -4460,6 +4636,52 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
 
   PyObject* pd_col(PyObject_Call(constructor, args, NULL));
   return pd_col;
+}
+
+// Convert seconds and fractions separately. Scaling epoch seconds by 1e9
+// can turn an exact millisecond into 999936 ns. Return NULL if either UTC
+// or local time might exceed the nanosecond range (offsets are < 24 hours).
+// [[Rcpp::export]]
+SEXP numpy_datetime64(NumericVector seconds, bool zoned = false,
+                      bool microseconds = false) {
+  GILScope _gil;
+  requireNumPy();
+  const int64_t scale = microseconds ? 1000000 : 1000000000;
+  const double limit = static_cast<double>(INT64_MAX) / scale - (zoned ? 86400 : 0);
+  npy_intp n = seconds.size();
+  PyObjectPtr counts(PyArray_SimpleNew(1, &n, NPY_LONGLONG));
+  if (counts.is_null())
+    throw PythonException(py_fetch_error());
+  auto* data = (int64_t*) PyArray_DATA((PyArrayObject*) counts.get());
+  for (npy_intp i = 0; i < n; ++i) {
+    double t = seconds[i];
+    if (ISNAN(t)) {
+      data[i] = INT64_MIN; // NaT
+      continue;
+    }
+    if (std::abs(t) >= limit) {
+      if (microseconds)
+        stop("Timestamp outside the range of datetime64[us]");
+      return R_NilValue;
+    }
+
+    double whole = std::trunc(t);
+    data[i] = static_cast<int64_t>(whole) * scale;
+    if (t != whole) {
+      double fraction = t - whole;
+      double units = std::round(fraction * 1e6);
+      // Use exact microseconds when they recover the original timestamp.
+      if (!microseconds)
+        units = (whole + units / 1e6 == t) ? units * 1000 : std::round(fraction * 1e9);
+      data[i] += static_cast<int64_t>(units);
+    }
+  }
+
+  const char* dtype = microseconds ? "datetime64[us]" : "datetime64[ns]";
+  PyObjectPtr values(PyObject_CallMethod(counts.get(), "view", "s", dtype));
+  if (values.is_null())
+    throw PythonException(py_fetch_error());
+  return py_ref(values.detach(), false);
 }
 
 // [[Rcpp::export]]

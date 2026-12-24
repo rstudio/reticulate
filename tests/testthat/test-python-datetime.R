@@ -106,6 +106,16 @@ test_that("datetimes simplify only when their time zones agree", {
   expect_identical(roundtrip(day, utc), list(day, py_to_r(utc)))
 })
 
+test_that("missing zoned datetimes round-trip as None", {
+  skip_if_no_python()
+
+  dt <- import("datetime", convert = FALSE)
+  utc <- dt$datetime$fromtimestamp(1e9, dt$timezone$utc)
+  times <- py_to_r(r_to_py(list(utc, NULL)))
+  expect_true(py_eval("lambda x: x[1] is None")(times))
+  expect_true(py_eval("lambda x: x is None")(times[2]))
+})
+
 test_that("a display name or current offset alone doesn't identify a time zone", {
   skip_if_no_python()
   skip_if_not(py_module_available("dateutil.tz"))
@@ -167,6 +177,22 @@ test_that("pandas object columns simplify dates and datetimes with missing value
   expect_identical(py_to_r(x$to_frame("time"))$time,
                    .POSIXct(c(NA, 1e9, NA), tz = "UTC"))
   expect_identical(names(py_to_r(x)), c("0", "1", "2"))
+})
+
+test_that("zoned object columns round-trip inside and outside the nanosecond range", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  dt <- import("datetime", convert = FALSE)
+  zone <- dt$timezone(dt$timedelta(hours = 3L))
+  for (year in c(2024L, 2500L)) {
+    stamp <- dt$datetime(year, 1L, 1L, tzinfo = zone)
+    frame <- pd$Series(list(stamp, NULL), dtype = "object")$to_frame("time")
+    result <- r_to_py(py_to_r(frame))$time
+    expect_identical(py_to_r(result$iloc[[0L]]$isoformat()),
+                     py_to_r(stamp$isoformat()))
+    expect_true(py_to_r(pd$isna(result$iloc[[1L]])))
+  }
 })
 
 test_that("R times are converted to NumPy datetime64", {

@@ -251,7 +251,13 @@ R data frames can be automatically converted to and from [Pandas](https://pandas
 | R      | Python                                    |
 | ------ | ----------------------------------------- |
 | Factor | Categorical Variable                      |
-| POSIXt | NumPy array with dtype = `datetime64[ns]` |
+| POSIXt | Pandas datetimes, with the R time zone if set |
+
+For `POSIXt` columns, use a time zone name pandas recognizes, such as
+`America/New_York`. A display abbreviation such as `EDT` may not identify a
+time zone. Columns normally use nanosecond precision. If any date falls
+outside the range of `datetime64[ns]`, reticulate supplies Python datetimes
+at microsecond precision for the whole column.
 
 Explicit row names in an R data frame become the index of the pandas DataFrame.
 When converting a pandas DataFrame to R, reticulate uses R's compact automatic

@@ -5,6 +5,10 @@
   Missing values become `NA`. This also applies to pandas object columns.
   A single `pandas.NaT` now converts to `NA` instead of raising an error.
 
+- `r_to_py()` converts missing zoned datetimes to `None`. When converting data
+  frames to pandas, it preserves explicit time zones and avoids truncating
+  dates outside the range of `datetime64[ns]`.
+
 - Pandas categoricals and categorical Series now use their category codes
   when converting to R factors, preserving observations with datetime levels.
   Timestamp labels use the UTC offsets supplied by pandas. Before pandas

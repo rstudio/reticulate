@@ -63,13 +63,16 @@ r_to_py.factor <- function(x, convert = FALSE) {
 
 
 
+posix_tzone <- function(x) {
+  tz <- attr(x, "tzone", TRUE)
+  # POSIXlt may have three entries. An empty first entry means local time.
+  if (length(tz))
+    tz[[1L]] %""% NULL
+}
+
 #' @export
 r_to_py.POSIXt <- function(x, convert = FALSE) {
-  tz <- attr(x, "tzone", TRUE)
-
-  ## POSIXlt tzone is a length-3 vec, where "" means local/missing tzone
-  if (length(tz))
-    tz <- tz[[1L]] %""% NULL
+  tz <- posix_tzone(x)
 
   # we prefer numpy datetime64 for efficiency
   # numpy doesn't support tzone
@@ -85,16 +88,18 @@ r_to_py.POSIXt <- function(x, convert = FALSE) {
     else
       tz <- import("pytz")$timezone(tz)
   }
-  datetime <- import("datetime", convert = FALSE)
-  x <- as.double(x)
-  if (length(x) == 1L) {
-    datetime$datetime$fromtimestamp(x, tz = tz)
-  } else {
-    r_to_py_impl(
-      lapply(x, datetime$datetime$fromtimestamp, tz = tz),
-      convert = FALSE
-    )
+  python_datetimes(as.double(x), tz)
+}
+
+python_datetimes <- function(x, tz, scalar = length(x) == 1L) {
+  fromtimestamp <- import("datetime", convert = FALSE)$datetime$fromtimestamp
+  datetime <- function(time) {
+    if (is.na(time)) py_none() else fromtimestamp(time, tz = tz)
   }
+  if (scalar)
+    datetime(x)
+  else
+    r_to_py_impl(lapply(x, datetime), convert = FALSE)
 }
 
 
@@ -627,7 +632,27 @@ r_convert_dataframe_column <- function(column, convert) {
   } else if (is.numeric(column) || is.character(column)) {
     np_array(column)
   } else if (inherits(column, "POSIXt")) {
-    np_array(as.numeric(column) * 1E9, dtype = "datetime64[ns]")
+    tz <- posix_tzone(column)
+    seconds <- as.numeric(column)
+    ns <- seconds * 1e9
+    # Outside the signed nanosecond range a cast can silently change the
+    # date. Python datetimes work across pandas versions at microsecond
+    # precision, including versions without a native microsecond dtype.
+    if (any(abs(ns) >= 2^63, na.rm = TRUE)) {
+      if (is.null(tz)) {
+        us <- round(seconds * 1e6)
+        us[is.na(us)] <- -2^63 # NumPy NaT
+        return(np_array(us, dtype = "datetime64[us]")$tolist())
+      }
+      zone <- pd$DatetimeTZDtype(tz = tz)$tz
+      return(python_datetimes(seconds, zone, scalar = FALSE))
+    }
+
+    values <- np_array(ns, dtype = "datetime64[ns]")
+    if (is.null(tz))
+      values
+    else
+      pd$DatetimeIndex(values, tz = "UTC")$tz_convert(tz)
   } else {
     value <- r_to_py(column)
     # pandas can't infer the row count from scalars alone.

@@ -77,7 +77,7 @@ python_timezone <- function(tz) {
   if (is.null(tz))
     return(NULL)
   if (grepl("^UTC[+-]", tz)) {
-    # datetime.timezone names fixed offsets like UTC+03:00.
+    # Round-trip labels from Python's datetime.timezone, e.g. UTC+03:00.
     time <- import("datetime", convert = FALSE)$time
     return(time$fromisoformat(paste0("00:00:00", substring(tz, 4L)))$tzinfo)
   }
@@ -659,14 +659,16 @@ r_convert_dataframe_column <- function(column, convert) {
     tz <- posix_tzone(column)
     seconds <- as.numeric(column)
     ns <- seconds * 1e9
-    # Outside the signed nanosecond range a cast can silently change the
-    # date. Python datetimes work across pandas versions at microsecond
-    # precision, including versions without a native microsecond dtype.
+    # Outside the signed nanosecond range, pass microsecond values that
+    # older pandas versions can keep in an object column.
     if (any(abs(ns) >= 2^63, na.rm = TRUE)) {
       if (is.null(tz)) {
         us <- round(seconds * 1e6)
         us[is.na(us)] <- -2^63 # NumPy NaT
-        return(np_array(us, dtype = "datetime64[us]")$tolist())
+        # list() keeps NumPy scalars. tolist() would create naive Python
+        # datetimes whose timestamp() interprets these UTC counts as local.
+        values <- np_array(us, dtype = "datetime64[us]")
+        return(import_builtins(convert = FALSE)$list(values))
       }
       return(python_datetimes(seconds, python_timezone(tz), scalar = FALSE))
     }

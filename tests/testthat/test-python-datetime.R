@@ -201,6 +201,15 @@ test_that("zoned object columns round-trip inside and outside the nanosecond ran
   }
 })
 
+test_that("unzoned columns outside the nanosecond range keep their instants", {
+  skip_if_no_pandas()
+  withr::local_envvar(TZ = "America/New_York")
+
+  times <- .POSIXct(c(0, 16725225600, NA)) # 1970 and 2500
+  frame <- r_to_py(data.frame(time = times))
+  expect_identical(py_to_r(frame)$time, times)
+})
+
 test_that("R times are converted to NumPy datetime64", {
   skip_if_no_numpy()
 

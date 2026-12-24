@@ -317,6 +317,30 @@ function:</p>
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/dict.html">dict</a></span><span class="op">(</span>foo <span class="op">=</span> <span class="st">"bar"</span>, index <span class="op">=</span> <span class="fl">42L</span><span class="op">)</span></span></code></pre></div>
 <p>This might be useful if you need to pass a dictionary that uses a
 more complex object (as opposed to a string) as its key.</p>
+<div class="section level3">
+<h3 id="dates-and-datetimes">Dates and datetimes<a class="anchor" aria-label="anchor" href="#dates-and-datetimes"></a>
+</h3>
+<p>Python lists of <code>datetime.date</code> objects convert to R
+<code>Date</code> vectors. Lists of <code>datetime.datetime</code>
+objects convert to <code>POSIXct</code> vectors if all the datetimes are
+naive or share a time zone and convert to the same R <code>tzone</code>.
+The same rules apply to NumPy object arrays, which keep their
+dimensions, and to pandas object columns.</p>
+<p>Reticulate compares time zones by their <code>zoneinfo</code> or
+<code>pytz</code> identifiers. This lets dates in
+<code>America/New_York</code> span a daylight-saving change. Without an
+identifier, the <code>tzinfo</code> objects must have the same type and
+compare equal in Python. Mixing representations such as
+<code>ZoneInfo("UTC")</code> and <code>datetime.timezone.utc</code>
+keeps the result as a list.</p>
+<p><code>None</code>, <code>NaN</code>, <code>pandas.NA</code>, and
+<code>pandas.NaT</code> become <code>NA</code> in these vectors. On its
+own, <code>pandas.NaT</code> converts to a logical <code>NA</code>, just
+like <code>pandas.NA</code>. At least one non-missing value is needed to
+infer the type. For example, <code>[None, None]</code> still converts to
+<code>list(NULL, NULL)</code>. Mixing dates and datetimes or datetimes
+with different time zones also gives a list.</p>
+</div>
 </div>
 <div class="section level2">
 <h2 id="numeric-types-and-indexes">Numeric Types and Indexes<a class="anchor" aria-label="anchor" href="#numeric-types-and-indexes"></a>
@@ -385,11 +409,25 @@ NumPy array conversion, but a couple extensions are provided:</p>
 </tr>
 <tr class="even">
 <td>POSIXt</td>
-<td>NumPy array with dtype = <code>datetime64[ns]</code>
-</td>
+<td>Pandas datetimes, with the R time zone if set</td>
 </tr>
 </tbody>
 </table>
+<p>When creating <code>POSIXt</code> columns in R, use an IANA time zone
+such as <code>America/New_York</code> or <code>Etc/GMT-3</code> (three
+hours ahead of UTC). For datetimes from Python, reticulate recognizes
+fixed-offset labels such as <code>UTC+03:00</code> on the return trip. R
+can interpret the sign of these labels in the opposite direction. A
+display abbreviation such as <code>EDT</code> may not identify a time
+zone.</p>
+<p>Columns normally use nanosecond precision. If any date falls outside
+the range of <code>datetime64[ns]</code>, the whole column uses
+microsecond precision. Zoned columns reserve one day at either end of
+that range so that both UTC and local time fit. Outside this narrower
+range, pandas receives an <code>object</code> column of Python
+datetimes. The pandas <code>.dt</code> accessor is unavailable for these
+columns. Unzoned <code>POSIXct</code> vectors converted directly to
+NumPy also use microseconds for dates outside the nanosecond range.</p>
 <p>Explicit row names in an R data frame become the index of the pandas
 DataFrame. When converting a pandas DataFrame to R, reticulate uses R’s
 compact automatic row names for the default pandas index. For other
@@ -408,6 +446,15 @@ string labels into an <code>id</code> column in the converted data frame
 timedelta columns convert to <code>difftime</code> in seconds. Missing
 temporal values become <code>NA</code>. These conversions also apply to
 standalone pandas Series.</p>
+<p>Pandas categoricals convert to R factors. For timestamp categories,
+<code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> uses the UTC offsets supplied by pandas. Before
+pandas 2.0.0, converting a <code>DatetimeIndex</code> with a
+<code>zoneinfo</code> or <code>dateutil</code> time zone to
+<code>dtype=object</code> could give both occurrences of a repeated hour
+the same offset when daylight saving time ends. This can produce an
+incorrect factor label or a duplicate-level error if both occurrences
+are present. On these versions, keep the original
+<code>DatetimeIndex</code> as the categories.</p>
 <p>Converting Arrow-backed dates, timestamps, and durations in pandas
 columns and standalone Series requires pandas 2.0 or later. Arrow
 <code>date32</code> and <code>date64</code> values convert to

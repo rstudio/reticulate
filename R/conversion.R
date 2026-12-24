@@ -175,13 +175,11 @@ py_to_r.collections.OrderedDict <- function(x) {
 py_to_r.pandas.core.series.Series <- function(x) {
   local_conversion_scope(x, FALSE)
   bt <- import("builtins")
-  pd <- import("pandas", convert = FALSE)
-  dtype <- x$dtype
-  kind <- as_r_value(dtype$kind)
-  values <- if (kind %in% c("M", "m") || bt$isinstance(dtype, pd$PeriodDtype))
-    py_convert_pandas_series(x)
-  else
+  # Strings are faster, and more kinds of categories work, through `values`.
+  values <- if (as_r_value(x$dtype$name) %in% c("string", "category"))
     py_to_r(x$values)
+  else
+    py_convert_pandas_series(x)
   index <- py_to_r(x$index)
   names(values) <- as.character(bt$list(index$map(bt$str)))
   values

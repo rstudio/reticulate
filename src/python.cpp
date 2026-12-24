@@ -363,9 +363,7 @@ PyObject* as_python_str(const std::string& str) {
   return PyUnicode_FromString(str.c_str());
 }
 
-// helpers to narrow python array type to something convertable from R,
-// guaranteed to return NPY_BOOL, NPY_INT, NPY_DOUBLE, NPY_CDOUBLE, or NPY_VOID
-// or -1 if it's unable to return one of these types.
+// The NumPy type used for conversion to R, or -1 for unsupported types.
 int narrow_array_typenum(int typenum) {
 
   switch(typenum) {
@@ -401,15 +399,12 @@ int narrow_array_typenum(int typenum) {
     typenum = NPY_CDOUBLE;
     break;
 
-
-    // string/object (leave these alone)
+  // Keep these types for their dedicated converters.
+  case NPY_DATETIME:
   case NPY_STRING:
   case NPY_UNICODE:
   case NPY_OBJECT:
   case NPY_VSTRING:
-    break;
-
-  // raw
   case NPY_VOID:
     break;
 
@@ -423,7 +418,7 @@ int narrow_array_typenum(int typenum) {
 }
 
 npy_intp PyArray_ITEMSIZE(PyArrayObject* array) {
-  PyArray_Descr *descr = ((PyArrayObject_fields*)array)->descr;
+  PyArray_Descr *descr = PyArray_DESCR(array);
   switch (PyArray_RUNTIME_VERSION) {
   case NPY_VERSION_2:
     return ((_PyArray_DescrNumPy2*)descr)->elsize;
@@ -1450,6 +1445,34 @@ bool py_is_callable(PyObjectRef x) {
   return py_is_callable(x.get());
 }
 
+static void copy_numpy_array(PyArrayObject* array, int typenum, void* data) {
+  // Skip creating a NumPy view when a linear copy suffices.
+  if (PyArray_FLAGS(array) & NPY_ARRAY_F_CONTIGUOUS) {
+    const PyArray_Descr* descr = PyArray_DESCR(array);
+    if (descr->type_num == typenum && descr->byteorder == '=') {
+      npy_intp bytes = PyArray_SIZE(array) * PyArray_ITEMSIZE(array);
+      memcpy(data, PyArray_DATA(array), bytes);
+      return;
+    }
+    if (descr->type_num == NPY_BOOL) {
+      // Boolean views can use any nonzero byte for true.
+      const npy_bool* src = (const npy_bool*)PyArray_DATA(array);
+      int* dst = (int*)data;
+      for (npy_intp i = 0, n = PyArray_SIZE(array); i < n; ++i)
+        dst[i] = src[i] != 0;
+      return;
+    }
+  }
+
+  // Cast and reorder directly into R storage. The writable Fortran-order
+  // view borrows its buffer only for the duration of this copy.
+  PyObjectPtr target(PyArray_New(&PyArray_Type, PyArray_NDIM(array),
+                                 PyArray_DIMS(array), typenum, NULL, data,
+                                 0, NPY_ARRAY_FARRAY, NULL));
+  if (target.is_null() || PyArray_CopyInto((PyArrayObject*)target.get(), array) < 0)
+    throw PythonException(py_fetch_error());
+}
+
 // caches np.nditer function so we don't need to obtain it everytime we want to
 // cast numpy string arrays into R objects.
 PyObject* get_np_nditer() {
@@ -1724,34 +1747,56 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     // R array to return
     RObject rArray = R_NilValue;
 
-    // get the array
     PyArrayObject* array = (PyArrayObject*) x;
-
-    // get the dimensions -- treat 0-dim array (numpy scalar) as
-    // a 1-dim for conversion to R (will end up with a single
-    // element R vector)
-    npy_intp len = PyArray_SIZE(array);
-    int nd = PyArray_NDIM(array);
-    Rcpp::IntegerVector dimsVector(nd);
-    if (nd > 0) {
-      npy_intp *dims = PyArray_DIMS(array);
-      for (int i = 0; i<nd; i++)
-        dimsVector[i] = dims[i];
-    } else {
-      dimsVector.push_back(1);
-    }
-    // determine the target type of the array
-    int og_typenum = PyArray_TYPE(array);
-    if (og_typenum == NPY_DATETIME)
-      return numpy_temporal_to_r(x, dimsVector);
-    int typenum = narrow_array_typenum(og_typenum);
-    if (typenum == -1) {
+    int typenum = narrow_array_typenum(PyArray_TYPE(array));
+    // Only one-byte void elements map to R raw values. Leave unsupported
+    // arrays to S3 methods without imposing R's dimension limits.
+    if (typenum == -1 || (typenum == NPY_VOID && PyArray_ITEMSIZE(array) != 1)) {
       simple = false;
       goto cant_convert;
     }
 
-    // Reuse compatible Fortran arrays; only the final R array needs its own
-    // buffer. Both conversion functions steal the descriptor.
+    // get the dimensions -- treat 0-dim array (numpy scalar) as
+    // a 1-dim for conversion to R (will end up with a single
+    // element R vector)
+    int nd = PyArray_NDIM(array);
+    Rcpp::IntegerVector dimsVector(nd);
+    if (nd > 0) {
+      npy_intp *dims = PyArray_DIMS(array);
+      for (int i = 0; i < nd; i++) {
+        if (dims[i] > INT_MAX)
+          stop("NumPy array dimension exceeds R's integer limit");
+        dimsVector[i] = dims[i];
+      }
+    } else {
+      dimsVector.push_back(1);
+    }
+
+    switch (typenum) {
+    case NPY_DATETIME:
+      return numpy_temporal_to_r(x, dimsVector);
+    case NPY_BOOL:
+      // R stores logical values as C ints.
+      rArray = Rf_allocArray(LGLSXP, dimsVector);
+      copy_numpy_array(array, NPY_INT, LOGICAL(rArray));
+      return rArray;
+    case NPY_INT:
+      rArray = Rf_allocArray(INTSXP, dimsVector);
+      copy_numpy_array(array, NPY_INT, INTEGER(rArray));
+      return rArray;
+    case NPY_DOUBLE:
+      rArray = Rf_allocArray(REALSXP, dimsVector);
+      copy_numpy_array(array, NPY_DOUBLE, REAL(rArray));
+      return rArray;
+    case NPY_CDOUBLE:
+      rArray = Rf_allocArray(CPLXSXP, dimsVector);
+      copy_numpy_array(array, NPY_CDOUBLE, COMPLEX(rArray));
+      return rArray;
+    }
+
+    // The remaining conversions need a Fortran-order source array.
+    // Both conversion functions steal the descriptor.
+    npy_intp len = PyArray_SIZE(array);
     PyArray_Descr* descr = PyArray_DescrFromType(typenum);
     if (typenum == NPY_OBJECT) {
       // Custom py_to_r() methods can mutate the source array while its
@@ -1770,47 +1815,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
     // copy the data as required per-type
     switch(typenum) {
-
-      case NPY_BOOL: {
-        npy_bool* pData = (npy_bool*)PyArray_DATA(array);
-        rArray = Rf_allocArray(LGLSXP, dimsVector);
-        int* rArray_ptr = LOGICAL(rArray);
-        for (int i=0; i<len; i++)
-          rArray_ptr[i] = pData[i];
-        break;
-      }
-
-      case NPY_INT: {
-        int* pData = (int*)PyArray_DATA(array);
-        rArray = Rf_allocArray(INTSXP, dimsVector);
-        int* rArray_ptr = INTEGER(rArray);
-        for (int i=0; i<len; i++)
-          rArray_ptr[i] = pData[i];
-        break;
-      }
-
-      case NPY_DOUBLE: {
-        npy_double* pData = (npy_double*)PyArray_DATA(array);
-        rArray = Rf_allocArray(REALSXP, dimsVector);
-        double* rArray_ptr = REAL(rArray);
-        for (int i=0; i<len; i++)
-          rArray_ptr[i] = pData[i];
-        break;
-      }
-
-      case NPY_CDOUBLE: {
-        npy_complex128* pData = (npy_complex128*)PyArray_DATA(array);
-        rArray = Rf_allocArray(CPLXSXP, dimsVector);
-        Rcomplex* rArray_ptr = COMPLEX(rArray);
-        for (int i=0; i<len; i++) {
-          npy_complex128 data = pData[i];
-          Rcomplex cpx;
-          cpx.r = data.real;
-          cpx.i = data.imag;
-          rArray_ptr[i] = cpx;
-        }
-        break;
-      }
 
       case NPY_STRING:
       case NPY_VSTRING:
@@ -1895,18 +1899,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       }
 
     case NPY_VOID: {
-      // convert to raw, but only if itemsize is 1.
-      // We can probably treat itemsize>1 implicitly as one of the
-      // dimensions, but we just don't support it.
-      // figureing out how to make that not surprising w.r.t. Fortran or C
-      // ordering is non-trivial.
-
-      if (PyArray_ITEMSIZE(array) != 1) {
-        simple = false;
-        goto cant_convert;
-      }
-      // ?? do we need to check allignment or endianness?
-
       npy_ubyte* pData = (npy_ubyte*)PyArray_DATA(array);
       rArray = Rf_allocArray(RAWSXP, dimsVector);
       Rbyte* rArray_ptr = RAW(rArray);

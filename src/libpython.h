@@ -525,10 +525,10 @@ LIBPYTHON_EXTERN unsigned int PyArray_RUNTIME_VERSION;
 
 // -- NumPy 2.0 has breaking ABI changes and a big migration guide:
 // https://github.com/numpy/numpy/blob/main/doc/source/numpy_2_0_migration_guide.rst#c-api-changes
-// Confirmed that the PyArray_API indexes we use did not change between Numpy 1.x and 2.0.
+// The PyArray_API slots used here are compatible across NumPy 1.x and 2.x.
 // If NPY_VERSION changes again, confirm that PyArray_API indexes are still valid.
 // https://github.com/numpy/numpy/blob/main/numpy/_core/code_generators/numpy_api.py
-// Current indexes in use: 0, 2, 10, 45, 49, 57, 63, 69, 93, 158, 211, 282
+// Current indexes in use: 0, 2, 10, 45, 49, 50, 57, 63, 69, 93, 158, 211, 282
 // update with: $ rg 'PyArray_API\['
 #define NPY_VERSION_1 0x01000009
 #define NPY_VERSION_2 0x02000000
@@ -549,6 +549,12 @@ LIBPYTHON_EXTERN unsigned int PyArray_RUNTIME_VERSION;
 #define PyArray_CastToType                                \
 (*(PyObject * (*)(PyArrayObject *, PyArray_Descr *, int)) \
    PyArray_API[49])
+
+// Slot 50 is PyArray_CastTo in NumPy 1.x, a wrapper around PyArray_CopyInto.
+// In NumPy 2.x it is PyArray_CopyInto itself, with the same signature.
+#define PyArray_CopyInto                            \
+  (*(int (*)(PyArrayObject *, PyArrayObject *))     \
+     PyArray_API[50])
 
 #define PyArray_FromAny                                                \
  (*(PyObject * (*)(PyObject *, PyArray_Descr *, int, int, int, PyObject *)) \
@@ -604,8 +610,12 @@ inline npy_intp* PyArray_DIMS(PyArrayObject *arr) {
   return ((PyArrayObject_fields *)arr)->dimensions;
 }
 
+inline PyArray_Descr* PyArray_DESCR(const PyArrayObject *arr) {
+  return ((PyArrayObject_fields *)arr)->descr;
+}
+
 inline int PyArray_TYPE(const PyArrayObject *arr) {
-  return ((PyArrayObject_fields *)arr)->descr->type_num;
+  return PyArray_DESCR(arr)->type_num;
 }
 
 inline int PyArray_NDIM(const PyArrayObject *arr) {

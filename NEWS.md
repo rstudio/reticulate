@@ -5,6 +5,9 @@
   columns can also be converted now. Previously, both were errors
   (@greglum, #460, #1967).
 
+- `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
+  temporary array when the memory layout or data type needs to change.
+
 # reticulate 1.48.0
 
 ## Python versions and environments

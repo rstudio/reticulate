@@ -191,9 +191,11 @@ test_that("zoned object columns round-trip inside and outside the nanosecond ran
   zones <- list(dt$timezone(dt$timedelta(hours = 3L)))
   if (py_version() >= "3.9")
     zones[[2L]] <- import("zoneinfo", convert = FALSE)$ZoneInfo("America/New_York")
+  # Near the upper bound either UTC or local time can be out of range.
   stamps <- list(dt$datetime(2024L, 1L, 1L, microsecond = 1000L),
                  dt$datetime(2040L, 7L, 1L, 0L, 30L),
-                 dt$datetime(2262L, 4L, 12L), # UTC+03 is in range only in UTC
+                 dt$datetime(2262L, 4L, 11L, 22L, 30L),
+                 dt$datetime(2262L, 4L, 12L),
                  dt$datetime(2500L, 7L, 1L, 0L, 30L))
   for (zone in zones) for (stamp in stamps) {
     stamp <- stamp$replace(tzinfo = zone)

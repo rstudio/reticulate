@@ -657,8 +657,12 @@ r_convert_dataframe_column <- function(column, convert) {
     seconds <- as.numeric(column)
     values <- numpy_datetime64(seconds, zoned = !is.null(tz))
     if (is.null(values)) {
-      if (!is.null(tz))
-        return(python_datetimes(seconds, python_timezone(tz), scalar = FALSE))
+      if (!is.null(tz)) {
+        # A plain list lets pandas infer nanoseconds again and overflow
+        # when converting an otherwise representable local time to UTC.
+        times <- python_datetimes(seconds, python_timezone(tz), scalar = FALSE)
+        return(pd$Series(times, dtype = "object"))
+      }
       # list() keeps NumPy scalars. tolist() would create naive Python
       # datetimes whose timestamp() interprets these UTC counts as local.
       us <- numpy_datetime64(seconds, microseconds = TRUE)

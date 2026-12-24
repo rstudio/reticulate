@@ -262,8 +262,10 @@ direction. A display abbreviation such as `EDT` may not identify a time zone.
 Columns normally use nanosecond precision. If any date falls outside the
 range of `datetime64[ns]`, the whole column uses microsecond precision.
 Zoned columns reserve one day at either end of that range so that both UTC
-and local time fit. Unzoned `POSIXct` vectors converted directly to NumPy
-also use microseconds for dates outside the nanosecond range.
+and local time fit. Outside this narrower range, pandas receives an `object`
+column of Python datetimes. The pandas `.dt` accessor is unavailable for
+these columns. Unzoned `POSIXct` vectors converted directly to NumPy also
+use microseconds for dates outside the nanosecond range.
 
 Explicit row names in an R data frame become the index of the pandas DataFrame.
 When converting a pandas DataFrame to R, reticulate uses R's compact automatic

@@ -17,6 +17,7 @@ using namespace Rcpp;
 #include "pending_py_calls_notifier.h"
 
 #include <climits>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <time.h>
@@ -4635,6 +4636,45 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
 
   PyObject* pd_col(PyObject_Call(constructor, args, NULL));
   return pd_col;
+}
+
+// Convert seconds and fractions separately. Scaling epoch seconds by 1e9
+// can turn an exact millisecond into 999936 ns. Return NULL if either UTC
+// or local time might exceed the nanosecond range (offsets are < 24 hours).
+// [[Rcpp::export]]
+SEXP numpy_datetime_ns(NumericVector seconds, bool zoned) {
+  GILScope _gil;
+  requireNumPy();
+  const double limit = static_cast<double>(INT64_MAX) / 1e9 - (zoned ? 86400 : 0);
+  npy_intp n = seconds.size();
+  PyObjectPtr counts(PyArray_SimpleNew(1, &n, NPY_LONGLONG));
+  if (counts.is_null())
+    throw PythonException(py_fetch_error());
+  auto* data = (int64_t*) PyArray_DATA((PyArrayObject*) counts.get());
+  for (npy_intp i = 0; i < n; ++i) {
+    double t = seconds[i];
+    if (ISNAN(t)) {
+      data[i] = INT64_MIN; // NaT
+      continue;
+    }
+    if (std::abs(t) >= limit)
+      return R_NilValue;
+
+    double whole = std::trunc(t);
+    data[i] = static_cast<int64_t>(whole) * 1000000000;
+    if (t != whole) {
+      double fraction = t - whole;
+      double us = std::round(fraction * 1e6);
+      // Use microseconds if they recover the input, otherwise keep finer values.
+      double ns = (whole + us / 1e6 == t) ? us * 1000 : std::round(fraction * 1e9);
+      data[i] += static_cast<int64_t>(ns);
+    }
+  }
+
+  PyObjectPtr values(PyObject_CallMethod(counts.get(), "view", "s", "datetime64[ns]"));
+  if (values.is_null())
+    throw PythonException(py_fetch_error());
+  return py_ref(values.detach(), false);
 }
 
 // [[Rcpp::export]]

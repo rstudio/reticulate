@@ -660,6 +660,19 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// numpy_datetime64
+SEXP numpy_datetime64(NumericVector seconds, bool zoned, bool microseconds);
+RcppExport SEXP _reticulate_numpy_datetime64(SEXP secondsSEXP, SEXP zonedSEXP, SEXP microsecondsSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericVector >::type seconds(secondsSEXP);
+    Rcpp::traits::input_parameter< bool >::type zoned(zonedSEXP);
+    Rcpp::traits::input_parameter< bool >::type microseconds(microsecondsSEXP);
+    rcpp_result_gen = Rcpp::wrap(numpy_datetime64(seconds, zoned, microseconds));
+    return rcpp_result_gen;
+END_RCPP
+}
 // r_convert_dataframe
 PyObjectRef r_convert_dataframe(RObject dataframe, bool convert);
 RcppExport SEXP _reticulate_r_convert_dataframe(SEXP dataframeSEXP, SEXP convertSEXP) {
@@ -883,6 +896,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_eval_impl", (DL_FUNC) &_reticulate_py_eval_impl, 2},
     {"_reticulate_py_convert_pandas_series", (DL_FUNC) &_reticulate_py_convert_pandas_series, 1},
     {"_reticulate_py_convert_pandas_df", (DL_FUNC) &_reticulate_py_convert_pandas_df, 1},
+    {"_reticulate_numpy_datetime64", (DL_FUNC) &_reticulate_numpy_datetime64, 3},
     {"_reticulate_r_convert_dataframe", (DL_FUNC) &_reticulate_r_convert_dataframe, 2},
     {"_reticulate_r_convert_date", (DL_FUNC) &_reticulate_r_convert_date, 2},
     {"_reticulate_py_list_length", (DL_FUNC) &_reticulate_py_list_length, 1},

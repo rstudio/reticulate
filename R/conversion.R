@@ -63,38 +63,51 @@ r_to_py.factor <- function(x, convert = FALSE) {
 
 
 
+posix_tzone <- function(x) {
+  tz <- attr(x, "tzone", TRUE)
+  # POSIXlt may have three entries. An empty first entry means local time.
+  if (length(tz))
+    tz[[1L]] %""% NULL
+}
+
+# Resolve named zones the same way for standalone vectors and data frames.
+# Older pandas versions interpret string names using pytz, whose transition
+# tables can end in 2037 even when zoneinfo knows later DST rules.
+python_timezone <- function(tz) {
+  if (is.null(tz))
+    return(NULL)
+  if (grepl("^UTC[+-]", tz)) {
+    # Round-trip labels from Python's datetime.timezone, e.g. UTC+03:00.
+    time <- import("datetime", convert = FALSE)$time
+    return(time$fromisoformat(paste0("00:00:00", substring(tz, 4L)))$tzinfo)
+  }
+  if (py_version() >= "3.9")
+    import("zoneinfo", convert = FALSE)$ZoneInfo(tz)
+  else
+    import("pytz", convert = FALSE)$timezone(tz)
+}
+
 #' @export
 r_to_py.POSIXt <- function(x, convert = FALSE) {
-  tz <- attr(x, "tzone", TRUE)
+  tz <- posix_tzone(x)
+  seconds <- as.double(x)
 
-  ## POSIXlt tzone is a length-3 vec, where "" means local/missing tzone
-  if (length(tz))
-    tz <- tz[[1L]] %""% NULL
+  # NumPy datetime64 has no time zone.
+  if (is.null(tz) && py_module_available("numpy"))
+    return(numpy_datetime64(seconds) %||% numpy_datetime64(seconds, microseconds = TRUE))
 
-  # we prefer numpy datetime64 for efficiency
-  # numpy doesn't support tzone
-  # (internally, always stored from UTC epoch, like POSIXct in R)
-  if (is.null(tz) && py_module_available("numpy")) {
-    np_array <- r_to_py_impl(array(as.double(x) * 1E9), convert = FALSE)
-    return(np_array$astype(dtype = "datetime64[ns]"))
-  }
+  python_datetimes(seconds, python_timezone(tz))
+}
 
-  if (!is.null(tz)) {
-    if (py_version() >= "3.9")
-      tz <- import("zoneinfo", convert = FALSE)$ZoneInfo(tz)
-    else
-      tz <- import("pytz")$timezone(tz)
+python_datetimes <- function(x, tz, scalar = length(x) == 1L) {
+  fromtimestamp <- import("datetime", convert = FALSE)$datetime$fromtimestamp
+  datetime <- function(time) {
+    if (is.na(time)) py_none() else fromtimestamp(time, tz = tz)
   }
-  datetime <- import("datetime", convert = FALSE)
-  x <- as.double(x)
-  if (length(x) == 1L) {
-    datetime$datetime$fromtimestamp(x, tz = tz)
-  } else {
-    r_to_py_impl(
-      lapply(x, datetime$datetime$fromtimestamp, tz = tz),
-      convert = FALSE
-    )
-  }
+  if (scalar)
+    datetime(x)
+  else
+    r_to_py_impl(lapply(x, datetime), convert = FALSE)
 }
 
 
@@ -180,10 +193,9 @@ py_to_r.pandas.Series <- py_to_r.pandas.core.series.Series
 #' @export
 py_to_r.pandas.core.categorical.Categorical <- function(x) {
   local_conversion_scope(x, FALSE)
-  values <- py_to_r(x$to_numpy())
-  levels <- py_to_r(x$categories$values)
-  ordered <- py_to_r(x$dtype$ordered)
-  factor(values, levels = levels, ordered = ordered)
+  # Use the same codes and levels as a categorical DataFrame column.
+  pd <- import("pandas", convert = FALSE)
+  py_convert_pandas_series(pd$Series(x))
 }
 
 #' @export
@@ -192,6 +204,48 @@ py_to_r.pandas.core.arrays.categorical.Categorical <-
 
 #' @export
 py_to_r.pandas.Categorical <- py_to_r.pandas.core.categorical.Categorical
+
+# Skip scalar conversion only when no custom py_to_r method takes precedence.
+pandas_can_format_categories <- function(classes) {
+  temporal <- c("datetime.date", "pandas.Period", "pandas._libs.tslibs.period.Period")
+  if (!any(classes %in% temporal))
+    return(FALSE)
+
+  for (cls in classes) {
+    method <- utils::getS3method("py_to_r", cls, optional = TRUE)
+    if (!is.null(method))
+      return(identical(method, py_to_r.datetime.date) ||
+             identical(method, py_to_r.datetime.datetime))
+  }
+  TRUE # Periods normally have no py_to_r method.
+}
+
+# Keep labels supplied by custom methods. Use the original index for Python
+# objects and built-in timestamps, whose offsets and subseconds R can lose.
+pandas_category_labels <- function(index, values) {
+  labels <- function(x) py_to_r(x$astype("str")$to_numpy())
+  if (is.null(values) || is_py_object(values))
+    return(labels(index))
+  if (inherits(values, "POSIXct"))
+    values <- as.list(values)
+  if (is.object(values))
+    return(as.character(values))
+
+  use_index <- function(i) {
+    value <- values[[i]]
+    if (!inherits(value, "POSIXct"))
+      return(is_py_object(value))
+    classes <- class(index$values[[i - 1L]])
+    "numpy.datetime64" %in% classes || pandas_can_format_categories(classes)
+  }
+  positions <- which(vapply(values, is.object, logical(1)))
+  from_index <- positions[vapply(positions, use_index, logical(1))]
+  if (length(from_index))
+    values[from_index] <- labels(index$take(as.list(from_index - 1L)))
+  # as.character(list(...)) would drop the classes of individual labels.
+  values[positions] <- lapply(values[positions], as.character)
+  as.character(values)
+}
 
 #' @export
 py_to_r.pandas.arrays.NumpyExtensionArray <- function(x) {
@@ -213,6 +267,13 @@ py_to_r.pandas._libs.missing.NAType <- function(x) {
 
 #' @export
 py_to_r.pandas._libs.missing.C_NAType <- function(x) {
+  NA
+}
+
+# NaT is a datetime subclass whose timestamp() raises. The public NaTType
+# moved in pandas 3.1, but its _NaT base class has the same name.
+#' @export
+py_to_r.pandas._libs.tslibs.nattype._NaT <- function(x) {
   NA
 }
 
@@ -592,7 +653,26 @@ r_convert_dataframe_column <- function(column, convert) {
   } else if (is.numeric(column) || is.character(column)) {
     np_array(column)
   } else if (inherits(column, "POSIXt")) {
-    np_array(as.numeric(column) * 1E9, dtype = "datetime64[ns]")
+    tz <- posix_tzone(column)
+    seconds <- as.numeric(column)
+    values <- numpy_datetime64(seconds, zoned = !is.null(tz))
+    if (is.null(values)) {
+      if (!is.null(tz)) {
+        # A plain list lets pandas infer nanoseconds again and overflow
+        # when converting an otherwise representable local time to UTC.
+        times <- python_datetimes(seconds, python_timezone(tz), scalar = FALSE)
+        return(pd$Series(times, dtype = "object"))
+      }
+      # list() keeps NumPy scalars. tolist() would create naive Python
+      # datetimes whose timestamp() interprets these UTC counts as local.
+      us <- numpy_datetime64(seconds, microseconds = TRUE)
+      return(import_builtins(convert = FALSE)$list(us))
+    }
+
+    if (is.null(tz))
+      values
+    else
+      pd$DatetimeIndex(values, tz = "UTC")$tz_convert(python_timezone(tz))
   } else {
     value <- r_to_py(column)
     # pandas can't infer the row count from scalars alone.

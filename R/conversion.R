@@ -94,15 +94,9 @@ r_to_py.POSIXt <- function(x, convert = FALSE) {
 
   # NumPy datetime64 has no time zone.
   if (is.null(tz) && py_module_available("numpy"))
-    return(numpy_datetime_ns(seconds, FALSE) %||% numpy_datetime_us(seconds))
+    return(numpy_datetime64(seconds) %||% numpy_datetime64(seconds, microseconds = TRUE))
 
   python_datetimes(seconds, python_timezone(tz))
-}
-
-numpy_datetime_us <- function(seconds) {
-  us <- round(seconds * 1e6)
-  us[is.na(us)] <- -2^63 # NumPy NaT
-  np_array(us, dtype = "datetime64[us]")
 }
 
 python_datetimes <- function(x, tz, scalar = length(x) == 1L) {
@@ -661,13 +655,14 @@ r_convert_dataframe_column <- function(column, convert) {
   } else if (inherits(column, "POSIXt")) {
     tz <- posix_tzone(column)
     seconds <- as.numeric(column)
-    values <- numpy_datetime_ns(seconds, !is.null(tz))
+    values <- numpy_datetime64(seconds, zoned = !is.null(tz))
     if (is.null(values)) {
       if (!is.null(tz))
         return(python_datetimes(seconds, python_timezone(tz), scalar = FALSE))
       # list() keeps NumPy scalars. tolist() would create naive Python
       # datetimes whose timestamp() interprets these UTC counts as local.
-      return(import_builtins(convert = FALSE)$list(numpy_datetime_us(seconds)))
+      us <- numpy_datetime64(seconds, microseconds = TRUE)
+      return(import_builtins(convert = FALSE)$list(us))
     }
 
     if (is.null(tz))

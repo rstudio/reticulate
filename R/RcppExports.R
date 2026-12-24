@@ -299,8 +299,8 @@ py_convert_pandas_df <- function(df) {
     .Call(`_reticulate_py_convert_pandas_df`, df)
 }
 
-numpy_datetime_ns <- function(seconds, zoned) {
-    .Call(`_reticulate_numpy_datetime_ns`, seconds, zoned)
+numpy_datetime64 <- function(seconds, zoned = FALSE, microseconds = FALSE) {
+    .Call(`_reticulate_numpy_datetime64`, seconds, zoned, microseconds)
 }
 
 r_convert_dataframe <- function(dataframe, convert) {

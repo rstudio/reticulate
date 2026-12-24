@@ -4642,10 +4642,12 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
 // can turn an exact millisecond into 999936 ns. Return NULL if either UTC
 // or local time might exceed the nanosecond range (offsets are < 24 hours).
 // [[Rcpp::export]]
-SEXP numpy_datetime_ns(NumericVector seconds, bool zoned) {
+SEXP numpy_datetime64(NumericVector seconds, bool zoned = false,
+                      bool microseconds = false) {
   GILScope _gil;
   requireNumPy();
-  const double limit = static_cast<double>(INT64_MAX) / 1e9 - (zoned ? 86400 : 0);
+  const int64_t scale = microseconds ? 1000000 : 1000000000;
+  const double limit = static_cast<double>(INT64_MAX) / scale - (zoned ? 86400 : 0);
   npy_intp n = seconds.size();
   PyObjectPtr counts(PyArray_SimpleNew(1, &n, NPY_LONGLONG));
   if (counts.is_null())
@@ -4657,21 +4659,26 @@ SEXP numpy_datetime_ns(NumericVector seconds, bool zoned) {
       data[i] = INT64_MIN; // NaT
       continue;
     }
-    if (std::abs(t) >= limit)
+    if (std::abs(t) >= limit) {
+      if (microseconds)
+        stop("Timestamp outside the range of datetime64[us]");
       return R_NilValue;
+    }
 
     double whole = std::trunc(t);
-    data[i] = static_cast<int64_t>(whole) * 1000000000;
+    data[i] = static_cast<int64_t>(whole) * scale;
     if (t != whole) {
       double fraction = t - whole;
-      double us = std::round(fraction * 1e6);
-      // Use microseconds if they recover the input, otherwise keep finer values.
-      double ns = (whole + us / 1e6 == t) ? us * 1000 : std::round(fraction * 1e9);
-      data[i] += static_cast<int64_t>(ns);
+      double units = std::round(fraction * 1e6);
+      // Use exact microseconds when they recover the original timestamp.
+      if (!microseconds)
+        units = (whole + units / 1e6 == t) ? units * 1000 : std::round(fraction * 1e9);
+      data[i] += static_cast<int64_t>(units);
     }
   }
 
-  PyObjectPtr values(PyObject_CallMethod(counts.get(), "view", "s", "datetime64[ns]"));
+  const char* dtype = microseconds ? "datetime64[us]" : "datetime64[ns]";
+  PyObjectPtr values(PyObject_CallMethod(counts.get(), "view", "s", dtype));
   if (values.is_null())
     throw PythonException(py_fetch_error());
   return py_ref(values.detach(), false);

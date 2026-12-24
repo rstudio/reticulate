@@ -217,7 +217,9 @@ test_that("unzoned times outside the nanosecond range keep their instants", {
   skip_if_no_pandas()
   withr::local_envvar(TZ = "America/New_York")
 
-  times <- .POSIXct(c(0, 16725225600, NA)) # 1970 and 2500
+  # A date in 2500 forces microsecond precision. The two instants in 2107
+  # must stay one microsecond apart.
+  times <- .POSIXct(c(4323283200.000006, 4323283200.000007, 16725225600, NA))
   expect_identical(as.numeric(py_to_r(r_to_py(times))), as.numeric(times))
   frame <- r_to_py(data.frame(time = times))
   expect_identical(py_to_r(frame)$time, times)

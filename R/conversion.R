@@ -324,6 +324,10 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
   # manually convert each column to associated Python vector type
   columns <- r_convert_dataframe(x, convert = convert)
 
+  datetimes <- attr(columns, "object_datetimes")
+  if (length(datetimes))
+    align_object_datetimes(pd, columns, names(x), datetimes)
+
   # preserve column order without reindexing and copying the completed frame
   pdf <- pd$DataFrame(columns, columns = as.list(names(x)))
 
@@ -339,6 +343,29 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
 
   pdf
 
+}
+
+align_object_datetimes <- function(pd, columns, names, positions) {
+  # Before pandas 2.1, an object Index can be coerced back to nanoseconds
+  # and overflow on conversion to UTC. All versions reject mixing an Index
+  # with a dict because the row order is ambiguous.
+  values <- lapply(names, function(name) py_get_item(columns, name))
+  if (!any(vapply(values, inherits, logical(1), "python.builtin.dict")) &&
+      numeric_version(clean_version(as_r_value(pd$`__version__`))) >= "2.1")
+    return()
+
+  # Use the labels of any existing Series so our own Series doesn't add rows.
+  series <- vapply(values, inherits, logical(1),
+                   c("pandas.Series", "pandas.core.series.Series"))
+  index <- if (any(series))
+    pd$DataFrame(columns, columns = as.list(names[series]), copy = FALSE)$index
+
+  # The dict holds only the last column with each name.
+  replaced <- duplicated(names, fromLast = TRUE)
+  for (i in positions[!replaced[positions]]) {
+    value <- pd$Series(values[[i]], index = index, dtype = "object")
+    py_set_item(columns, names[i], value)
+  }
 }
 
 #' @export
@@ -633,7 +660,7 @@ py_to_r.scipy.sparse.coo.coo_matrix <- function(x) {
 
 
 
-r_convert_dataframe_column <- function(column, convert) {
+r_convert_dataframe_column <- function(column, columns, i) {
 
   pd <- import("pandas", convert = FALSE)
   if (is.factor(column)) {
@@ -658,10 +685,10 @@ r_convert_dataframe_column <- function(column, convert) {
     values <- numpy_datetime64(seconds, zoned = !is.null(tz))
     if (is.null(values)) {
       if (!is.null(tz)) {
-        # A plain list lets pandas infer nanoseconds again and overflow
-        # when converting an otherwise representable local time to UTC.
         times <- python_datetimes(seconds, python_timezone(tz), scalar = FALSE)
-        return(pd$Series(times, dtype = "object"))
+        # An Index keeps values positional. A Series would align by label.
+        attr(columns, "object_datetimes") <- c(attr(columns, "object_datetimes"), i)
+        return(pd$Index(times, dtype = "object"))
       }
       # list() keeps NumPy scalars. tolist() would create naive Python
       # datetimes whose timestamp() interprets these UTC counts as local.

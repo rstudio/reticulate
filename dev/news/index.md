@@ -30,6 +30,10 @@
   [\#460](https://github.com/rstudio/reticulate/issues/460),
   [\#1967](https://github.com/rstudio/reticulate/issues/1967)).
 
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now copies numeric NumPy arrays directly into R, avoiding a temporary
+  array when the memory layout or data type needs to change.
+
 ## reticulate 1.48.0
 
 CRAN release: 2026-12-14

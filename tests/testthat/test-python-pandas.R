@@ -855,6 +855,13 @@ test_that("nullable integers outside R's integer range promote to double", {
   }
 })
 
+test_that("nullable string Series reject embedded NULs", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  values <- py_eval("['id\\x00A', 'id\\x00B', None]", convert = FALSE)
+  expect_error(py_to_r(pd$Series(values, dtype = "string")), "Embedded NUL in string")
+})
+
 test_that("NA in string columns don't prevent simplification", {
   skip_if_no_pandas()
   

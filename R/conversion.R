@@ -175,9 +175,9 @@ py_to_r.collections.OrderedDict <- function(x) {
 py_to_r.pandas.core.series.Series <- function(x) {
   local_conversion_scope(x, FALSE)
   bt <- import("builtins")
-  # Strings are faster, and more kinds of categories work, through `values`.
-  values <- if (as_r_value(x$dtype$name) %in% c("string", "category"))
-    py_to_r(x$values)
+  # Convert nullable strings in bulk with either Python or Arrow storage.
+  values <- if (as_r_value(x$dtype$name) == "string")
+    py_to_r(x$to_numpy())
   else
     py_convert_pandas_series(x)
   index <- py_to_r(x$index)

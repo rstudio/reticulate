@@ -836,8 +836,9 @@ test_that("can cast from pandas nullable types", {
 
     expected <- unlist(lapply(el$data, function(x) if (is.null(x)) NA else x))
     expect_equal(r_df$x, expected)
-    if (el$name != "string")
-      expect_equal(py_to_r(p_df$x), setNames(expected, 0:2))
+    if (el$name == "string")
+      expected <- array(expected)
+    expect_equal(py_to_r(p_df$x), setNames(expected, 0:2))
   }
 
 })

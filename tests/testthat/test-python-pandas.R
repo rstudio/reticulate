@@ -730,6 +730,76 @@ test_that("direct pandas categoricals are converted to factors", {
   expect_true(is.factor(r_cat))
   expect_true(is.ordered(r_cat))
   expect_identical(as.character(r_cat), c("a", "b", NA_character_))
+
+  categories <- list(TRUE, "True", pd$Period("2020Q1"))
+  mixed <- pd$Categorical(categories, categories = categories)
+  expect_identical(as.character(py_to_r(mixed)), c("TRUE", "True", "2020Q1"))
+  pair <- pd$Categorical(list(tuple(1L, 2L), as.Date("2020-01-02")))
+  expect_identical(as.character(py_to_r(pair))[[2L]], "2020-01-02")
+  periods <- pd$Categorical(pd$period_range("2020Q1", periods = 2L, freq = "Q"))
+  expect_identical(levels(py_to_r(periods)), c("2020Q1", "2020Q2"))
+})
+
+test_that("datetime category labels do not require a Unix timestamp", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  dt <- import("datetime", convert = FALSE)$datetime
+  dates <- pd$Index(list(dt(1L, 1L, 1L), dt(2000L, 1L, 1L)), dtype = "object")
+  x <- pd$Categorical$from_codes(c(1L, -1L, 0L), categories = dates)
+  expect_identical(levels(py_to_r(x)),
+                   c("0001-01-01 00:00:00", "2000-01-01 00:00:00"))
+})
+
+test_that("categorical date labels respect custom py_to_r methods", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  holiday <- py_run_string("
+from datetime import date
+class Holiday(date): pass
+holiday = Holiday(2024, 1, 1)
+", local = TRUE, convert = FALSE)$holiday
+  cls <- class(holiday)[[1L]]
+  registerS3method("py_to_r", cls, function(x) I("New Year's Day"),
+                   asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_to_r.", cls),
+             envir = environment(py_to_r)$.__S3MethodsTable__.))
+
+  single <- pd$Categorical(list(holiday))
+  mixed <- pd$Categorical(list(as.Date("2023-12-31"), holiday))
+  expect_identical(levels(py_to_r(single)), "New Year's Day")
+  expect_identical(levels(py_to_r(mixed)), c("2023-12-31", "New Year's Day"))
+})
+
+test_that("categorical levels distinguish repeated times across a DST change", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  dates <- pd$date_range("2024-11-03", periods = 3L, freq = "h",
+                         tz = "America/New_York")
+  labels <- c("2024-11-03 00:00:00-04:00", "2024-11-03 01:00:00-04:00",
+              "2024-11-03 01:00:00-05:00")
+  expected <- ordered(labels[c(2L, NA, 3L, 2L)], levels = labels)
+  fixed <- pd$Index(lapply(labels, pd$Timestamp), dtype = "object")
+  for (index in list(dates, pd$Index(dates, dtype = "object"), fixed)) {
+    x <- pd$Categorical$from_codes(c(1L, -1L, 2L, 1L), categories = index,
+                                   ordered = TRUE)
+    s <- pd$Series(x)
+    expect_identical(py_to_r(s$to_frame("x"))$x, expected)
+    expect_identical(py_to_r(x), expected)
+    expect_identical(unname(py_to_r(s)), expected)
+  }
+})
+
+test_that("interval categoricals get one label per interval", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  x <- pd$cut(c(0, 0.5, 1), bins = 2L)
+  bins <- py_to_r(x)
+  expect_identical(nlevels(bins), 2L)
+  expect_identical(as.character(bins), levels(bins)[c(1L, 1L, 2L)])
+  expect_identical(py_to_r(pd$Series(x)$to_frame("x"))$x, bins)
 })
 
 test_that("can cast from pandas nullable types", {

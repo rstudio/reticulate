@@ -9,6 +9,14 @@ inline SEXP reticulate_find_namespace(const char* name) {
   return ns;
 }
 
+inline R_xlen_t reticulate_get_attrib_count(SEXP x) {
+#if defined(R_VERSION) && R_VERSION >= R_Version(4, 6, 0)
+  return R_getAttribCount(x);
+#else
+  return Rf_length(ATTRIB(x));
+#endif
+}
+
 // R_getVarEx() is the supported replacement for Rf_findVar* on R >= 4.5.
 // It is not identical: it forces promises and errors on R_MissingArg.
 // Use these wrappers only where those differences are acceptable.

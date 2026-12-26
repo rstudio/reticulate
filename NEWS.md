@@ -1,5 +1,22 @@
 # reticulate (development version)
 
+- `py_to_r()` now converts Python lists and NumPy object arrays of dates to
+  `Date` vectors and datetimes with a common time zone to `POSIXct` vectors.
+  Missing values become `NA`. This also applies to pandas object columns.
+  A single `pandas.NaT` now converts to `NA` instead of raising an error.
+
+- `r_to_py()` converts missing zoned datetimes to `None` and preserves explicit
+  time zones in pandas data frames. When converting `POSIXct` to NumPy or
+  pandas, it preserves exact microseconds where representable and uses
+  microsecond precision for dates outside the range of `datetime64[ns]`.
+
+- Pandas categoricals and categorical Series now use their category codes
+  when converting to R factors, preserving observations with datetime levels.
+  Timestamp labels use the UTC offsets supplied by pandas. Before pandas
+  2.0.0, converting a `DatetimeIndex` to `dtype=object` could give both
+  occurrences of a repeated hour the same offset with `zoneinfo` or
+  `dateutil` time zones.
+
 - `r_to_py()` now converts missing dates to `None`, so data frames with an `NA`
   in a `Date` column can be converted. Data frames with one row and only `Date`
   columns can also be converted now. Previously, both were errors
@@ -8,6 +25,9 @@
 - `py_to_r()` now converts a pandas `Series` with a nullable data type, such as
   `Int64` or `boolean`. Previously, this was an error, although the same column
   in a data frame was converted (@greglum, #1968).
+
+- `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
+  temporary array when the memory layout or data type needs to change.
 
 # reticulate 1.48.0
 

@@ -183,6 +183,26 @@ dict(foo = "bar", index = 42L)
 
 This might be useful if you need to pass a dictionary that uses a more complex object (as opposed to a string) as its key.
 
+### Dates and datetimes
+
+Python lists of `datetime.date` objects convert to R `Date` vectors. Lists of
+`datetime.datetime` objects convert to `POSIXct` vectors if all the datetimes
+are naive or share a time zone and convert to the same R `tzone`. The same
+rules apply to NumPy object arrays, which keep their dimensions, and to
+pandas object columns.
+
+Reticulate compares time zones by their `zoneinfo` or `pytz` identifiers.
+This lets dates in `America/New_York` span a daylight-saving change. Without
+an identifier, the `tzinfo` objects must have the same type and compare equal
+in Python. Mixing representations such as `ZoneInfo("UTC")` and
+`datetime.timezone.utc` keeps the result as a list.
+
+`None`, `NaN`, `pandas.NA`, and `pandas.NaT` become `NA` in these vectors.
+On its own, `pandas.NaT` converts to a logical `NA`, just like `pandas.NA`.
+At least one non-missing value is needed to infer the type. For example,
+`[None, None]` still converts to `list(NULL, NULL)`. Mixing dates and datetimes
+or datetimes with different time zones also gives a list.
+
 ## Numeric Types and Indexes
 
 R and Python have different default numeric types. If you write `42` in R it is considered a floating point number whereas `42` in Python is considered an integer.
@@ -231,7 +251,21 @@ R data frames can be automatically converted to and from [Pandas](https://pandas
 | R      | Python                                    |
 | ------ | ----------------------------------------- |
 | Factor | Categorical Variable                      |
-| POSIXt | NumPy array with dtype = `datetime64[ns]` |
+| POSIXt | Pandas datetimes, with the R time zone if set |
+
+When creating `POSIXt` columns in R, use an IANA time zone such as
+`America/New_York` or `Etc/GMT-3` (three hours ahead of UTC). For datetimes
+from Python, reticulate recognizes fixed-offset labels such as `UTC+03:00`
+on the return trip. R can interpret the sign of these labels in the opposite
+direction. A display abbreviation such as `EDT` may not identify a time zone.
+
+Columns normally use nanosecond precision. If any date falls outside the
+range of `datetime64[ns]`, the whole column uses microsecond precision.
+Zoned columns reserve one day at either end of that range so that both UTC
+and local time fit. Outside this narrower range, pandas receives an `object`
+column of Python datetimes. The pandas `.dt` accessor is unavailable for
+these columns. Unzoned `POSIXct` vectors converted directly to NumPy also
+use microseconds for dates outside the nanosecond range.
 
 Explicit row names in an R data frame become the index of the pandas DataFrame.
 When converting a pandas DataFrame to R, reticulate uses R's compact automatic
@@ -252,6 +286,14 @@ df$id <- as.character(py_to_r(index$values))
 Pandas datetime columns convert to `POSIXct`, and timedelta columns convert to
 `difftime` in seconds. Missing temporal values become `NA`. These conversions
 also apply to standalone pandas Series.
+
+Pandas categoricals convert to R factors. For timestamp categories,
+`py_to_r()` uses the UTC offsets supplied by pandas. Before pandas 2.0.0,
+converting a `DatetimeIndex` with a `zoneinfo` or `dateutil` time zone to
+`dtype=object` could give both occurrences of a repeated hour the same
+offset when daylight saving time ends. This can produce an incorrect factor
+label or a duplicate-level error if both occurrences are present. On these
+versions, keep the original `DatetimeIndex` as the categories.
 
 Converting Arrow-backed dates, timestamps, and durations in pandas columns
 and standalone Series requires pandas 2.0 or later. Arrow `date32` and

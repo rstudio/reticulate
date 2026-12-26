@@ -1,4 +1,4 @@
-test_that("converting compatible NumPy arrays avoids an intermediate buffer", {
+test_that("converting numeric NumPy arrays avoids an intermediate buffer", {
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)
   skip_if(package_version(py_to_r(np$`__version__`)) < "1.13")
@@ -6,8 +6,11 @@ test_that("converting compatible NumPy arrays avoids an intermediate buffer", {
   skip_if(py_to_r(tracemalloc$is_tracing()))
 
   # 'i' is NumPy's C int dtype, matching R's integer storage on every platform.
-  for (dtype in c("float64", "i")) {
-    x <- np$ones(c(1024L, 1024L), dtype = dtype, order = "F")
+  shape <- c(1024L, 1024L)
+  for (x in list(np$ones(shape, dtype = "float64", order = "F"),
+                 np$ones(shape, dtype = "i", order = "F"),
+                 np$ones(shape, dtype = "float64", order = "C"),
+                 np$ones(shape, dtype = "float32", order = "F"))) {
     x$setflags(write = FALSE)
     invisible(py_to_r(x))
     size <- py_to_r(x$nbytes)
@@ -18,7 +21,7 @@ test_that("converting compatible NumPy arrays avoids an intermediate buffer", {
     peak <- py_to_r(tracemalloc$get_traced_memory())[[2L]]
     tracemalloc$stop()
 
-    expect_identical(dim(result), c(1024L, 1024L))
+    expect_identical(dim(result), shape)
     expect_true(all(result == 1))
     expect_lt(peak, size / 2)
   }
@@ -38,7 +41,8 @@ def layouts(dtype):
     readonly.setflags(write=False)
     return [x, readonly, x[:, ::-1], x.T,
             np.broadcast_to(x[:1], x.shape), unaligned,
-            x.astype(x.dtype.newbyteorder()), x[:0], x[:1, :1].reshape(())]
+            x.astype(x.dtype.newbyteorder()), readonly.astype(x.dtype.newbyteorder()),
+            x[:0], x[:1, :1].reshape(())]
 ", local = TRUE, convert = FALSE)
 
   for (dtype in c("bool", "int16", "i", "uint32", "float32", "float64", "complex128")) {
@@ -58,6 +62,22 @@ def layouts(dtype):
       expect_true(py_to_r(np$array_equal(x, before)))
     }
   }
+})
+
+test_that("NumPy boolean views give R logical values of zero or one", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  x <- np$array(c(0L, 2L, 255L), dtype = "uint8")$view("bool")
+  expect_identical(as.integer(py_to_r(x)), c(0L, 1L, 1L))
+})
+
+test_that("R dimension limits apply only to arrays converted to R", {
+  skip_if_no_numpy()
+  skip_if(.Machine$sizeof.pointer < 8L)
+  x <- py_eval("__import__('numpy').empty((0, 2**32))", convert = FALSE)
+  expect_error(py_to_r(x), "dimension exceeds R's integer limit")
+  expect_s3_class(py_to_r(x$view("timedelta64[s]")), "numpy.ndarray")
+  expect_s3_class(py_to_r(x$view("V8")), "numpy.ndarray")
 })
 
 test_that("NumPy conversion preserves string widths and object values", {

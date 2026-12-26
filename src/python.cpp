@@ -4703,7 +4703,8 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
   GILScope _gil;
   Function r_convert_dataframe_column(r_func_r_convert_dataframe_column);
 
-  PyObjectPtr dict(PyDict_New());
+  PyObjectRef columns = py_ref(PyDict_New(), convert);
+  PyObject* dict = columns.get();
 
   CharacterVector names = dataframe.attr("names");
   // when this is set we cast R atomic vectors to numpy arrays and don't
@@ -4723,7 +4724,7 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
       // An object with a class attribute, we dispatch to the S3 method
       // and continue to the next column.
       // see comment in r_to_py() for why indirection in constructor is needed.
-      RObject ref_(r_convert_dataframe_column(column, convert));
+      RObject ref_(r_convert_dataframe_column(column, columns, i + 1));
       PyObjectRef ref(ref_);
       status = PyDict_SetItem(dict, name, ref.get());
       if (status != 0)
@@ -4759,7 +4760,7 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
       throw PythonException(py_fetch_error());
   }
 
-  return py_ref(dict.detach(), convert);
+  return columns;
 }
 
 namespace {

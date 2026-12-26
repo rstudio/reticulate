@@ -1414,10 +1414,13 @@ void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
     return;
   }
   std::string str = as_std_string(pyStr);
+  if (str.size() > INT_MAX)
+    stop("R character strings are limited to 2^31-1 bytes");
+  // An embedded NUL error from R would bypass C++ destructors.
   if (str.find('\0') != std::string::npos)
     throw Rcpp::embedded_nul_in_string();
   cetype_t ce = PyUnicode_Check(pyStr) ? CE_UTF8 : CE_NATIVE;
-  SEXP strSEXP = Rf_mkCharCE(str.c_str(), ce);
+  SEXP strSEXP = Rf_mkCharLenCE(str.c_str(), static_cast<int>(str.size()), ce);
   SET_STRING_ELT(rArray, i, strSEXP);
 }
 

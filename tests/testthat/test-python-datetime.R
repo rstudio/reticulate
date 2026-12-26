@@ -207,6 +207,29 @@ test_that("zoned object columns round-trip inside and outside the nanosecond ran
   }
 })
 
+test_that("zoned timestamps near and beyond the nanosecond limit keep their rows", {
+  skip_if_no_pandas()
+
+  pd <- import("pandas", convert = FALSE)
+  # Within a day of the limit, and in the year 2500.
+  near <- .POSIXct(c(9223358400, NA), tz = "UTC")
+  far <- .POSIXct(c(1e9, 16725225600), tz = "UTC")
+  df <- data.frame(near = near, far = far)
+  df$value <- pd$Series(c(10, 20), index = c("a", "b"))
+
+  result <- py_to_r(r_to_py(df))
+  expect_identical(rownames(result), c("a", "b"))
+  expect_identical(result$near, near)
+  expect_identical(result$far, far)
+  expect_identical(result$value, c(10, 20))
+
+  # A dictionary supplies values by key, even in reverse insertion order.
+  df$value <- py_eval("{1: 20.0, 0: 10.0}", convert = FALSE)
+  result <- py_to_r(r_to_py(df))
+  expect_identical(result$far, far)
+  expect_identical(result$value, c(10, 20))
+})
+
 test_that("sub-microsecond values survive alongside exact milliseconds", {
   skip_if_no_pandas()
 

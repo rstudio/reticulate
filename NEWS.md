@@ -23,8 +23,9 @@
   (@greglum, #460, #1967).
 
 - `py_to_r()` now converts a pandas `Series` with a nullable data type, such as
-  `Int64` or `boolean`. Previously, this was an error, although the same column
-  in a data frame was converted (@greglum, #1968).
+  `Int64` or `boolean`. Nullable integer Series and data frame columns now
+  convert to doubles if any value falls outside R's non-missing integer range
+  (@greglum, #1968).
 
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.

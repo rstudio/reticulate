@@ -842,6 +842,18 @@ test_that("can cast from pandas nullable types", {
 
 })
 
+test_that("nullable integers outside R's integer range promote to double", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  for (dtype in c("Int32", "Int64", "UInt32", "UInt64")) {
+    value <- if (dtype == "Int32") -2^31 else 2^31
+    expected <- c(1, NA, value, 2, NA)
+    x <- pd$Series(list(1L, NULL, value, 2L, NULL), dtype = dtype)
+    expect_identical(py_to_r(x), setNames(expected, 0:4))
+    expect_identical(py_to_r(x$to_frame("x"))$x, expected)
+  }
+})
+
 test_that("NA in string columns don't prevent simplification", {
   skip_if_no_pandas()
   

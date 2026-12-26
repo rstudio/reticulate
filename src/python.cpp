@@ -4188,6 +4188,7 @@ RObject pandas_nullable_collect_values (PyObject* series) {
 
   PyObjectPtr na(get_pandas_na());
   Vector<RTYPE> output(size, Rcpp::traits::get_na<RTYPE>());
+  RObject promoted;
   for(size_t i=0; i<size; i++) {
     PyObjectPtr item(PyIter_Next(iter));
 
@@ -4195,11 +4196,27 @@ RObject pandas_nullable_collect_values (PyObject* series) {
       throw PythonException(py_fetch_error());
     }
 
-    if (item.get() != na.get()) {
+    if (item.get() == na.get())
+      continue;
+
+    if (RTYPE == INTSXP) {
+      // pandas marks missing integers separately, so INT_MIN is a valid value.
+      double value = PyFloat_AsDouble(item);
+      if (value == -1.0 && PyErr_Occurred())
+        throw PythonException(py_fetch_error());
+      if (promoted.isNULL() && (value <= INT_MIN || value > INT_MAX))
+        promoted = Rf_coerceVector(output, REALSXP);
+      if (promoted.isNULL())
+        INTEGER(output)[i] = static_cast<int>(value);
+      else
+        REAL(promoted)[i] = value;
+    } else {
       output[i] = Rcpp::as<Vector<RTYPE>>(py_to_r(item, true))[0];
     }
   }
 
+  if (!promoted.isNULL())
+    return promoted;
   return output;
 }
 

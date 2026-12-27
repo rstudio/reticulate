@@ -106,7 +106,10 @@ test_that("Dictionary conversion preserves names and a snapshot of entries", {
   named <- py_eval("{'\\u00fc\\U0001f40d': 1, 2: 3}")
   expect_identical(named,
                    setNames(list(1L, 3L), c("\u00fc\U0001f40d", "2")))
-  expect_identical(Encoding(names(named)), c("unknown", "unknown"))
+  expect_identical(Encoding(names(named)), c("UTF-8", "unknown"))
+  # Native translation in the C locale can collapse these two keys.
+  d <- py_eval("{chr(233): 1, '<c3><a9>': 2}", convert = FALSE)
+  expect_true(py_eval("lambda a, b: a == b")(r_to_py(py_to_r(d)), d))
   expect_identical(py_eval("{'a\\x00b': 1}"), list(a = 1L))
 
   main <- py_run_string("

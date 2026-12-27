@@ -481,7 +481,7 @@ bool is_python_str(PyObject* x) {
   return PyUnicode_Check(x) || is_numpy_str(x);
 }
 
-Rcpp::String as_r_dict_key(PyObject* key, cetype_t encoding) {
+Rcpp::String as_r_dict_key(PyObject* key) {
   PyObjectPtr str;
   if (!is_python_str(key)) {
     str.assign(PyObject_Str(key));
@@ -490,10 +490,9 @@ Rcpp::String as_r_dict_key(PyObject* key, cetype_t encoding) {
     key = str;
   }
   std::string name = as_std_string(key);
+  cetype_t ce = PyUnicode_Check(key) ? CE_UTF8 : bytes_encoding(name.c_str());
   // Dictionary names have historically ended at the first NUL.
-  if (PyBytes_Check(key))
-    encoding = bytes_encoding(name.c_str());
-  return Rcpp::String(name.c_str(), encoding);
+  return Rcpp::String(name.c_str(), ce);
 }
 
 // check whether a PyObject is None
@@ -1907,7 +1906,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t pos = 0;
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
-      names[idx] = as_r_dict_key(key, CE_NATIVE);
+      names[idx] = as_r_dict_key(key);
       list[idx] = py_to_r(value, convert);
       idx++;
     }
@@ -3992,7 +3991,7 @@ CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
        item = PyIter_Next(it))
   {
     PyObjectPtr scope(item);
-    keys.push_back(as_r_dict_key(item, CE_UTF8));
+    keys.push_back(as_r_dict_key(item));
   }
 
   if (PyErr_Occurred())

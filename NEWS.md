@@ -35,6 +35,9 @@
   with `Encoding()` set to `"bytes"`. `r_to_py()` converts strings with this
   encoding to Python `bytes` (@greglum, #1973).
 
+- `py_to_r()` marks non-ASCII Python text keys as UTF-8 in R so that
+  dictionary names survive a round trip in non-UTF-8 locales.
+
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 

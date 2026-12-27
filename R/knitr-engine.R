@@ -709,6 +709,24 @@ eng_python_altair_chart_id <- function(options, ids) {
 
 }
 
+eng_python_notebook_output <- function(kind, data) {
+  if (kind == "html")
+    return(knitr::raw_html(data))
+
+  # Keep Markdown blocks separate when knitr concatenates as-is output.
+  knitr::asis_output(paste0("\n\n", data, "\n\n"))
+}
+
+eng_python_autoprint_repr <- function(value, kind) {
+  repr <- import("rpytools.knitr")$notebook_repr(value, kind)
+  if (is.null(repr))
+    return(FALSE)
+
+  output <- eng_python_notebook_output(kind, repr[[2L]])
+  .engine_context$pending_plots$push(output)
+  TRUE
+}
+
 eng_python_autoprint <- function(captured, options) {
 
   # bail if no new value was produced by interpreter
@@ -749,15 +767,15 @@ eng_python_autoprint <- function(captured, options) {
 
   } else if (isHtml && py_has_method(value, "_repr_html_")) {
 
-    py_capture_output({
-      data <- as_r_value(value$`_repr_html_`())
-    })
-    .engine_context$pending_plots$push(knitr::raw_html(data))
-    return("")
+    py_capture_output(printed <- eng_python_autoprint_repr(value, "html"))
+    if (printed)
+      return("")
 
-  } else if (eng_python_is_plotly_plot(value) &&
-             py_module_available("psutil") &&
-             py_module_available("kaleido")) {
+  }
+
+  if (eng_python_is_plotly_plot(value) &&
+      py_module_available("psutil") &&
+      py_module_available("kaleido")) {
 
     included_path <- eng_python_knit_include_graphics(
       options, write_figure = function(path) {
@@ -808,11 +826,17 @@ eng_python_autoprint <- function(captured, options) {
 
   } else if (py_has_method(value, "_repr_markdown_")) {
 
-    data <- as_r_value(value$`_repr_markdown_`())
-    .engine_context$pending_plots$push(knitr::asis_output(data))
-    return("")
+    if (eng_python_autoprint_repr(value, "markdown"))
+      return("")
 
-  } else if (py_has_method(value, "to_html")) {
+    # If Markdown was declined, don't replace text with unsupported HTML.
+    # Leave the existing handling of to_html()-only objects below intact.
+    if (!isHtml)
+      return(captured)
+
+  }
+
+  if (py_has_method(value, "to_html")) {
 
     data <- as_r_value(value$to_html())
     .engine_context$pending_plots$push(knitr::raw_html(data))

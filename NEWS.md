@@ -1,5 +1,10 @@
 # reticulate (development version)
 
+- When a Python object's `_repr_html_()` or `_repr_markdown_()` returns `None`,
+  knitr now tries the next available representation. For `(data, metadata)`
+  pairs, it displays only the data. Consecutive Markdown displays now form
+  separate blocks.
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 

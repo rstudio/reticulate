@@ -4616,6 +4616,12 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
     constructor =  const_cast<PyObject*>(BoolArray);
     break;
   case STRSXP:
+    // StringArray accepts text and missing values. Keep columns containing
+    // Python bytes as object arrays, even when nullable dtypes are enabled.
+    for (R_xlen_t i = 0, n = XLENGTH(column); i < n; ++i) {
+      if (Rf_getCharCE(STRING_ELT(column, i)) == CE_BYTES)
+        return r_to_py_numpy(column, convert);
+    }
     const static PyObject* StringArray(
         PyObject_GetAttrString(pandas_arrays(), "StringArray")
     );

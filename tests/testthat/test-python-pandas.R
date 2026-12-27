@@ -893,9 +893,14 @@ test_that("object columns of NumPy bytes scalars convert to strings", {
   x <- np$bytes_(py_eval("b'a'", convert = FALSE))
   invalid <- np$bytes_(py_eval("b'\\xff'", convert = FALSE))
   df <- pd$DataFrame(list(x = list(x, invalid, NULL)), dtype = "object")
-  result <- py_to_r(df)$x
-  expect_identical(result, c("a", py_to_r(invalid), NA))
-  expect_true(all(validEnc(result)))
+  result <- py_to_r(df)
+  expect_identical(result$x, c("a", py_to_r(invalid), NA))
+  expect_true(all(validEnc(result$x)))
+
+  withr::local_options(reticulate.pandas_use_nullable_dtypes = TRUE)
+  expect_no_warning(back <- r_to_py(result))
+  expect_identical(py_to_r(back$x$dtype$name), "object")
+  expect_true(py_eval("lambda x: x.tolist() == ['a', b'\\xff', None]")(back$x))
 })
 
 test_that("NA's are preserved in pandas columns", {

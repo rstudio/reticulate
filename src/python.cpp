@@ -3549,7 +3549,7 @@ CharacterVector py_list_attributes_impl(PyObjectRef x) {
 }
 
 
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 SEXP py_get_convert(PyObjectRef x) {
   return Rf_ScalarLogical(x.convert());
 }
@@ -3788,14 +3788,10 @@ SEXP py_ref_to_r(PyObjectRef x) {
   return py_ref_to_r_with_convert(x, x.convert());
 }
 
-
-
-
-// [[Rcpp::export]]
-SEXP py_call_impl(PyObjectRef x, List args = R_NilValue, List keywords = R_NilValue) {
-
-  GILScope _gil;
-  bool convert = x.convert();
+// Keep the argument containers local to the call so they are released
+// before we allocate the R result.
+static PyObject* py_call(const PyObjectRef& x, const List& args,
+                         const List& keywords, bool convert) {
 
   // unnamed arguments
   PyObjectPtr pyArgs(PyTuple_New(args.length()));
@@ -3822,15 +3818,38 @@ SEXP py_call_impl(PyObjectRef x, List args = R_NilValue, List keywords = R_NilVa
     }
   }
 
-  // call the function
-  PyObjectPtr res(PyObject_Call(x, pyArgs, pyKeywords));
-
-  // check for error
-  if (res.is_null())
+  PyObject* res = PyObject_Call(x, pyArgs, pyKeywords);
+  if (res == NULL)
     throw PythonException(py_fetch_error(true));
+  return res;
+}
 
-  // return
-  return py_ref(res.detach(), convert);
+// The bridge doesn't draw from R's RNG. R callbacks manage their own RNG state.
+// [[Rcpp::export(rng = false)]]
+RObject py_call_impl(PyObjectRef x, List args = R_NilValue,
+                     List keywords = R_NilValue) {
+  GILScope _gil;
+  bool convert = x.convert();
+  return py_ref(py_call(x, args, keywords, convert), convert);
+}
+
+// [[Rcpp::export(rng = false)]]
+RObject py_call_as_r(PyObjectRef x, List args, List keywords) {
+  RObject result;
+  {
+    GILScope _gil;
+    bool convert = x.convert();
+    PyObjectPtr res(py_call(x, args, keywords, convert));
+    if (!convert)
+      return py_ref(res.detach(), false);
+
+    // Callables and exceptions keep their wrappers even for scalar subclasses.
+    bool simple = !PyCallable_Check(res) && !PyExceptionInstance_Check(res);
+    result = py_to_r_cpp(res, true, simple);
+  }
+  // Drop the call's reference and release the GIL before an R method can
+  // modify the result or wait for a Python worker.
+  return py_to_r_dispatch(result);
 }
 
 // [[Rcpp::export]]

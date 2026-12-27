@@ -18,6 +18,35 @@ test_that("Python callables can be called by R", {
   expect_equal(callable(10), 10)
 })
 
+test_that("automatic conversion releases the Python call result", {
+  skip_if_no_python()
+  echo <- py_eval("lambda x: x")
+  refcount <- import("sys")$getrefcount
+  x <- r_to_py(1:3)
+
+  before <- refcount(x)
+  result <- echo(x)
+  expect_identical(refcount(x), before)
+  expect_identical(result, 1:3)
+
+  raw_echo <- py_eval("lambda x: x", convert = FALSE)
+  expect_identical(py_id(raw_echo(x)), py_id(x))
+  expect_identical(py_id(py_call(echo, x)), py_id(x))
+})
+
+test_that("automatic conversion releases its extra reference before S3 dispatch", {
+  skip_if_no_python()
+  make <- py_eval("type('CallResult', (), {})")
+  refcount <- import("sys")$getrefcount
+  raw <- py_call(make)
+  cls <- class(raw)[[1L]]
+  registerS3method("py_to_r", cls, function(x) refcount(x), asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_to_r.", cls),
+             envir = environment(py_to_r)$.__S3MethodsTable__.))
+
+  expect_identical(make(), refcount(raw))
+})
+
 test_that("Python calls accept empty, positional, and keyword arguments", {
   skip_if_no_python()
   collect <- py_eval("lambda *args, **kwargs: (args, kwargs)")

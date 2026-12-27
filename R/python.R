@@ -1350,12 +1350,7 @@ py_callable_as_function <- function(callable) {
     cl[[1L]] <- list2
 
     call_args <- split_named_unnamed(eval(cl, parent.frame()))
-    result <- py_call_impl(callable, call_args$unnamed, call_args$named,
-                           auto_convert = TRUE)
-
-    # Only classed results can still need S3 dispatch.
-    if (is.object(result) && py_get_convert(callable))
-      result <- py_to_r(result)
+    result <- py_call_as_r(callable, call_args$unnamed, call_args$named)
 
     if (is.null(result))
       invisible(result)

@@ -34,6 +34,19 @@ test_that("automatic conversion releases the Python call result", {
   expect_identical(py_id(py_call(echo, x)), py_id(x))
 })
 
+test_that("automatic conversion releases its extra reference before S3 dispatch", {
+  skip_if_no_python()
+  make <- py_eval("type('CallResult', (), {})")
+  refcount <- import("sys")$getrefcount
+  raw <- py_call(make)
+  cls <- class(raw)[[1L]]
+  registerS3method("py_to_r", cls, function(x) refcount(x), asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_to_r.", cls),
+             envir = environment(py_to_r)$.__S3MethodsTable__.))
+
+  expect_identical(make(), refcount(raw))
+})
+
 test_that("Python calls accept empty, positional, and keyword arguments", {
   skip_if_no_python()
   collect <- py_eval("lambda *args, **kwargs: (args, kwargs)")

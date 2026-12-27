@@ -328,30 +328,56 @@ private:
 typedef PyPtr<PyObject> PyObjectPtr;
 typedef PyPtr<PyArray_Descr> PyArray_DescrPtr;
 
-// NumPy byte strings are native text only if they decode in this locale.
-// Python bytes have a trailing NUL, and R names stop at the first NUL.
-cetype_t bytes_encoding(const char* data) {
-  // Avoid allocating a Python string for ASCII array elements.
-  const char* p = data;
-  while (*p && static_cast<unsigned char>(*p) < 0x80)
-    ++p;
-  if (!*p)
-    return CE_NATIVE;
+// Query R once per vector, and only for non-ASCII bytes. The locale can
+// change between conversions.
+class NativeEncoding {
+  enum Kind { Unknown, UTF8, Latin1, ASCII, Other };
+  mutable Kind kind = Unknown;
 
-  // R treats the C locale as ASCII even on systems where the C library
-  // accepts high bytes. Otherwise 0xff and the text "<ff>" can alias.
-  const char* ctype = std::setlocale(LC_CTYPE, NULL);
-  if (std::strcmp(ctype, "C") == 0 || std::strcmp(ctype, "POSIX") == 0)
+  static Kind current() {
+    Function l10n_info("l10n_info", R_BaseEnv);
+    List info = l10n_info();
+    if (as<bool>(info["UTF-8"]))
+      return UTF8;
+    if (as<bool>(info["Latin-1"]))
+      return Latin1;
+    const char* ctype = std::setlocale(LC_CTYPE, NULL);
+    if (std::strcmp(ctype, "C") == 0 || std::strcmp(ctype, "POSIX") == 0)
+      return ASCII;
+    return Other;
+  }
+
+public:
+  cetype_t for_bytes(const char* data, int len) const {
+    const char* p = data;
+    while (*p && static_cast<unsigned char>(*p) < 0x80)
+      ++p;
+    if (!*p)
+      return CE_NATIVE;
+
+    if (kind == Unknown)
+      kind = current();
+    if (kind == ASCII)
+      return CE_BYTES;
+
+    // R translates Latin-1 through CP1252. Decode UTF-8 directly to avoid
+    // splitting supplementary characters into two wchar_t values on Windows.
+    PyObjectPtr decoded;
+    if (kind == UTF8)
+      decoded.assign(PyUnicode_FromString(data));
+    else if (kind == Latin1)
+      decoded.assign(PyUnicode_Decode(data, len, "cp1252", "strict"));
+    else
+      decoded.assign(PyUnicode_DecodeLocale(data, "strict"));
+
+    if (!decoded.is_null())
+      return CE_NATIVE;
+    if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))
+      throw PythonException(py_fetch_error());
+    PyErr_Clear();
     return CE_BYTES;
-
-  PyObjectPtr decoded(PyUnicode_DecodeLocale(data, "strict"));
-  if (!decoded.is_null())
-    return CE_NATIVE;
-  if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))
-    throw PythonException(py_fetch_error());
-  PyErr_Clear();
-  return CE_BYTES;
-}
+  }
+};
 
 // Borrow the input bytes or keep the UTF-8 encoding alive while reading it.
 struct PyStringBuffer {
@@ -371,7 +397,8 @@ struct PyStringBuffer {
       throw PythonException(py_fetch_error());
   }
 
-  SEXP to_r(cetype_t unicode_encoding, bool truncate_at_nul) const {
+  SEXP to_r(cetype_t unicode_encoding, bool truncate_at_nul,
+            const NativeEncoding& native) const {
     if (size > INT_MAX)
       stop("R character strings are limited to 2^31-1 bytes");
     int len = static_cast<int>(size);
@@ -382,7 +409,7 @@ struct PyStringBuffer {
         throw Rcpp::embedded_nul_in_string();
       len = static_cast<int>(nul - data);
     }
-    cetype_t encoding = utf8.is_null() ? bytes_encoding(data) : unicode_encoding;
+    cetype_t encoding = utf8.is_null() ? native.for_bytes(data, len) : unicode_encoding;
     return Rf_mkCharLenCE(data, len, encoding);
   }
 };
@@ -392,13 +419,13 @@ std::string as_std_string(PyObject* str) {
   return std::string(buffer.data, buffer.size);
 }
 
-SEXP as_r_char(PyObject* str) {
-  return PyStringBuffer(str).to_r(CE_UTF8, /*truncate_at_nul=*/false);
+SEXP as_r_char(PyObject* str, const NativeEncoding& native = {}) {
+  return PyStringBuffer(str).to_r(CE_UTF8, /*truncate_at_nul=*/false, native);
 }
 
 // R names have historically stopped at the first NUL.
-SEXP as_r_name(PyObject* str, cetype_t unicode_encoding) {
-  return PyStringBuffer(str).to_r(unicode_encoding, /*truncate_at_nul=*/true);
+SEXP as_r_name(PyObject* str, cetype_t unicode_encoding, const NativeEncoding& native = {}) {
+  return PyStringBuffer(str).to_r(unicode_encoding, /*truncate_at_nul=*/true, native);
 }
 
 PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
@@ -509,9 +536,9 @@ void set_stringified_name(SEXP names, R_xlen_t i, PyObject* key, cetype_t encodi
   SET_STRING_ELT(names, i, as_r_name(str, encoding));
 }
 
-void set_key_name(SEXP names, R_xlen_t i, PyObject* key) {
+void set_key_name(SEXP names, R_xlen_t i, PyObject* key, const NativeEncoding& native) {
   if (is_python_str(key))
-    SET_STRING_ELT(names, i, as_r_name(key, CE_UTF8));
+    SET_STRING_ELT(names, i, as_r_name(key, CE_UTF8, native));
   else
     set_stringified_name(names, i, key, CE_UTF8);
 }
@@ -1472,8 +1499,9 @@ bool is_pandas_na_like(PyObject* x, PyObject* na) {
   return x == na || x == Py_None || x == np_nan;
 }
 
-void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
-  SEXP value = is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_char(pyStr);
+void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na,
+                        const NativeEncoding& native) {
+  SEXP value = is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_char(pyStr, native);
   SET_STRING_ELT(rArray, i, value);
 }
 
@@ -1888,8 +1916,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       return vec;
     } else if (scalarType == STRSXP) {
       Rcpp::CharacterVector vec(len);
+      NativeEncoding native;
       for (Py_ssize_t i = 0; i<len; i++)
-        SET_STRING_ELT(vec, i, as_r_char(PyList_GetItem(x, i)));
+        SET_STRING_ELT(vec, i, as_r_char(PyList_GetItem(x, i), native));
       return vec;
     } else {
       return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
@@ -1923,8 +1952,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     PyObject *key, *value;
     Py_ssize_t pos = 0;
     Py_ssize_t idx = 0;
+    NativeEncoding native;
     while (PyDict_Next(dict, &pos, &key, &value)) {
-      set_key_name(names, idx, key);
+      set_key_name(names, idx, key, native);
       list[idx] = py_to_r(value, convert);
       idx++;
     }
@@ -2043,13 +2073,14 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         }
 
         PyObjectPtr na(get_pandas_na());
+        NativeEncoding native;
         for (int i=0; i<len; i++) {
           PyObjectPtr el(PyIter_Next(iter)); // returns an scalar array.
           PyObjectPtr pyStr(PyObject_CallMethod(el, "item", NULL));
           if (pyStr.is_null()) {
             throw PythonException(py_fetch_error());
           }
-          set_string_element(rArray, i, pyStr, na);
+          set_string_element(rArray, i, pyStr, na, native);
         }
         break;
       }
@@ -2074,8 +2105,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         if (allStrings) {
           rArray = Rf_allocArray(STRSXP, dimsVector);
           RObject protectArray(rArray);
+          NativeEncoding native;
           for (npy_intp i = 0; i < len; i++)
-            set_string_element(rArray, i, pData[i], na);
+            set_string_element(rArray, i, pData[i], na, native);
           break;
         }
 
@@ -3981,8 +4013,9 @@ CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
   PyObjectPtr keys(py_dict_get_keys_impl(dict));
   Py_ssize_t len = PyList_Size(keys);
   CharacterVector names(len);
+  NativeEncoding native;
   for (Py_ssize_t i = 0; i < len; ++i)
-    set_key_name(names, i, PyList_GetItem(keys, i));
+    set_key_name(names, i, PyList_GetItem(keys, i), native);
   return names;
 }
 

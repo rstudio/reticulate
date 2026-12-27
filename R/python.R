@@ -614,9 +614,9 @@ as.environment.python.builtin.object <- function(x) {
   types <- types[idx]
 
   if (length(names) > 0) {
-    # Locale collation cannot translate byte-encoded dictionary keys.
+    # Radix sort accepts bytes, but needs non-ASCII text explicitly marked.
     oidx <- if (any(Encoding(names) == "bytes"))
-      order(names, method = "radix")
+      order(enc2utf8(names), method = "radix")
     else
       order(names)
     names <- names[oidx]

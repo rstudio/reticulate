@@ -61,9 +61,16 @@ test_that("NumPy bytes scalars preserve bytes outside the native encoding", {
   expect_identical(Encoding(value), "bytes")
   expect_identical(py_to_r(x), array(value))
   expect_identical(py_to_r(r_to_py(list("a", invalid))), c("a", value))
-  d <- py_dict(list(invalid, "a"), list(1L, 2L))
-  expect_identical(names(py_to_r(d)), c(value, "a"))
-  expect_identical(names(d), c("a", value))
+
+  # A four-byte UTF-8 character is valid native text, even with 16-bit wchar_t.
+  text <- enc2native("\U0001f40d")
+  key <- np$bytes_(charToRaw(text))
+  expect_identical(py_to_r(key), text)
+  d <- py_dict(list(key, invalid, "a"), list(1L, 2L, 3L))
+  expect_identical(names(py_to_r(d)), c(text, value, "a"))
+  keys <- names(d)
+  expect_identical(keys, c("a", text, value))
+  expect_identical(Encoding(keys), c("unknown", "unknown", "bytes"))
 })
 
 test_that("NumPy bytes use R's locale when Python initializes", {
@@ -97,16 +104,16 @@ class Dir:
 
 test_that("NumPy bytes pass through R callbacks without skipping Python cleanup", {
   skip_if_no_numpy()
-  skip_if_not(l10n_info()[["UTF-8"]])
+  skip_if_not(l10n_info()[["UTF-8"]] || l10n_info()[["Latin-1"]])
   call_r <- py_run_string("
 def call_r(echo):
     import numpy as np
-    x = np.bytes_(b'\\xff')
+    x = np.bytes_(b'\\x81')
     events = []
     try:
-        events.append(echo(x) == b'\\xff')
-        events.append(echo(np.array([x]))[0] == b'\\xff')
-        events.append(echo({x: 1}) == {b'\\xff': 1})
+        events.append(echo(x) == b'\\x81')
+        events.append(echo(np.array([x]))[0] == b'\\x81')
+        events.append(echo({x: 1, '<81>': 2}) == {b'\\x81': 1, '<81>': 2})
     finally:
         events.append('finally')
     return events

@@ -912,23 +912,6 @@ test_that("pandas NA allows string object arrays to simplify", {
   expect_identical(py_to_r(x), array(c("a", NA_character_)))
 })
 
-test_that("object columns of NumPy bytes scalars convert to strings", {
-  skip_if_no_pandas()
-  skip_if_not(l10n_info()[["UTF-8"]])
-  pd <- import("pandas", convert = FALSE)
-  np <- import("numpy", convert = FALSE)
-  invalid <- np$bytes_(as.raw(0xff))
-  df <- pd$DataFrame(list(x = list("a", invalid, NULL)), dtype = "object")
-  result <- py_to_r(df)
-  expect_identical(result$x, c("a", py_to_r(invalid), NA))
-  expect_true(all(validEnc(result$x)))
-
-  withr::local_options(reticulate.pandas_use_nullable_dtypes = TRUE)
-  expect_no_warning(back <- r_to_py(result))
-  expect_identical(py_to_r(back$x$dtype$name), "object")
-  expect_true(py_eval("lambda x: x.tolist() == ['a', b'\\xff', None]")(back$x))
-})
-
 test_that("NA's are preserved in pandas columns", {
   skip_if_no_pandas()
   pd <- import("pandas")

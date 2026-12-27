@@ -614,11 +614,8 @@ as.environment.python.builtin.object <- function(x) {
   types <- types[idx]
 
   if (length(names) > 0) {
-    # Radix sort accepts bytes, but needs non-ASCII text explicitly marked.
-    oidx <- if (any(Encoding(names) == "bytes"))
-      order(enc2utf8(names), method = "radix")
-    else
-      order(names)
+    # set types
+    oidx <- order(names)
     names <- names[oidx]
     attr(names, "types") <- types[oidx]
 

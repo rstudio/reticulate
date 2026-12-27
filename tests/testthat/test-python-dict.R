@@ -107,9 +107,6 @@ test_that("Dictionary conversion preserves names and a snapshot of entries", {
   expect_identical(named,
                    setNames(list(1L, 3L), c("\u00fc\U0001f40d", "2")))
   expect_identical(Encoding(names(named)), c("UTF-8", "unknown"))
-  # Native translation in the C locale can collapse these two keys.
-  d <- py_eval("{chr(233): 1, '<c3><a9>': 2}", convert = FALSE)
-  expect_true(py_eval("lambda a, b: a == b")(r_to_py(py_to_r(d)), d))
   expect_identical(py_eval("{'a\\x00b': 1}"), list(a = 1L))
 
   main <- py_run_string("
@@ -141,15 +138,21 @@ mapping = {BadKey(): 1}
   expect_identical(py_eval("1 + 1"), 2L)
 })
 
-test_that("names() preserves native NumPy bytes and Unicode dictionary keys", {
+test_that("NumPy byte strings and Unicode dictionary keys use UTF-8", {
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)
-  native <- enc2native("\u00e9")
-  d <- py_dict(list(np$bytes_(charToRaw(native)), "u\u00e9"), list(1L, 2L))
-  keys <- names(d)
-  expect_setequal(keys, c(native, "u\u00e9"))
-  expect_identical(Encoding(keys[keys == native]), "unknown")
-  expect_identical(Encoding(keys[keys == "u\u00e9"]), "UTF-8")
+  withr::local_locale(c(LC_CTYPE = "C"))
+  key <- np$bytes_(charToRaw("\u00e9"))
+  d <- py_dict(list(key, "u\u00e9"), list(1L, 2L))
+  expect_setequal(names(d), c("\u00e9", "u\u00e9"))
+  expect_identical(Encoding(names(d)), c("UTF-8", "UTF-8"))
+  result <- py_to_r(d)
+  expect_identical(names(result), c("\u00e9", "u\u00e9"))
+  expect_identical(py_to_r(r_to_py(result)), result)
+
+  bad <- py_dict(list(np$bytes_(as.raw(0xe9))), list(1L))
+  expect_error(py_to_r(bad), "UTF-8")
+  expect_error(names(bad), "UTF-8")
 })
 
 test_that("py_to_r(dict) converts recursively, #1221", {

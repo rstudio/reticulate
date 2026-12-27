@@ -2,6 +2,16 @@
 
 ## reticulate (development version)
 
+- Automatic conversion of Python function results now skips a temporary
+  R wrapper for values such as scalars, lists, and NumPy arrays. This
+  speeds up short calls and lets Python release large results without
+  waiting for R’s garbage collector.
+
+- Calling a Python function from R now preserves the random seed
+  restored by
+  [`withr::with_seed()`](https://withr.r-lib.org/reference/with_seed.html)
+  in an R callback.
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 

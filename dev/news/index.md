@@ -3,6 +3,11 @@
 ## reticulate (development version)
 
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now uses a compact R sequence for pandas Series names and DataFrame
+  column names when the index is a contiguous `RangeIndex` and its
+  labels fit in R integers. This avoids formatting each label in Python.
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now converts Python lists and NumPy object arrays of dates to `Date`
   vectors and datetimes with a common time zone to `POSIXct` vectors.
   Missing values become `NA`. This also applies to pandas object

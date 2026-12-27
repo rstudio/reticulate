@@ -49,6 +49,38 @@ test_that("Numpy scalars are converted to R vectors", {
   expect_equal(as.numeric(np$array(scalar)), scalar)
 })
 
+test_that("NumPy bytes scalars are converted to R strings", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  py_bytes <- function(code) py_eval(code, convert = FALSE)
+
+  x <- np$bytes_(py_bytes("b'a'"))
+  expect_identical(py_to_r(x), "a")
+  expect_identical(py_to_r(np$bytes_(py_bytes("b''"))), "")
+  expect_identical(py_to_r(np$array(c("a", "bc"), dtype = "S")[[1L]]), "bc")
+  expect_identical(py_to_r(r_to_py(list(x, x))), c("a", "a"))
+
+  # Invalid UTF-8 keeps its bytes. Embedded NULs can't be stored in R strings.
+  invalid <- py_to_r(np$bytes_(py_bytes("b'\\xff'")))
+  expect_identical(charToRaw(invalid), as.raw(0xff))
+  expect_error(py_to_r(np$bytes_(py_bytes("b'a\\x00b'"))), "Embedded NUL in string")
+
+  # Other string and bytes types are unchanged.
+  expect_identical(py_to_r(np$str_("\u00fc")), "\u00fc")
+  expect_s3_class(py_to_r(py_bytes("b'a'")), "python.builtin.bytes")
+})
+
+test_that("NumPy scalars that are not strings raise an error in dir()", {
+  skip_if_no_numpy()
+  x <- py_run_string("
+class Dir:
+  def __dir__(self):
+    import numpy as np
+    return [np.int64(1)]
+", local = TRUE, convert = FALSE)$Dir()
+  expect_error(py_list_attributes(x), "expected bytes")
+})
+
 
 test_that("np_array creates arrays of the expected type", {
   skip_if_no_numpy()

@@ -337,8 +337,10 @@ std::string as_std_string(PyObject* str) {
 
   // conver to bytes if its unicode
   PyObjectPtr pStr;
-  if (PyUnicode_Check(str) || isPyArrayScalar(str)) {
+  if (PyUnicode_Check(str)) {
     str = PyUnicode_AsBytes(str);
+    if (str == NULL)
+      throw PythonException(py_fetch_error());
     pStr.assign(str);
   }
 

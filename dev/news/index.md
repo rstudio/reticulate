@@ -5,6 +5,9 @@
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 
+- In Python chunks, knitr now preserves the order of printed text and
+  Matplotlib plots displayed with `plt.show()` inside a loop.
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now uses a compact R sequence for pandas Series names and DataFrame
   column names when the index is a contiguous `RangeIndex` and its

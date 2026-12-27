@@ -22,27 +22,26 @@ test_that("pandas factor conversion allocates one R integer buffer", {
   expect_length(sizes[!is.na(sizes)], 1L)
 })
 
+peak_python_allocations <- function(expr) {
+  tracemalloc <- import("tracemalloc", convert = FALSE)
+  skip_if(py_to_r(tracemalloc$is_tracing()))
+  tracemalloc$start()
+  on.exit(tracemalloc$stop())
+  force(expr)
+  py_to_r(tracemalloc$get_traced_memory())[[2L]]
+}
+
 test_that("factor conversion avoids expanding category labels", {
   skip_if_no_pandas()
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)
   skip_if(package_version(py_to_r(np$`__version__`)) < "1.13")
-  tracemalloc <- import("tracemalloc", convert = FALSE)
-  skip_if(py_to_r(tracemalloc$is_tracing()))
   pd <- import("pandas", convert = FALSE)
-
-  peak_allocations <- function(expr) {
-    tracemalloc$start()
-    on.exit(tracemalloc$stop())
-    force(expr)
-    py_to_r(tracemalloc$get_traced_memory())[[2L]]
-  }
-
   n <- 100000L
   before <- data.frame(x = factor(rep(c("a", "b", NA), length.out = n)))
   columns <- dict(x = r_to_py(before)$x$values)
-  constructor_peak <- peak_allocations(pd$DataFrame(columns, columns = list("x")))
-  peak <- peak_allocations(converted <- r_to_py(before))
+  constructor_peak <- peak_python_allocations(pd$DataFrame(columns, columns = list("x")))
+  peak <- peak_python_allocations(converted <- r_to_py(before))
 
   expect_equal(py_to_r(converted$shape[[0L]]), n)
   # pandas versions allocate different temporaries during frame construction.
@@ -267,6 +266,33 @@ test_that("py_to_r preserves a Series index as names", {
   expect_equal(as.numeric(r), values)
   expect_identical(names(r), index)
 
+  x <- pd$Series(values, index = pd$RangeIndex(0L, 10L, 2L))
+  expect_identical(names(py_to_r(x)), c("0", "2", "4", "6", "8"))
+  x <- pd$Series(list(), index = pd$RangeIndex(0L), dtype = "Int64")
+  expect_identical(names(py_to_r(x)), character())
+  x <- pd$Series(1, index = pd$RangeIndex(-2^31, -2^31 + 2))
+  expect_identical(names(py_to_r(x)), c("-2147483648", "-2147483647"))
+})
+
+test_that("contiguous Series indexes avoid a Python list of labels", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  n <- 100000L
+  for (index in list(pd$RangeIndex(n), pd$RangeIndex(n + 7L, 7L, -1L))) {
+    x <- pd$Series(1, index = index)
+    invisible(py_to_r(x))
+    peak <- peak_python_allocations(result <- py_to_r(x))
+    expect_identical(names(result), as.character(py_to_r(index$tolist())))
+    # A list would need at least one pointer per label.
+    expect_lt(peak, n * .Machine$sizeof.pointer)
+  }
+})
+
+test_that("pandas column labels keep their original numbering", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  x <- pd$DataFrame(list(1:3), columns = pd$RangeIndex(7L, 4L, -1L))
+  expect_identical(names(py_to_r(x)), c("7", "6", "5"))
 })
 
 test_that("complex names are handled", {
@@ -888,11 +914,11 @@ test_that("pandas NA allows string object arrays to simplify", {
 
 test_that("object columns of NumPy bytes scalars convert to strings", {
   skip_if_no_pandas()
+  skip_if_not(l10n_info()[["UTF-8"]])
   pd <- import("pandas", convert = FALSE)
   np <- import("numpy", convert = FALSE)
-  x <- np$bytes_(py_eval("b'a'", convert = FALSE))
-  invalid <- np$bytes_(py_eval("b'\\xff'", convert = FALSE))
-  df <- pd$DataFrame(list(x = list(x, invalid, NULL)), dtype = "object")
+  invalid <- np$bytes_(as.raw(0xff))
+  df <- pd$DataFrame(list(x = list("a", invalid, NULL)), dtype = "object")
   result <- py_to_r(df)
   expect_identical(result$x, c("a", py_to_r(invalid), NA))
   expect_true(all(validEnc(result$x)))

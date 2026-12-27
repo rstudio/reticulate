@@ -96,6 +96,16 @@ test_that("NumPy conversion preserves string widths and object values", {
   bytes <- matrix(c("a", "longer string", "", "z"), nrow = 2L)
   expect_identical(py_to_r(np$array(bytes, dtype = "S", order = "F")), bytes)
 
+  native <- enc2native("\u00e9")
+  scalar <- np$bytes_(charToRaw(native))
+  for (x in list(scalar, r_to_py(list(scalar)))) {
+    result <- py_to_r(x)
+    expect_identical(result, native)
+    expect_identical(Encoding(result), "unknown")
+  }
+  x <- np$array(list(scalar, "\u03bb", NULL), dtype = "object")
+  expect_identical(py_to_r(x), array(c(native, "\u03bb", NA)))
+
   if (package_version(py_to_r(np$`__version__`)) >= "2") {
     x <- np$array(values, dtype = np$dtypes$StringDType(), order = "F")
     x$setflags(write = FALSE)

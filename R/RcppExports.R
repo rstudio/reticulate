@@ -114,6 +114,10 @@ py_compare_impl <- function(a, b, op) {
     .Call(`_reticulate_py_compare_impl`, a, b, op)
 }
 
+py_str_value <- function(x) {
+    .Call(`_reticulate_py_str_value`, x)
+}
+
 py_str_impl <- function(x) {
     .Call(`_reticulate_py_str_impl`, x)
 }

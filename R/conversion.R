@@ -171,17 +171,39 @@ py_to_r.collections.OrderedDict <- function(x) {
 }
 
 
+pandas_range_index_classes <- c("pandas.core.indexes.range.RangeIndex",
+                                "pandas.indexes.range.RangeIndex",
+                                "pandas.RangeIndex")
+
+pandas_index_names <- function(index) {
+  if (inherits(index, pandas_range_index_classes)) {
+    n <- py_len(index)
+    if (!n)
+      return(character())
+
+    # Both operations use ALTREP here. `:` stores a compact integer sequence
+    # and `as.character()` defers formatting its labels. Let Python format
+    # labels outside R's non-missing integer range, including -2^31.
+    first <- as_r_value(index[[0L]])
+    last <- as_r_value(index[[-1L]])
+    if (is.integer(first) && is.integer(last) &&
+        isTRUE(abs(as.double(last) - first) == n - 1L))
+      return(as.character(first:last))
+  }
+
+  bt <- import("builtins")
+  as.character(bt$list(index$map(bt$str)))
+}
+
 #' @export
 py_to_r.pandas.core.series.Series <- function(x) {
   local_conversion_scope(x, FALSE)
-  bt <- import("builtins")
   # Convert nullable strings in bulk with either Python or Arrow storage.
   values <- if (as_r_value(x$dtype$name) == "string")
     py_to_r(x$to_numpy())
   else
     py_convert_pandas_series(x)
-  index <- py_to_r(x$index)
-  names(values) <- as.character(bt$list(index$map(bt$str)))
+  names(values) <- pandas_index_names(py_to_r(x$index))
   values
 }
 
@@ -377,23 +399,14 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
   local_conversion_scope(x, FALSE)
 
   np <- import("numpy", convert = TRUE)
-  pandas <- import("pandas", convert = TRUE)
-  bt <- import("builtins", convert = TRUE)
 
-  # delegate to c++
-  converted <- py_convert_pandas_df(x)
-  converted <- lapply(converted, function(col) {
+  df <- lapply(py_convert_pandas_df(x), function(col) {
     if (identical(length(dim(col)), 1L))
       dim(col) <- NULL
     col
   })
 
-  # assign colnamnes
-  columns <- x$columns$values
-  columns <- as.character(bt$list(x$columns$map(bt$str)))
-  names(converted) <- columns
-
-  df <- converted
+  names(df) <- pandas_index_names(x$columns)
   attr(df, "row.names") <- c(NA_integer_, py_to_r(-x$shape[[0L]]))
   class(df) <- "data.frame"
 
@@ -406,9 +419,7 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
                         "pandas.Index"
                       ))) {
 
-    is_range <- inherits(index, c("pandas.core.indexes.range.RangeIndex",
-                                  "pandas.indexes.range.RangeIndex",
-                                  "pandas.RangeIndex")) &&
+    is_range <- inherits(index, pandas_range_index_classes) &&
       np$issubdtype(index$dtype, np$number)
     if (is_range) {
       # NOTE: `_start` and friends were deprecated with Pandas 0.25.0,

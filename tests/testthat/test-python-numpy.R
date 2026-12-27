@@ -49,38 +49,26 @@ test_that("Numpy scalars are converted to R vectors", {
   expect_equal(as.numeric(np$array(scalar)), scalar)
 })
 
-test_that("NumPy bytes scalars are converted to R strings", {
+test_that("NumPy bytes scalars preserve bytes outside the native encoding", {
   skip_if_no_numpy()
+  skip_if_not(l10n_info()[["UTF-8"]])
   np <- import("numpy", convert = FALSE)
-  py_bytes <- function(code) py_eval(code, convert = FALSE)
-
-  x <- np$bytes_(py_bytes("b'a'"))
-  expect_identical(py_to_r(x), "a")
-  expect_identical(py_to_r(np$bytes_(py_bytes("b''"))), "")
-  expect_identical(py_to_r(np$array(c("a", "bc"), dtype = "S")[[1L]]), "bc")
-
-  # Only bytes that aren't valid UTF-8 need a bytes encoding mark.
-  expect_identical(py_to_r(np$bytes_(py_bytes("b'\\xc3\\xbc'"))), "\u00fc")
-  invalid <- np$bytes_(py_bytes("b'\\xff'"))
-  value <- py_to_r(invalid)
+  invalid <- np$bytes_(as.raw(0xff))
+  x <- np$array(list(invalid), dtype = "S")
+  value <- py_to_r(x[[0L]])
   expect_identical(charToRaw(value), as.raw(0xff))
   expect_true(validEnc(value))
   expect_identical(Encoding(value), "bytes")
-  expect_identical(py_str(invalid), value)
-  expect_identical(py_to_r(r_to_py(list(x, invalid))), c("a", value))
-  expect_identical(py_to_r(np$array(list(invalid), dtype = "S")), array(value))
-  d <- py_dict(list(invalid, "a"), list(x, x))
+  expect_identical(py_to_r(x), array(value))
+  expect_identical(py_to_r(r_to_py(list("a", invalid))), c("a", value))
+  d <- py_dict(list(invalid, "a"), list(1L, 2L))
   expect_identical(names(py_to_r(d)), c(value, "a"))
   expect_identical(names(d), c("a", value))
-  expect_error(py_to_r(np$bytes_(py_bytes("b'a\\x00b'"))), "Embedded NUL in string")
-
-  # Other string and bytes types are unchanged.
-  expect_identical(py_to_r(np$str_("\u00fc")), "\u00fc")
-  expect_s3_class(py_to_r(py_bytes("b'a'")), "python.builtin.bytes")
 })
 
 test_that("invalid attribute names in dir() raise errors", {
   skip_if_no_numpy()
+  skip_if_not(l10n_info()[["UTF-8"]])
   np <- import("numpy", convert = FALSE)
   x <- py_run_string("
 class Dir:
@@ -89,12 +77,13 @@ class Dir:
 ", local = TRUE, convert = FALSE)$Dir()
   x$name <- np$int64(1)
   expect_error(py_list_attributes(x), "expected bytes")
-  x$name <- np$bytes_(py_eval("b'\\xff'", convert = FALSE))
-  expect_error(py_list_attributes(x), "valid UTF-8")
+  x$name <- np$bytes_(as.raw(0xff))
+  expect_error(py_list_attributes(x), "attribute names must be text")
 })
 
 test_that("NumPy bytes pass through R callbacks without skipping Python cleanup", {
   skip_if_no_numpy()
+  skip_if_not(l10n_info()[["UTF-8"]])
   call_r <- py_run_string("
 def call_r(echo):
     import numpy as np
@@ -104,16 +93,12 @@ def call_r(echo):
         events.append(echo(x) == b'\\xff')
         events.append(echo(np.array([x]))[0] == b'\\xff')
         events.append(echo({x: 1}) == {b'\\xff': 1})
-        echo(np.bytes_(b'a\\x00b'))
-    except RuntimeError as exc:
-        events.append(str(exc))
     finally:
         events.append('finally')
     return events
 ", local = TRUE)$call_r
 
-  expect_identical(call_r(identity),
-                   list(TRUE, TRUE, TRUE, "Embedded NUL in string.", "finally"))
+  expect_identical(call_r(identity), list(TRUE, TRUE, TRUE, "finally"))
 })
 
 

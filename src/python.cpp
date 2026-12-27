@@ -18,6 +18,7 @@ using namespace Rcpp;
 
 #include <climits>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <map>
 #include <time.h>
@@ -326,60 +327,71 @@ private:
 typedef PyPtr<PyObject> PyObjectPtr;
 typedef PyPtr<PyArray_Descr> PyArray_DescrPtr;
 
-inline PyObject* PyUnicode_AsBytes(PyObject* str) {
-  return PyUnicode_AsEncodedString(str, /* encoding = */ NULL, /* errors = */ "ignore");
-  // encoding = NULL  is fastpath to "utf-8"
-}
+// NumPy byte strings are native text only if they decode in this locale.
+// Python bytes have a trailing NUL, and R names stop at the first NUL.
+cetype_t bytes_encoding(const char* data) {
+  // Avoid allocating a Python string for ASCII array elements.
+  const char* p = data;
+  while (*p && static_cast<unsigned char>(*p) < 0x80)
+    ++p;
+  if (!*p)
+    return CE_NATIVE;
 
-PyObject* as_python_str(const std::string& str);
-
-std::string as_std_string(PyObject* str) {
-
-  // NumPy str_ inherits from str and bytes_ inherits from bytes.
-  PyObjectPtr pStr;
-  if (PyUnicode_Check(str)) {
-    str = PyUnicode_AsBytes(str);
-    if (str == NULL)
-      throw PythonException(py_fetch_error());
-    pStr.assign(str);
-  }
-
-  char* buffer;
-  Py_ssize_t length;
-  int res = PyBytes_AsStringAndSize(str, &buffer, &length);
-  if (res == -1)
-    throw PythonException(py_fetch_error());
-
-  return std::string(buffer, length);
-}
-
-// NumPy byte strings can contain arbitrary bytes. Only mark them as text
-// when Python can decode them as UTF-8.
-cetype_t bytes_encoding(const char* bytes) {
-  // Avoid allocating a Python string for each ASCII array element.
-  while (*bytes && static_cast<unsigned char>(*bytes) < 0x80)
-    ++bytes;
-  if (!*bytes)
-    return CE_UTF8;
-
-  PyObjectPtr decoded(PyUnicode_FromString(bytes));
+  PyObjectPtr decoded(PyUnicode_DecodeLocale(data, "strict"));
   if (!decoded.is_null())
-    return CE_UTF8;
+    return CE_NATIVE;
   if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))
     throw PythonException(py_fetch_error());
   PyErr_Clear();
   return CE_BYTES;
 }
 
-SEXP as_r_string(PyObject* x) {
-  std::string str = as_std_string(x);
-  if (str.size() > INT_MAX)
-    stop("R character strings are limited to 2^31-1 bytes");
-  // An embedded NUL error from R would bypass C++ destructors.
-  if (str.find('\0') != std::string::npos)
-    throw Rcpp::embedded_nul_in_string();
-  cetype_t ce = PyUnicode_Check(x) ? CE_UTF8 : bytes_encoding(str.c_str());
-  return Rf_mkCharLenCE(str.c_str(), static_cast<int>(str.size()), ce);
+// Borrow the input bytes or keep the UTF-8 encoding alive while reading it.
+struct PyStringBuffer {
+  PyObjectPtr utf8;
+  char* data;
+  Py_ssize_t size;
+
+  explicit PyStringBuffer(PyObject* str) {
+    if (PyUnicode_Check(str)) {
+      utf8.assign(PyUnicode_AsEncodedString(str, NULL, "ignore"));
+      if (utf8.is_null())
+        throw PythonException(py_fetch_error());
+      str = utf8.get();
+    }
+
+    if (PyBytes_AsStringAndSize(str, &data, &size) == -1)
+      throw PythonException(py_fetch_error());
+  }
+
+  SEXP to_r(cetype_t unicode_encoding, bool truncate_at_nul) const {
+    if (size > INT_MAX)
+      stop("R character strings are limited to 2^31-1 bytes");
+    int len = static_cast<int>(size);
+    // An embedded NUL error from R would bypass C++ destructors.
+    const char* nul = static_cast<const char*>(std::memchr(data, '\0', len));
+    if (nul) {
+      if (!truncate_at_nul)
+        throw Rcpp::embedded_nul_in_string();
+      len = static_cast<int>(nul - data);
+    }
+    cetype_t encoding = utf8.is_null() ? bytes_encoding(data) : unicode_encoding;
+    return Rf_mkCharLenCE(data, len, encoding);
+  }
+};
+
+std::string as_std_string(PyObject* str) {
+  PyStringBuffer buffer(str);
+  return std::string(buffer.data, buffer.size);
+}
+
+SEXP as_r_char(PyObject* str) {
+  return PyStringBuffer(str).to_r(CE_UTF8, /*truncate_at_nul=*/false);
+}
+
+// R names have historically stopped at the first NUL.
+SEXP as_r_name(PyObject* str, cetype_t unicode_encoding) {
+  return PyStringBuffer(str).to_r(unicode_encoding, /*truncate_at_nul=*/true);
 }
 
 PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
@@ -481,18 +493,18 @@ bool is_python_str(PyObject* x) {
   return PyUnicode_Check(x) || is_numpy_str(x);
 }
 
-Rcpp::String as_r_dict_key(PyObject* key) {
-  PyObjectPtr str;
-  if (!is_python_str(key)) {
-    str.assign(PyObject_Str(key));
-    if (str.is_null())
-      throw PythonException(py_fetch_error());
-    key = str;
-  }
-  std::string name = as_std_string(key);
-  cetype_t ce = PyUnicode_Check(key) ? CE_UTF8 : bytes_encoding(name.c_str());
-  // Dictionary names have historically ended at the first NUL.
-  return Rcpp::String(name.c_str(), ce);
+void set_stringified_name(SEXP names, R_xlen_t i, PyObject* key, cetype_t encoding) {
+  PyObjectPtr str(PyObject_Str(key));
+  if (str.is_null())
+    throw PythonException(py_fetch_error());
+  SET_STRING_ELT(names, i, as_r_name(str, encoding));
+}
+
+void set_key_name(SEXP names, R_xlen_t i, PyObject* key) {
+  if (is_python_str(key))
+    SET_STRING_ELT(names, i, as_r_name(key, CE_UTF8));
+  else
+    set_stringified_name(names, i, key, CE_UTF8);
 }
 
 // check whether a PyObject is None
@@ -1165,15 +1177,12 @@ std::string conditionMessage_from_py_exception(PyObject* exc) {
     Rcpp::stop("Failed to format Python Exception; traceback.format_exception_only() raised an Exception");
   }
 
-  // build error text
-  std::ostringstream oss;
-
-  // PyList_GetItem() returns a borrowed reference, no need to decref.
-  for (Py_ssize_t i = 0, n = PyList_Size(formatted); i < n; i++)
-    oss << as_std_string(PyList_GetItem(formatted, i));
-
-  oss << s_error_hint;
-  std::string error = oss.str();
+  std::string error;
+  for (Py_ssize_t i = 0, n = PyList_Size(formatted); i < n; i++) {
+    PyStringBuffer line(PyList_GetItem(formatted, i));
+    error.append(line.data, line.size);
+  }
+  error += s_error_hint;
 
   SEXP max_msg_len_s = PROTECT(Rf_GetOption1(Rf_install("warning.length")));
   std::size_t max_msg_len(Rf_asInteger(max_msg_len_s));
@@ -1455,8 +1464,8 @@ bool is_pandas_na_like(PyObject* x, PyObject* na) {
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
-  SET_STRING_ELT(rArray, i,
-                 is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_string(pyStr));
+  SEXP value = is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_char(pyStr);
+  SET_STRING_ELT(rArray, i, value);
 }
 
 static inline
@@ -1829,7 +1838,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
     // string
     else if (scalarType == STRSXP)
-      return Rf_ScalarString(as_r_string(x));
+      return Rf_ScalarString(as_r_char(x));
 
     else
       return R_NilValue; // keep compiler happy
@@ -1871,7 +1880,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     } else if (scalarType == STRSXP) {
       Rcpp::CharacterVector vec(len);
       for (Py_ssize_t i = 0; i<len; i++)
-        SET_STRING_ELT(vec, i, as_r_string(PyList_GetItem(x, i)));
+        SET_STRING_ELT(vec, i, as_r_char(PyList_GetItem(x, i)));
       return vec;
     } else {
       return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
@@ -1906,7 +1915,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t pos = 0;
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
-      names[idx] = as_r_dict_key(key);
+      set_key_name(names, idx, key);
       list[idx] = py_to_r(value, convert);
       idx++;
     }
@@ -2696,13 +2705,22 @@ void safe_print_value(SEXP value, const char* warn_print_failed) {
     }
 }
 
-// must be called from the main thread, accesses the R api
-// returns length 2 tuple: (<return-value>, None), or (None, <signaled-error>)
+// The caller owns the non-null reference.
 struct PythonCallResult {
   PyObject* value;
   PyObject* exception;
+
+  static PythonCallResult interrupt() {
+    Py_IncRef(PyExc_KeyboardInterrupt);
+    return {NULL, PyExc_KeyboardInterrupt};
+  }
+
+  static PythonCallResult error(const char* message) {
+    return {NULL, PyUnicode_FromString(message)};
+  }
 };
 
+// Accesses the R API. Must run on the main thread.
 PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
   GILScope _gil;
   PyObject* capsule = PyTuple_GetItem(args, 0);
@@ -2715,8 +2733,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
   List rArgs(nargs);
   List rKeywords;
 
-  // Return conversion errors to the Python caller. Unwinding through Python
-  // frames would skip their `except` and `finally` blocks.
+  // Return conversion errors to Python so its except and finally blocks run.
+  // Rcpp::LongjumpException from an R converter must reach END_RCPP.
   try {
 
     for (Py_ssize_t i = 0; i < nargs; i++)
@@ -2737,8 +2755,7 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
         Py_ssize_t i = 0;
 
         while (PyDict_Next(keywords, &pos, &key, &value)) {
-          PyObjectPtr str(PyObject_Str(key));
-          names[i] = as_std_string(str);
+          set_stringified_name(names, i, key, CE_NATIVE);
           rKeywords[i] = py_to_r(value, convert);
           i++;
         }
@@ -2750,8 +2767,10 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
 
   } catch (const PythonException& e) {
     return PythonCallResult{NULL, r_to_py(e.condition, true)};
+  } catch (const Rcpp::internal::InterruptedException&) {
+    return PythonCallResult::interrupt();
   } catch (const std::exception& e) {
-    return PythonCallResult{NULL, PyUnicode_FromString(e.what())};
+    return PythonCallResult::error(e.what());
   }
 
   static SEXP call_r_function_s = []() {
@@ -2763,7 +2782,6 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
 
   RObject call_r_func_call(Rf_lang4(call_r_function_s, rFunction, rArgs, rKeywords));
 
-  // PythonCallResult res = {NULL, NULL};
   PyObject* exception = NULL;
   SEXP err_cnd = NULL;
 
@@ -2796,13 +2814,12 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
     err_cnd = result[1];
     exception = r_to_py(err_cnd, true);
 
-  } catch(const Rcpp::internal::InterruptedException& e) {
-    // should rarely happen, since we also set an R level interrupt handler
-    exception = PyExc_KeyboardInterrupt;
-  } catch(const std::exception& e) {
-    exception = PyUnicode_FromString(e.what());
-  } catch(...) {
-    exception = PyUnicode_FromString("(Unknown exception occurred)");
+  } catch (const Rcpp::internal::InterruptedException&) {
+    return PythonCallResult::interrupt();
+  } catch (const std::exception& e) {
+    return PythonCallResult::error(e.what());
+  } catch (...) {
+    return PythonCallResult::error("(Unknown exception occurred)");
   }
 
   if (exception == NULL) {
@@ -2849,49 +2866,23 @@ extern "C" PyObject* call_r_function(PyObject *self, PyObject* args, PyObject* k
   if (res.value)
     return res.value;
 
-  // Prepare to raise the Exception
-  // The Python API requires that we separately provide the exception type
-  PyObject* exc = res.exception;
-  PyObject* exc_type;
-
-  // If the condition converted to an Exception instance,
-  // Take the type from that. This is the most common path.
-  if (PyExceptionInstance_Check(exc)) {
-    exc_type = (PyObject *)Py_TYPE(exc);
+  // PyErr_SetObject and PyErr_SetNone borrow their arguments.
+  PyObjectPtr exception(res.exception);
+  if (exception.is_null()) {
+    exception.assign(PyUnicode_FromString("(Unknown exception)"));
+    if (exception.is_null())
+      return NULL;
   }
-
-  // Also accept a string for simplicity.
-  else if (PyUnicode_Check(exc)) {
-
-    if (PyUnicode_CompareWithASCIIString(exc, "KeyboardInterrupt") == 0) {
-      exc_type = PyExc_KeyboardInterrupt;
-      Py_DecRef(exc);
-      exc = NULL;
-    } else {
-      exc_type = PyExc_RuntimeError;
-    }
-
-  }
-  // the following two cases should never happen, but catch them just in case
-  // The calling handler returned a BaseException class, (not an instance of an Exception)
-  else if (PyExceptionClass_Check(exc)) {
-    exc_type = exc;
-    exc = NULL;
-  }
-  // Catch-all fallback
-  else {
-    exc_type = PyExc_RuntimeError;
-    if (exc == NULL) {
-      exc = PyUnicode_FromString("(Unknown exception)");
-    }
-  }
-
-  // PyErr_SetObject borrows the callback's exception instance or message.
-  PyErr_SetObject(exc_type, exc);
-  if (exc != NULL)
-    Py_DecRef(exc);
-
-  // Tell Python we raised an exception
+  PyObject* exc = exception.get();
+  if (PyExceptionInstance_Check(exc))
+    PyErr_SetObject((PyObject*) Py_TYPE(exc), exc);
+  else if (PyExceptionClass_Check(exc))
+    PyErr_SetNone(exc);
+  else if (PyUnicode_Check(exc) &&
+           PyUnicode_CompareWithASCIIString(exc, "KeyboardInterrupt") == 0)
+    PyErr_SetNone(PyExc_KeyboardInterrupt);
+  else
+    PyErr_SetObject(PyExc_RuntimeError, exc);
   return NULL;
 }
 
@@ -3509,21 +3500,21 @@ bool py_compare_impl(PyObjectRef a, PyObjectRef b, const std::string& op) {
     return res == 1;
 }
 
+// as.character() needs the stored string even for a callable str subclass
+// or one that overrides __str__().
+// [[Rcpp::export]]
+SEXP py_str_value(PyObjectRef x) {
+  GILScope _gil;
+  return Rf_ScalarString(as_r_char(x));
+}
+
 // [[Rcpp::export]]
 CharacterVector py_str_impl(PyObjectRef x) {
   GILScope _gil;
-  if (!is_python_str(x)) {
-
-    PyObjectPtr str(PyObject_Str(x));
-    if (str.is_null())
-      throw PythonException(py_fetch_error());
-
-    return Rf_ScalarString(as_r_string(str));
-
-  }
-
-  return Rf_ScalarString(as_r_string(x));
-
+  PyObjectPtr str(PyObject_Str(x));
+  if (str.is_null())
+    throw PythonException(py_fetch_error());
+  return Rf_ScalarString(as_r_char(str));
 }
 
 
@@ -3541,7 +3532,7 @@ SEXP py_repr(PyObjectRef object) {
   if (repr.is_null())
     throw PythonException(py_fetch_error());
 
-  return Rf_ScalarString(as_r_string(repr));
+  return Rf_ScalarString(as_r_char(repr));
 }
 
 
@@ -3568,22 +3559,21 @@ bool py_numpy_available_impl() {
 
 
 // [[Rcpp::export]]
-std::vector<std::string> py_list_attributes_impl(PyObjectRef x) {
+CharacterVector py_list_attributes_impl(PyObjectRef x) {
   GILScope _gil;
   PyObject* x_ = x.get(); // ensure python initialized, module proxy resolved
-  std::vector<std::string> attributes;
   PyObjectPtr attrs(PyObject_Dir(x_));
   if (attrs.is_null())
     throw PythonException(py_fetch_error());
 
   Py_ssize_t len = PyList_Size(attrs);
-  for (Py_ssize_t index = 0; index<len; index++) {
-    PyObject* item = PyList_GetItem(attrs, index);
-    attributes.push_back(as_std_string(item));
-    if (PyBytes_Check(item) && bytes_encoding(attributes.back().c_str()) == CE_BYTES)
-      stop("Python attribute names must be valid UTF-8");
+  CharacterVector attributes(len);
+  for (Py_ssize_t i = 0; i < len; ++i) {
+    SEXP name = as_r_name(PyList_GetItem(attrs, i), CE_UTF8);
+    if (Rf_getCharCE(name) == CE_BYTES)
+      stop("Python attribute names must be text");
+    SET_STRING_ELT(attributes, i, name);
   }
-
   return attributes;
 }
 
@@ -3752,7 +3742,7 @@ PyObjectRef py_del_item(PyObjectRef x, RObject key) {
 // [[Rcpp::export]]
 IntegerVector py_get_attr_types(
     PyObjectRef x,
-    const std::vector<std::string>& attrs,
+    CharacterVector attrs,
     bool resolve_properties = false)
 {
   GILScope _gil;
@@ -3766,15 +3756,15 @@ IntegerVector py_get_attr_types(
   PyErrorScopeGuard _g;
   PyObjectPtr type( PyObject_GetAttrString(x_, "__class__") );
 
-  std::size_t n = attrs.size();
+  R_xlen_t n = attrs.size();
   IntegerVector types = no_init(n);
-  for (std::size_t i = 0; i < n; i++) {
-    const std::string& name = attrs[i];
+  for (R_xlen_t i = 0; i < n; i++) {
+    const char* name = CHAR(STRING_ELT(attrs, i));
 
     // check if this is a property; if so, avoid resolving it unless
     // requested as this could imply running arbitrary Python code
     if (!resolve_properties) {
-      PyObjectPtr attr(PyObject_GetAttrString(type, name.c_str()));
+      PyObjectPtr attr(PyObject_GetAttrString(type, name));
       if (attr.is_null())
         PyErr_Clear();
       else if (PyObject_TypeCheck(attr, PyProperty_Type)) {
@@ -3783,7 +3773,7 @@ IntegerVector py_get_attr_types(
       }
     }
 
-    PyObjectPtr attr(PyObject_GetAttrString(x_, name.c_str()));
+    PyObjectPtr attr(PyObject_GetAttrString(x_, name));
 
     if(attr.is_null()) {
       PyErr_Clear();
@@ -3949,18 +3939,19 @@ int py_dict_length(PyObjectRef dict) {
 namespace {
 
 PyObject* py_dict_get_keys_impl(PyObject* dict) {
-
-  PyObject* keys = PyDict_Keys(dict);
-
-  if (keys == NULL) {
-    PyErr_Clear();
-    keys = PyObject_CallMethod(dict, "keys", NULL);
-    if (keys == NULL)
+  PyObject* keys;
+  if (PyDict_Check(dict)) {
+    keys = PyDict_Keys(dict);
+  } else {
+    // A mapping proxy can return an arbitrary iterable from keys().
+    PyObjectPtr iterable(PyObject_CallMethod(dict, "keys", NULL));
+    if (iterable.is_null())
       throw PythonException(py_fetch_error());
+    keys = PySequence_List(iterable);
   }
-
+  if (keys == NULL)
+    throw PythonException(py_fetch_error());
   return keys;
-
 }
 
 } // end anonymous namespace
@@ -3975,30 +3966,12 @@ PyObjectRef py_dict_get_keys(PyObjectRef dict) {
 // [[Rcpp::export]]
 CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
   GILScope _gil;
-
-  // get the dictionary keys
-  PyObjectPtr py_keys(py_dict_get_keys_impl(dict));
-
-  // iterate over keys and convert to string
-  std::vector<Rcpp::String> keys;
-
-  PyObjectPtr it(PyObject_GetIter(py_keys));
-  if (it.is_null())
-    throw PythonException(py_fetch_error());
-
-  for (PyObject* item = PyIter_Next(it);
-       item != NULL;
-       item = PyIter_Next(it))
-  {
-    PyObjectPtr scope(item);
-    keys.push_back(as_r_dict_key(item));
-  }
-
-  if (PyErr_Occurred())
-    throw PythonException(py_fetch_error());
-
-  return CharacterVector(keys.begin(), keys.end());
-
+  PyObjectPtr keys(py_dict_get_keys_impl(dict));
+  Py_ssize_t len = PyList_Size(keys);
+  CharacterVector names(len);
+  for (Py_ssize_t i = 0; i < len; ++i)
+    set_key_name(names, i, PyList_GetItem(keys, i));
+  return names;
 }
 
 

@@ -141,6 +141,17 @@ mapping = {BadKey(): 1}
   expect_identical(py_eval("1 + 1"), 2L)
 })
 
+test_that("names() preserves native NumPy bytes and Unicode dictionary keys", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  native <- enc2native("\u00e9")
+  d <- py_dict(list(np$bytes_(charToRaw(native)), "u\u00e9"), list(1L, 2L))
+  keys <- names(d)
+  expect_setequal(keys, c(native, "u\u00e9"))
+  expect_identical(Encoding(keys[keys == native]), "unknown")
+  expect_identical(Encoding(keys[keys == "u\u00e9"]), "UTF-8")
+})
+
 test_that("py_to_r(dict) converts recursively, #1221", {
   skip_if_no_python()
   skip_if_no_numpy()

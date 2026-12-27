@@ -624,7 +624,13 @@ eng_python_synchronize_before <- function(options) {
 eng_python_synchronize_after <- function() {}
 
 eng_python_wrap <- function(outputs, options) {
-  knitr::engine_output(options, out = outputs)
+  if (package_version(getNamespaceVersion("knitr")) < "1.53")
+    return(knitr::engine_output(options, out = outputs))
+
+  # knitr 1.53's engine_output() attaches chunk options even when sew()
+  # drops every result. Give empty output a type before adding the attribute.
+  output <- unlist(knitr::sew(outputs, options)) %||% character()
+  structure(output, chunk_opts = options)
 }
 
 eng_python_validate_options <- function(options) {

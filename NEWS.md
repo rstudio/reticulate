@@ -1,5 +1,12 @@
 # reticulate (development version)
 
+- Python chunks with no visible output no longer fail with
+  `attempt to set an attribute on NULL` in knitr 1.53.
+
+- `py_to_r()` now uses a compact R sequence for pandas Series names and
+  DataFrame column names when the index is a contiguous `RangeIndex` and
+  its labels fit in R integers. This avoids formatting each label in Python.
+
 - `py_to_r()` now converts Python lists and NumPy object arrays of dates to
   `Date` vectors and datetimes with a common time zone to `POSIXct` vectors.
   Missing values become `NA`. This also applies to pandas object columns.
@@ -30,13 +37,27 @@
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.
 
-- `py_to_r()` now converts NumPy bytes scalars (`numpy.bytes_`) to strings
-  without crashing R. Strings that aren't valid UTF-8 retain their bytes
-  with `Encoding()` set to `"bytes"`. `r_to_py()` converts strings with this
-  encoding to Python `bytes` (@greglum, #1973).
+- `py_to_r()` avoids an intermediate copy when converting Python strings,
+  lists of strings, dictionary keys, and NumPy string arrays to R.
+  `py_list_attributes()` now fills the R character vector directly.
+
+- `py_to_r()` now reads NumPy `bytes_` scalars in the native encoding,
+  fixing a crash when converting them on their own or in lists and object
+  arrays. Values that are invalid in that encoding keep their original
+  bytes with `Encoding()` set to `"bytes"`. `r_to_py()` converts strings with
+  this encoding to Python `bytes` (@greglum, #1973).
 
 - `py_to_r()` marks non-ASCII Python text keys as UTF-8 in R so that
   dictionary names survive a round trip in non-UTF-8 locales.
+
+- `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
+  of `str` that define their own `__str__()` method. For string subclasses,
+  `as.character()` still returns the underlying value.
+
+- R callbacks with `convert = FALSE` now propagate Python errors raised
+  while converting keyword names. Previously, these errors could crash R.
+  With `convert = TRUE`, Python can now catch errors caused by embedded NULs
+  in string arguments.
 
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.

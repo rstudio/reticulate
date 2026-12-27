@@ -2,6 +2,18 @@
 
 ## reticulate (development version)
 
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now reads Arrow-backed pandas strings directly from Arrow buffers,
+  avoiding an intermediate array of Python strings. It also avoids
+  copying references for Python-backed pandas strings and aligned,
+  column-major NumPy object arrays containing only strings and missing
+  values. Both paths support the default `str` dtype in pandas 3.
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts nullable pandas integer, floating-point, and Boolean
+  columns in bulk using `to_numpy()` and `isna()`. It allocates the R
+  vector once, even when large integers require doubles.
+
 - Automatic conversion of Python function results now skips a temporary
   R wrapper for values such as scalars, lists, and NumPy arrays. This
   speeds up short calls and lets Python release large results without

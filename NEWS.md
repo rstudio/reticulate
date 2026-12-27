@@ -32,7 +32,8 @@
 
 - `py_to_r()` now converts NumPy bytes scalars (`numpy.bytes_`) to strings
   without crashing R. Strings that aren't valid UTF-8 retain their bytes
-  with `Encoding()` set to `"bytes"` (@greglum, #1973).
+  with `Encoding()` set to `"bytes"`. `r_to_py()` converts strings with this
+  encoding to Python `bytes` (@greglum, #1973).
 
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.

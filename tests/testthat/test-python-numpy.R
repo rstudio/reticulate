@@ -93,6 +93,29 @@ class Dir:
   expect_error(py_list_attributes(x), "valid UTF-8")
 })
 
+test_that("NumPy bytes pass through R callbacks without skipping Python cleanup", {
+  skip_if_no_numpy()
+  call_r <- py_run_string("
+def call_r(echo):
+    import numpy as np
+    x = np.bytes_(b'\\xff')
+    events = []
+    try:
+        events.append(echo(x) == b'\\xff')
+        events.append(echo(np.array([x]))[0] == b'\\xff')
+        events.append(echo({x: 1}) == {b'\\xff': 1})
+        echo(np.bytes_(b'a\\x00b'))
+    except RuntimeError as exc:
+        events.append(str(exc))
+    finally:
+        events.append('finally')
+    return events
+", local = TRUE)$call_r
+
+  expect_identical(call_r(identity),
+                   list(TRUE, TRUE, TRUE, "Embedded NUL in string.", "finally"))
+})
+
 
 test_that("np_array creates arrays of the expected type", {
   skip_if_no_numpy()

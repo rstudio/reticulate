@@ -388,6 +388,9 @@ PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
     return Py_None;
   }
 
+  if (Rf_getCharCE(strSEXP) == CE_BYTES)
+    return PyBytes_FromStringAndSize(CHAR(strSEXP), Rf_length(strSEXP));
+
   return PyUnicode_FromString(Rf_translateCharUTF8(strSEXP));
 }
 
@@ -2591,9 +2594,11 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
       CharacterVector names = x.attr("names");
       SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
-        const char* name = Rf_translateChar(STRING_ELT(namesSEXP, i));
+        PyObjectPtr name(as_python_str(STRING_ELT(namesSEXP, i)));
+        if (name.is_null())
+          throw PythonException(py_fetch_error());
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
-        if (PyDict_SetItemString(dict, name, item))
+        if (PyDict_SetItem(dict, name, item))
           throw PythonException(py_fetch_error());
       }
 
@@ -2711,9 +2716,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
   List rArgs(nargs);
   List rKeywords;
 
-  // A Python error raised while converting the arguments is returned to the
-  // Python caller. Throwing it as a C++ exception would unwind through the
-  // calling Python frames without running their `except` and `finally` blocks.
+  // Return conversion errors to the Python caller. Unwinding through Python
+  // frames would skip their `except` and `finally` blocks.
   try {
 
     for (Py_ssize_t i = 0; i < nargs; i++)
@@ -2747,6 +2751,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
 
   } catch (const PythonException& e) {
     return PythonCallResult{NULL, r_to_py(e.condition, true)};
+  } catch (const std::exception& e) {
+    return PythonCallResult{NULL, PyUnicode_FromString(e.what())};
   }
 
   static SEXP call_r_function_s = []() {
@@ -2881,8 +2887,10 @@ extern "C" PyObject* call_r_function(PyObject *self, PyObject* args, PyObject* k
     }
   }
 
-  // Raise the exception
+  // PyErr_SetObject borrows the callback's exception instance or message.
   PyErr_SetObject(exc_type, exc);
+  if (exc != NULL)
+    Py_DecRef(exc);
 
   // Tell Python we raised an exception
   return NULL;

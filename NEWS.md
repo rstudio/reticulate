@@ -37,6 +37,23 @@
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.
 
+- `py_to_r()` avoids an intermediate copy when converting Python strings,
+  lists of strings, dictionary keys, and NumPy string arrays to R.
+  `py_list_attributes()` now fills the R character vector directly.
+
+- `py_to_r()` now reads NumPy `bytes_` scalars in the native encoding,
+  fixing a crash when converting them on their own or in lists and object
+  arrays.
+
+- `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
+  of `str` that define their own `__str__()` method. For string subclasses,
+  `as.character()` still returns the underlying value.
+
+- R callbacks with `convert = FALSE` now propagate Python errors raised
+  while converting keyword names. Previously, these errors could crash R.
+  With `convert = TRUE`, Python can now catch errors caused by embedded NULs
+  in string arguments.
+
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 

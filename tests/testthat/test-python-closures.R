@@ -39,4 +39,44 @@ test_that("R callbacks receive positional and keyword arguments with either conv
   }
 })
 
+test_that("R callbacks propagate errors converting keyword names and release the traceback", {
+  skip_if_no_python()
+  invoke <- py_run_string("
+def invoke(f, error=ValueError):
+    import weakref
+    class Key(str):
+        def __str__(self):
+            raise error('keyword conversion failed')
+    key = Key('x')
+    try:
+        f(**{key: 1})
+    except ValueError as exc:
+        return str(exc), weakref.ref(key)
+    except KeyboardInterrupt:
+        return 'interrupted'
+", local = TRUE)$invoke
+  callback <- r_to_py(function(...) NULL, convert = FALSE)
+  result <- invoke(callback)
+  expect_identical(result[[1L]], "keyword conversion failed")
+
+  py_clear_last_error()
+  gc()
+  import("gc")$collect()
+  expect_null(result[[2L]]())
+
+  expect_identical(invoke(callback, import_builtins()$KeyboardInterrupt), "interrupted")
+})
+
+test_that("Python can catch embedded NULs in R callback arguments", {
+  skip_if_no_numpy()
+  invoke <- py_run_string("
+def invoke(f):
+    import numpy as np
+    try:
+        f(np.bytes_(b'a\\x00b'))
+    except RuntimeError as exc:
+        return str(exc)
+", local = TRUE)$invoke
+  expect_match(invoke(function(x) x), "Embedded NUL")
+})
 

@@ -1,5 +1,13 @@
 context("objects")
 
+test_that("py_list_attributes() marks non-ASCII names as UTF-8", {
+  skip_if_no_python()
+  obj <- py_eval("type('Example', (), {'__dir__': lambda self: ['caf\\u00e9']})()")
+  attrs <- py_list_attributes(obj)
+  expect_identical(attrs, "caf\u00e9")
+  expect_identical(Encoding(attrs), "UTF-8")
+})
+
 test_that("the length of a Python object can be computed", {
   skip_if_no_python()
 

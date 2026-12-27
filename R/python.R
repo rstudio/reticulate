@@ -183,7 +183,7 @@ as.raw.python.builtin.bytes <- function(x) {
 as.character.python.builtin.str <-
 function(x, nul = stop("Embedded NUL in string."), ...) {
   if (missing(nul))
-    return(py_str_impl(x))
+    return(py_str_value(x))
 
   local_conversion_scope(x, TRUE)
   py_nul_str <- import("builtins", convert = FALSE)$chr(0L)
@@ -581,9 +581,8 @@ as.environment.python.builtin.object <- function(x) {
   # check for dictionary
   if (inherits(x, "python.builtin.dict")) {
 
-    names <- py_dict_get_keys_as_str(x)
+    names <- py_dict_get_keys_as_str(x, mark_utf8 = TRUE)
     names <- names[substr(names, 1, 1) != '_']
-    Encoding(names) <- "UTF-8"
     types <- rep_len(0L, length(names))
 
   } else {
@@ -1030,9 +1029,7 @@ py_none <- function() {
 #' @return Character vector of attributes
 #' @export
 py_list_attributes <- function(x) {
-  attrs <- py_list_attributes_impl(x)
-  Encoding(attrs) <- "UTF-8"
-  attrs
+  py_list_attributes_impl(x)
 }
 
 

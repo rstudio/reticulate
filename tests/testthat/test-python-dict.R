@@ -164,13 +164,15 @@ test_that("r_to_py() releases dictionary values on a byte-marked name", {
   expect_identical(refs(x), before)
 })
 
-test_that("r_to_py() distinguishes names with identical bytes in different encodings", {
+test_that("r_to_py() respects R's encoding of dictionary keys", {
   skip_if_no_python()
   withr::local_locale(c(LC_CTYPE = "C"))
-  keys <- rep("\u00e9", 2L)
-  Encoding(keys) <- c("UTF-8", "latin1")
-  x <- setNames(list(1L, 2L), keys)
-  expect_identical(py_to_r(r_to_py(x)), x)
+  # R reads Latin-1 byte 0x80 as a euro sign on builds with CP1252.
+  keys <- c("\u00e9", "\u00e9", rawToChar(as.raw(0x80)))
+  Encoding(keys) <- c("UTF-8", "latin1", "latin1")
+  values <- list(1L, 2L, 3L)
+  x <- r_to_py(setNames(values, keys))
+  expect_identical(py_to_r(x), setNames(values, enc2utf8(keys)))
 })
 
 test_that("r_to_py() rejects undecodable names instead of escaping them", {

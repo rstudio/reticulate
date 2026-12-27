@@ -410,6 +410,29 @@ PyObject* as_python_str(const std::string& str) {
   return PyUnicode_FromString(str.c_str());
 }
 
+const char* as_python_dict_key(SEXP key) {
+  cetype_t encoding = Rf_getCharCE(key);
+  if (encoding == CE_BYTES)
+    stop("Cannot convert an R list name with \"bytes\" encoding to a Python dictionary key.");
+
+  const char* name = Rf_translateCharUTF8(key);
+  if (name == CHAR(key))
+    return name;
+
+  // R escapes undecodable bytes as e.g. "<e9>", also a possible literal
+  // key. Compare with a translation that drops those bytes. Count characters
+  // because R's two APIs can map Latin-1 punctuation to different code points.
+  auto nchars = [](const char* s) {
+    size_t n = 0;
+    for (; *s; ++s)
+      n += (*s & 0xc0) != 0x80; // count UTF-8 leading bytes
+    return n;
+  };
+  if (nchars(name) != nchars(Rf_reEnc(CHAR(key), encoding, CE_UTF8, 0)))
+    stop("Cannot convert an R list name to UTF-8 without changing it.");
+  return name;
+}
+
 // The NumPy type used for conversion to R, or -1 for unsupported types.
 int narrow_array_typenum(int typenum) {
 
@@ -2608,16 +2631,7 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
       CharacterVector names = x.attr("names");
       SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
-        SEXP key = STRING_ELT(namesSEXP, i);
-        cetype_t encoding = Rf_getCharCE(key);
-        if (encoding == CE_BYTES)
-          stop("Cannot convert an R list name with \"bytes\" encoding to a Python dictionary key.");
-        const char* name = Rf_translateCharUTF8(key);
-        // R may escape undecodable bytes as e.g. "<e9>", which can also be
-        // a literal key. Require translated names to round-trip exactly.
-        if (name != CHAR(key) &&
-            std::strcmp(CHAR(key), Rf_reEnc(name, CE_UTF8, encoding, 0)) != 0)
-          stop("Cannot convert an R list name to UTF-8 without changing it.");
+        const char* name = as_python_dict_key(STRING_ELT(namesSEXP, i));
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());

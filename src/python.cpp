@@ -17,6 +17,7 @@ using namespace Rcpp;
 #include "pending_py_calls_notifier.h"
 
 #include <climits>
+#include <clocale>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -337,6 +338,12 @@ cetype_t bytes_encoding(const char* data) {
   if (!*p)
     return CE_NATIVE;
 
+  // R treats the C locale as ASCII even on systems where the C library
+  // accepts high bytes. Otherwise 0xff and the text "<ff>" can alias.
+  const char* ctype = std::setlocale(LC_CTYPE, NULL);
+  if (std::strcmp(ctype, "C") == 0 || std::strcmp(ctype, "POSIX") == 0)
+    return CE_BYTES;
+
   PyObjectPtr decoded(PyUnicode_DecodeLocale(data, "strict"));
   if (!decoded.is_null())
     return CE_NATIVE;
@@ -400,10 +407,12 @@ PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
     return Py_None;
   }
 
-  if (Rf_getCharCE(strSEXP) == CE_BYTES)
-    return PyBytes_FromStringAndSize(CHAR(strSEXP), Rf_length(strSEXP));
-
-  return PyUnicode_FromString(Rf_translateCharUTF8(strSEXP));
+  PyObject* result = Rf_getCharCE(strSEXP) == CE_BYTES
+    ? PyBytes_FromStringAndSize(CHAR(strSEXP), Rf_length(strSEXP))
+    : PyUnicode_FromString(Rf_translateCharUTF8(strSEXP));
+  if (result == NULL)
+    throw PythonException(py_fetch_error());
+  return result;
 }
 
 PyObject* as_python_str(const std::string& str) {
@@ -2430,6 +2439,7 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
   // check for error
   if (array == NULL)
     throw PythonException(py_fetch_error());
+  PyObjectPtr result(array);
 
   // if this is a character vector we need to convert and set the elements,
   // otherwise the memory is shared with the underlying R vector
@@ -2457,8 +2467,7 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
     }
   }
 
-  // return it
-  return array;
+  return result.detach();
 
 }
 
@@ -2603,8 +2612,6 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
       SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
         PyObjectPtr name(as_python_str(STRING_ELT(namesSEXP, i)));
-        if (name.is_null())
-          throw PythonException(py_fetch_error());
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItem(dict, name, item))
           throw PythonException(py_fetch_error());
@@ -3336,6 +3343,10 @@ void py_initialize(const std::string& python,
 
   } else {
 
+    // Python can reset LC_CTYPE from the environment during startup.
+    // Keep it in sync with the encoding R selected via Sys.setlocale().
+    std::string ctype = std::setlocale(LC_CTYPE, NULL);
+
     // set program name
     s_python = to_wstring(python);
     Py_SetProgramName(const_cast<wchar_t*>(s_python.c_str()));
@@ -3350,6 +3361,7 @@ void py_initialize(const std::string& python,
     // initialize python
     Py_InitializeEx(0); // 0 means "do not install signal handlers"
     s_was_python_initialized_by_reticulate = true;
+    std::setlocale(LC_CTYPE, ctype.c_str());
 
 #ifndef _WIN32
     // Python ignores SIGPIPE by default to avoid the process being

@@ -66,6 +66,20 @@ test_that("NumPy bytes scalars preserve bytes outside the native encoding", {
   expect_identical(names(d), c("a", value))
 })
 
+test_that("NumPy bytes use R's locale when Python initializes", {
+  skip_if_no_numpy()
+  result <- in_fresh_r({
+    Sys.setlocale("LC_CTYPE", "C")
+    np <- reticulate::import("numpy", convert = FALSE)
+    key <- np$bytes_(as.raw(c(0xc3, 0xa9)))
+    d <- reticulate::py_dict(list(key, "<c3><a9>"), list(1L, 2L))
+    x <- reticulate::py_to_r(d)
+    equal <- reticulate::py_eval("lambda a, b: a == b")
+    list(Encoding(names(x)), equal(d, reticulate::r_to_py(x)))
+  }, python = py_exe())
+  expect_identical(result, list(c("bytes", "unknown"), TRUE))
+})
+
 test_that("invalid attribute names in dir() raise errors", {
   skip_if_no_numpy()
   skip_if_not(l10n_info()[["UTF-8"]])

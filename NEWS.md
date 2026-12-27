@@ -54,6 +54,10 @@
   error if a Python keyword name cannot be represented in R's native
   encoding, since escaping the name could change which argument is passed.
 
+- `formals()` now keeps byte strings and containers in Python function
+  defaults as Python objects. This lets you call a function even if an
+  unused default contains invalid UTF-8.
+
 - `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.

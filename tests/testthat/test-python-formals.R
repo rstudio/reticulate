@@ -37,6 +37,18 @@ test_that("Python signatures convert properly", {
 
 })
 
+test_that("inspecting Python defaults does not decode NumPy byte strings", {
+  skip_if_no_numpy()
+  code <- "lambda x=__import__('numpy').bytes_(bytes([233])): x"
+  f <- py_eval(code, convert = FALSE)
+  expect_identical(py_to_r(f(42L)), 42L)
+  expect_identical(as.raw(f()), as.raw(0xe9))
+
+  g <- py_eval("lambda x: lambda y=[x]: y")(f())
+  expect_identical(g(42L), 42L)
+  expect_error(g(), "Invalid UTF-8")
+})
+
 test_that("Errors from e.g. builtins are not propagated", {
 
   skip_if(py_version() < "3.3")

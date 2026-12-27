@@ -2315,8 +2315,14 @@ SEXP py_get_formals(PyObjectRef callable)
     if (param_default.is_null())
       throw PythonException(py_fetch_error());
 
-    if (param_default.get() != inspect_Parameter_empty)
-      arg_default = py_to_r(param_default, true); // needs protection before next potential R allocation
+    if (param_default.get() != inspect_Parameter_empty) {
+      // Python supplies omitted arguments. Show simple scalars in formals()
+      // without decoding byte strings or traversing containers.
+      PyObject* value = param_default.get();
+      bool scalar = py_is_none(value) ||
+        (!PyBytes_Check(value) && r_scalar_type(value) != NILSXP);
+      arg_default = py_to_r(value, scalar);
+    }
 
     GrowList(r_args, name_sym, arg_default); // protects arg_default
   }

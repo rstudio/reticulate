@@ -218,8 +218,7 @@ conda_create <- function(envname = NULL,
   # resolve environment name
   envname <- condaenv_resolve(envname)
 
-  # resolve packages argument
-  if (!any(grepl("^python", packages))) {
+  if (!any(grepl("(^|::)python($|[[:space:]<>=!~]|\\[)", packages))) {
 
     python_package <- if (is.null(python_version))
       "python"

@@ -1,5 +1,8 @@
 # reticulate (development version)
 
+- `conda_create()` now respects `python_version` when installing packages
+  such as `python-dateutil` (@greglum).
+
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
   avoids copying references for Python-backed pandas strings and aligned,

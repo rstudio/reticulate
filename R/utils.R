@@ -274,7 +274,7 @@ local_conversion_scope <- function(object, value, envir = parent.frame()) {
 
 
 
-py_compile_eval <- function(code, compile_mode = "single", capture = TRUE) {
+py_compile_eval <- function(code, compile_mode = "single", capture = py_capture_output) {
 
   builtins <- import_builtins(convert = TRUE)
   sys <- import("sys", convert = TRUE)
@@ -302,8 +302,8 @@ py_compile_eval <- function(code, compile_mode = "single", capture = TRUE) {
   # compile and eval the code -- use 'single' to auto-print statements
   # as they are evaluated, or 'exec' to avoid auto-print
   compiled <- builtins$compile(code, '<string>', compile_mode)
-  if (capture) {
-    output <- py_capture_output(builtins$eval(compiled, globals, locals))
+  if (!isFALSE(capture)) {
+    output <- capture(builtins$eval(compiled, globals, locals))
   } else {
     builtins$eval(compiled, globals, locals)
     output <- NULL

@@ -1602,18 +1602,6 @@ SEXP py_to_r(PyObject* x, bool convert) {
   return py_to_r_dispatch(py_to_r_cpp(x, true));
 }
 
-// Consume a new reference under the GIL. Protect the R value while releasing
-// the Python result, so S3 methods see only the wrapper's reference.
-RObject py_to_r(PyObjectPtr&& x, bool convert) {
-  if (!convert)
-    return py_ref(x.detach(), false);
-
-  bool simple = !PyCallable_Check(x) && !PyExceptionInstance_Check(x);
-  RObject result = py_to_r_cpp(x, true, simple);
-  Py_DecRef(x.detach());
-  return py_to_r_dispatch(result);
-}
-
 // R's tzone can be missing or just a display name. Compare pytz and
 // zoneinfo identifiers when available, otherwise compare the tzinfo objects.
 // An offset can't identify a zone and utcoffset(None) needn't be supported.
@@ -3847,9 +3835,21 @@ RObject py_call_impl(PyObjectRef x, List args = R_NilValue,
 
 // [[Rcpp::export(rng = false)]]
 RObject py_call_as_r(PyObjectRef x, List args, List keywords) {
-  GILScope _gil;
-  bool convert = x.convert();
-  return py_to_r(PyObjectPtr(py_call(x, args, keywords, convert)), convert);
+  RObject result;
+  {
+    GILScope _gil;
+    bool convert = x.convert();
+    PyObjectPtr res(py_call(x, args, keywords, convert));
+    if (!convert)
+      return py_ref(res.detach(), false);
+
+    // Callables and exceptions keep their wrappers even for scalar subclasses.
+    bool simple = !PyCallable_Check(res) && !PyExceptionInstance_Check(res);
+    result = py_to_r_cpp(res, true, simple);
+  }
+  // Drop the call's reference and release the GIL before an R method can
+  // modify the result or wait for a Python worker.
+  return py_to_r_dispatch(result);
 }
 
 // [[Rcpp::export]]

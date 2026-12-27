@@ -198,11 +198,11 @@ pandas_index_names <- function(index) {
 #' @export
 py_to_r.pandas.core.series.Series <- function(x) {
   local_conversion_scope(x, FALSE)
-  # Convert nullable strings in bulk with either Python or Arrow storage.
-  values <- if (as_r_value(x$dtype$name) == "string")
-    py_to_r(x$to_numpy())
-  else
-    py_convert_pandas_series(x)
+  values <- py_convert_pandas_series(x)
+  # Dispatch here so R can attach the index to a fresh result without
+  # copying it, e.g. for ArrowStringArray.
+  if (is_py_object(values))
+    values <- py_to_r(values)
   names(values) <- pandas_index_names(py_to_r(x$index))
   values
 }
@@ -273,12 +273,13 @@ py_to_r.pandas.arrays.NumpyExtensionArray <- function(x) {
 }
 
 #' @export
-py_to_r.pandas.core.arrays.string_arrow.ArrowStringArray <-
-  py_to_r.pandas.arrays.NumpyExtensionArray
+py_to_r.pandas.core.arrays.string_arrow.ArrowStringArray <- function(x) {
+  py_convert_arrow_strings(x)
+}
 
 #' @export
 py_to_r.pandas.arrays.ArrowStringArray <-
-  py_to_r.pandas.arrays.NumpyExtensionArray
+  py_to_r.pandas.core.arrays.string_arrow.ArrowStringArray
 
 #' @export
 py_to_r.pandas._libs.missing.NAType <- function(x) {

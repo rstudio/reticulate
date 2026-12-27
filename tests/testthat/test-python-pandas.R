@@ -1,16 +1,19 @@
 context("pandas")
 
-test_that("pandas factor conversion allocates one R integer buffer", {
+test_that("pandas factors and promoted integers allocate one R buffer each", {
   skip_if_no_pandas()
   skip_if_not(capabilities("profmem"))
   pd <- import("pandas", convert = FALSE)
   n <- 100000L
-  x <- pd$DataFrame(dict(x = pd$Categorical(rep(c("a", "b"), n / 2L))))
+  labels <- rep(c("a", "b"), n / 2L)
+  ids <- rep(c(1, 2^31), n / 2L)
+  x <- pd$DataFrame(dict(x = pd$Categorical(labels),
+                         id = pd$Series(ids, dtype = "Int64")))
   invisible(py_to_r(x))
 
   path <- tempfile()
   on.exit(unlink(path), add = TRUE)
-  # Only record allocations large enough to hold the integer codes.
+  # Count buffers large enough to hold a full integer column.
   # Smaller conversion overhead varies across R versions.
   Rprofmem(path, threshold = n * 4)
   on.exit(Rprofmem(NULL), add = TRUE)
@@ -18,8 +21,9 @@ test_that("pandas factor conversion allocates one R integer buffer", {
   Rprofmem(NULL)
   sizes <- suppressWarnings(as.numeric(sub(" .*", "", readLines(path))))
 
-  expect_identical(converted$x, factor(rep(c("a", "b"), n / 2L)))
-  expect_length(sizes[!is.na(sizes)], 1L)
+  expect_identical(converted$x, factor(labels))
+  expect_identical(converted$id, ids)
+  expect_length(sizes[!is.na(sizes)], 2L)
 })
 
 peak_python_allocations <- function(expr) {
@@ -511,10 +515,10 @@ test_that("second-resolution pandas durations need not fit in microseconds", {
   expect_identical(py_to_r(x$to_frame("x"))$x, expected)
 })
 
-skip_if_no_pandas_arrow <- function() {
+skip_if_no_pandas_arrow <- function(min_version = "2.0") {
   skip_if_no_pandas()
   skip_if_not(py_module_available("pyarrow"))
-  skip_if(pandas_version() < "2.0")
+  skip_if(pandas_version() < min_version)
 }
 
 test_that("Arrow conversion requires NumPy at Python initialization", {
@@ -881,11 +885,85 @@ test_that("nullable integers outside R's integer range promote to double", {
   }
 })
 
-test_that("nullable string Series reject embedded NULs", {
+test_that("sliced nullable columns use the mask independently of the values", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  skip_if_not(py_has_attr(pd, "Float64Dtype"))
+  x <- py_run_string("
+import numpy as np
+import pandas as pd
+mask = np.array([True, False, False, False])
+ints = pd.arrays.IntegerArray(np.array([2**31, -1, 2, 0], dtype=np.int64), mask)
+floats = pd.arrays.FloatingArray(np.array([1., np.nan, np.inf, 0.]), mask)
+df = pd.DataFrame({'i': ints, 'f': floats}).iloc[::-1]
+", local = TRUE, convert = FALSE)$df
+  result <- py_to_r(x)
+  expect_identical(result$i, c(0L, 2L, -1L, NA))
+  expect_identical(result$f, c(0, Inf, NaN, NA))
+})
+
+test_that("nullable strings reject embedded NULs", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)
   values <- py_eval("['id\\x00A', 'id\\x00B', None]", convert = FALSE)
-  expect_error(py_to_r(pd$Series(values, dtype = "string")), "Embedded NUL in string")
+  x <- pd$Series(values, dtype = "string")
+  expect_error(py_to_r(x), "Embedded NUL in string")
+  expect_error(py_to_r(x$to_frame("x")), "Embedded NUL in string")
+})
+
+test_that("pandas strings avoid a temporary Python object array", {
+  skip_if_no_pandas()
+  skip_if(pandas_version() < "1.3")
+  pd <- import("pandas", convert = FALSE)
+  n <- 100000L
+  values <- rep(c("east", "west", "north", "south"), n / 4L)
+  types <- c("object", "string[python]",
+             if (py_module_available("pyarrow")) "string[pyarrow]",
+             if (pandas_version() >= "3") "str")
+  for (dtype in types) {
+    x <- pd$Series(values, dtype = dtype)
+    invisible(py_to_r(x))
+    peak <- peak_python_allocations(result <- py_to_r(x))
+    expect_identical(as.vector(result), values)
+    expect_lt(peak, n * .Machine$sizeof.pointer)
+  }
+})
+
+test_that("Arrow string chunks preserve slice offsets, empty strings and nulls", {
+  skip_if_no_pandas_arrow("1.3")
+  x <- py_run_string("
+import pandas as pd
+part = pd.Series(['skip', 'a', None, '', '\\u03bb'], dtype='string[pyarrow]')
+s = pd.concat([part.iloc[1:4], part.iloc[2:]], ignore_index=True)
+", local = TRUE, convert = FALSE)$s
+  expected <- c("a", NA, "", NA, "", "\u03bb")
+  expect_identical(py_to_r(x$array), array(expected))
+  expect_identical(py_to_r(x), setNames(array(expected), 0:5))
+  expect_identical(py_to_r(x$to_frame("x"))$x, expected)
+})
+
+test_that("custom Arrow type formatting leaves pandas strings intact", {
+  skip_if_no_pandas_arrow("2.2")
+  pd <- import("pandas", convert = FALSE)
+  x <- pd$Series(c("a", "bb"), dtype = "string[pyarrow]")
+  cls <- class(x$array$`__arrow_array__`()$type)[[1L]]
+  registerS3method("py_str", cls, function(object, ...) "string",
+                   asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_str.", cls),
+             envir = environment(py_str)$.__S3MethodsTable__.))
+
+  expect_identical(py_to_r(x$to_frame("x"))$x, c("a", "bb"))
+})
+
+test_that("dictionary-encoded pandas strings preserve nulls", {
+  skip_if_no_pandas_arrow("2.2")
+  pd <- import("pandas", convert = FALSE)
+  pa <- import("pyarrow", convert = FALSE)
+  values <- pa$array(list("a", NULL, "a", "b"), type = pa$large_string())
+  x <- pd$Series(pd$arrays$ArrowStringArray(values$dictionary_encode()))
+  expected <- c("a", NA, "a", "b")
+  expect_identical(py_to_r(x), setNames(array(expected), 0:3))
+  expect_identical(py_to_r(x$to_frame("x"))$x, expected)
 })
 
 test_that("NA in string columns don't prevent simplification", {

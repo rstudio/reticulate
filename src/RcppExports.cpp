@@ -660,6 +660,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// py_convert_arrow_strings
+SEXP py_convert_arrow_strings(PyObjectRef x);
+RcppExport SEXP _reticulate_py_convert_arrow_strings(SEXP xSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
+    rcpp_result_gen = Rcpp::wrap(py_convert_arrow_strings(x));
+    return rcpp_result_gen;
+END_RCPP
+}
 // py_convert_pandas_series
 SEXP py_convert_pandas_series(PyObjectRef series_);
 RcppExport SEXP _reticulate_py_convert_pandas_series(SEXP series_SEXP) {
@@ -918,6 +929,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_run_string_impl", (DL_FUNC) &_reticulate_py_run_string_impl, 3},
     {"_reticulate_py_run_file_impl", (DL_FUNC) &_reticulate_py_run_file_impl, 3},
     {"_reticulate_py_eval_impl", (DL_FUNC) &_reticulate_py_eval_impl, 2},
+    {"_reticulate_py_convert_arrow_strings", (DL_FUNC) &_reticulate_py_convert_arrow_strings, 1},
     {"_reticulate_py_convert_pandas_series", (DL_FUNC) &_reticulate_py_convert_pandas_series, 1},
     {"_reticulate_py_convert_pandas_df", (DL_FUNC) &_reticulate_py_convert_pandas_df, 1},
     {"_reticulate_numpy_datetime64", (DL_FUNC) &_reticulate_numpy_datetime64, 3},

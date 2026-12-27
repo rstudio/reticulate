@@ -405,3 +405,35 @@
       success: true
       exit_code: 0
 
+# py_require() warns if a virtual env has the wrong Python version
+
+    Code
+      session(">=3,<4")
+    Output
+      > library(reticulate)
+      > use_virtualenv("***", required = TRUE)
+      > py_require(character(), python_version = ">=3,<4", action = "set")
+      > config <- py_config()
+      >
+      ------- session end -------
+      success: true
+      exit_code: 0
+
+---
+
+    Code
+      session(">=3,>=4")
+    Output
+      > library(reticulate)
+      > use_virtualenv("***", required = TRUE)
+      > py_require(character(), python_version = ">=3,>=4", action = "set")
+      > config <- py_config()
+      Warning message:
+      The Python version requirement declared via `py_require()` is not satisfied by the selected Python environment: (***)
+        required: >=3,>=4
+        selected: <version>
+      >
+      ------- session end -------
+      success: true
+      exit_code: 0
+

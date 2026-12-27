@@ -323,10 +323,37 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
 #'  It returns `NULL` if it is unable to perform the check.
 #'  Returns `FALSE` if required packages are missing, but also issues warnings
 #'  containing more details about the missing packages.
+#'  Also warns (without changing the return value) if the Python version does not satisfy `py_require()`.
 check_virtualenv_required_packages <- function(config) {
 
-  # TODO: also check py_require()$python_version.
   # TODO: also warn if py_require() is called after reticulate has initialize Python.
+
+  required <- py_require()$python_version
+  # skip constraints the checkers can't compare, like "3.14.0rc1" or "~=3.12"
+  comparable <- grep("^([<>]=?|[!=]=)?\\s*[0-9]+(\\.[0-9]+)*(\\.\\*)?$", required, value = TRUE)
+  version <- if (
+    is.character(config$version_string) &&
+      length(config$version_string) == 1L &&
+      !is.na(config$version_string)
+  ) {
+    sub("^([0-9]+(\\.[0-9]+)*).*$", "\\1", config$version_string)
+  } else {
+    ""
+  }
+  if (length(comparable) && grepl("^[0-9]+(\\.[0-9]+)*$", version)) {
+    for (check in as_version_constraint_checkers(comparable)) {
+      if (!isTRUE(check(version))) {
+        warning_or_startup_message(
+          "The Python version requirement declared via `py_require()` is not",
+          " satisfied by the selected Python environment: (", config$python, ")\n",
+          "  required: ", paste0(required, collapse = ","), "\n",
+          "  selected: ", version,
+          call. = FALSE
+        )
+        break
+      }
+    }
+  }
 
   # we don't install uv if it's not yet installed
   uv <- uv_binary(bootstrap_install = FALSE)

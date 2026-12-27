@@ -50,6 +50,10 @@
   for a Latin-1 byte string or `as.raw(x)` for the original bytes
   (@greglum, #1973).
 
+- Dictionary keys now use UTF-8 in both directions. R callbacks report an
+  error if a Python keyword name cannot be represented in R's native
+  encoding, since escaping the name could change which argument is passed.
+
 - `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.

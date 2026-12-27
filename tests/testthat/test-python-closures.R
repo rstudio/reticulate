@@ -39,6 +39,16 @@ test_that("R callbacks receive positional and keyword arguments with either conv
   }
 })
 
+test_that("R callbacks reject keyword names that R cannot represent", {
+  skip_if_no_python()
+  invoke <- py_eval("lambda f: f(**{chr(0x1f40d): 1, '<U+0001F40D>': 2})")
+  withr::local_locale(c(LC_CTYPE = "C"))
+  for (convert in c(TRUE, FALSE)) {
+    callback <- r_to_py(function(...) NULL, convert = convert)
+    expect_error(invoke(callback), "keyword.*native encoding")
+  }
+})
+
 test_that("R callbacks propagate errors converting keyword names and release the traceback", {
   skip_if_no_python()
   invoke <- py_run_string("

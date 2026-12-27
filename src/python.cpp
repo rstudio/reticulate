@@ -366,7 +366,7 @@ struct PyStringBuffer {
          "`as.raw(x)` for the original bytes.");
   }
 
-  SEXP to_r(cetype_t unicode_encoding, bool truncate_at_nul) const {
+  SEXP to_r(bool truncate_at_nul) const {
     if (size > INT_MAX)
       stop("R character strings are limited to 2^31-1 bytes");
     int len = static_cast<int>(size);
@@ -377,11 +377,9 @@ struct PyStringBuffer {
         throw Rcpp::embedded_nul_in_string();
       len = static_cast<int>(nul - data);
     }
-    if (utf8.is_null()) {
+    if (utf8.is_null())
       check_utf8();
-      return Rf_mkCharLenCE(data, len, CE_UTF8);
-    }
-    return Rf_mkCharLenCE(data, len, unicode_encoding);
+    return Rf_mkCharLenCE(data, len, CE_UTF8);
   }
 };
 
@@ -391,12 +389,12 @@ std::string as_std_string(PyObject* str) {
 }
 
 SEXP as_r_char(PyObject* str) {
-  return PyStringBuffer(str).to_r(CE_UTF8, /*truncate_at_nul=*/false);
+  return PyStringBuffer(str).to_r(/*truncate_at_nul=*/false);
 }
 
 // R names have historically stopped at the first NUL.
-SEXP as_r_name(PyObject* str, cetype_t unicode_encoding) {
-  return PyStringBuffer(str).to_r(unicode_encoding, /*truncate_at_nul=*/true);
+SEXP as_r_name(PyObject* str) {
+  return PyStringBuffer(str).to_r(/*truncate_at_nul=*/true);
 }
 
 PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
@@ -495,18 +493,18 @@ bool is_python_str(PyObject* x) {
   return PyUnicode_Check(x) || is_numpy_str(x);
 }
 
-void set_stringified_name(SEXP names, R_xlen_t i, PyObject* key, cetype_t encoding) {
+void set_stringified_name(SEXP names, R_xlen_t i, PyObject* key) {
   PyObjectPtr str(PyObject_Str(key));
   if (str.is_null())
     throw PythonException(py_fetch_error());
-  SET_STRING_ELT(names, i, as_r_name(str, encoding));
+  SET_STRING_ELT(names, i, as_r_name(str));
 }
 
-void set_key_name(SEXP names, R_xlen_t i, PyObject* key, cetype_t encoding) {
+void set_key_name(SEXP names, R_xlen_t i, PyObject* key) {
   if (is_python_str(key))
-    SET_STRING_ELT(names, i, as_r_name(key, encoding));
+    SET_STRING_ELT(names, i, as_r_name(key));
   else
-    set_stringified_name(names, i, key, encoding);
+    set_stringified_name(names, i, key);
 }
 
 // check whether a PyObject is None
@@ -1917,7 +1915,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t pos = 0;
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
-      set_key_name(names, idx, key, CE_NATIVE);
+      set_key_name(names, idx, key);
       list[idx] = py_to_r(value, convert);
       idx++;
     }
@@ -2605,12 +2603,9 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
       SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
         SEXP key = STRING_ELT(namesSEXP, i);
-        cetype_t encoding = Rf_getCharCE(key);
-        if (encoding == CE_BYTES)
+        if (Rf_getCharCE(key) == CE_BYTES)
           stop("Cannot convert an R list name with \"bytes\" encoding to a Python dictionary key.");
-        // PyDict_SetItemString expects UTF-8. Keep explicitly marked keys
-        // intact even if the native encoding cannot represent them.
-        const char* name = encoding == CE_UTF8 ? CHAR(key) : Rf_translateChar(key);
+        const char* name = Rf_translateCharUTF8(key);
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());
@@ -2761,7 +2756,7 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
         Py_ssize_t i = 0;
 
         while (PyDict_Next(keywords, &pos, &key, &value)) {
-          set_stringified_name(names, i, key, CE_NATIVE);
+          set_stringified_name(names, i, key);
           rKeywords[i] = py_to_r(value, convert);
           i++;
         }
@@ -3575,7 +3570,7 @@ CharacterVector py_list_attributes_impl(PyObjectRef x) {
   Py_ssize_t len = PyList_Size(attrs);
   CharacterVector attributes(len);
   for (Py_ssize_t i = 0; i < len; ++i)
-    SET_STRING_ELT(attributes, i, as_r_name(PyList_GetItem(attrs, i), CE_UTF8));
+    SET_STRING_ELT(attributes, i, as_r_name(PyList_GetItem(attrs, i)));
   return attributes;
 }
 
@@ -3966,14 +3961,13 @@ PyObjectRef py_dict_get_keys(PyObjectRef dict) {
 }
 
 // [[Rcpp::export]]
-CharacterVector py_dict_get_keys_as_str(PyObjectRef dict, bool mark_utf8 = false) {
+CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
   GILScope _gil;
   PyObjectPtr keys(py_dict_get_keys_impl(dict));
   Py_ssize_t len = PyList_Size(keys);
   CharacterVector names(len);
-  cetype_t encoding = mark_utf8 ? CE_UTF8 : CE_NATIVE;
   for (Py_ssize_t i = 0; i < len; ++i)
-    set_key_name(names, i, PyList_GetItem(keys, i), encoding);
+    set_key_name(names, i, PyList_GetItem(keys, i));
   return names;
 }
 

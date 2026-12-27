@@ -834,12 +834,32 @@ test_that("can cast from pandas nullable types", {
     expect_equal(py_to_r(p_df$x$dtype$name), el$name)
     r_df <- py_to_r(p_df)
 
-    expect_equal(
-      r_df$x,
-      unlist(lapply(el$data, function(x) if (is.null(x)) NA else x))
-    )
+    expected <- unlist(lapply(el$data, function(x) if (is.null(x)) NA else x))
+    expect_equal(r_df$x, expected)
+    if (el$name == "string")
+      expected <- array(expected)
+    expect_equal(py_to_r(p_df$x), setNames(expected, 0:2))
   }
 
+})
+
+test_that("nullable integers outside R's integer range promote to double", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  for (dtype in c("Int32", "Int64", "UInt32", "UInt64")) {
+    value <- if (dtype == "Int32") -2^31 else 2^31
+    expected <- c(1, NA, value, 2, NA)
+    x <- pd$Series(list(1L, NULL, value, 2L, NULL), dtype = dtype)
+    expect_identical(py_to_r(x), setNames(expected, 0:4))
+    expect_identical(py_to_r(x$to_frame("x"))$x, expected)
+  }
+})
+
+test_that("nullable string Series reject embedded NULs", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  values <- py_eval("['id\\x00A', 'id\\x00B', None]", convert = FALSE)
+  expect_error(py_to_r(pd$Series(values, dtype = "string")), "Embedded NUL in string")
 })
 
 test_that("NA in string columns don't prevent simplification", {

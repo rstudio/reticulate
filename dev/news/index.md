@@ -31,6 +31,17 @@
   [\#1967](https://github.com/rstudio/reticulate/issues/1967)).
 
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts a pandas `Series` with a nullable data type, such as
+  `Int64` or `boolean`. Nullable integer Series and data frame columns
+  now convert to doubles if any value falls outside R’s non-missing
+  integer range ([@greglum](https://github.com/greglum),
+  [\#1968](https://github.com/rstudio/reticulate/issues/1968)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now reports an error when converting NumPy strings with embedded NULs
+  to R character arrays. Previously, it truncated them at the first NUL.
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now copies numeric NumPy arrays directly into R, avoiding a temporary
   array when the memory layout or data type needs to change.
 

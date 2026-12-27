@@ -238,6 +238,26 @@ LIBPYTHON_EXTERN PyObject* (*PyObject_CallFunctionObjArgs)(PyObject *callable,
 
 LIBPYTHON_EXTERN Py_ssize_t (*PyObject_Size)(PyObject*);
 
+// CPython's buffer protocol (Include/pybuffer.h).
+struct Py_buffer {
+  void* buf;
+  PyObject* obj;
+  Py_ssize_t len;
+  Py_ssize_t itemsize;
+  int readonly;
+  int ndim;
+  char* format;
+  Py_ssize_t* shape;
+  Py_ssize_t* strides;
+  Py_ssize_t* suboffsets;
+  void* internal;
+};
+
+#define PyBUF_SIMPLE 0
+#define PyBUF_STRIDES (0x0010 | 0x0008)
+LIBPYTHON_EXTERN int (*PyObject_GetBuffer)(PyObject*, Py_buffer*, int);
+LIBPYTHON_EXTERN void (*PyBuffer_Release)(Py_buffer*);
+
 LIBPYTHON_EXTERN PyObject* (*PyObject_GetAttrString)(PyObject*, const char *);
 LIBPYTHON_EXTERN int (*PyObject_HasAttrString)(PyObject*, const char *);
 LIBPYTHON_EXTERN int (*PyObject_SetAttrString)(PyObject*, const char *, PyObject*);
@@ -325,6 +345,7 @@ LIBPYTHON_EXTERN PyObject* (*PyDict_Copy)(PyObject *mp);
 
 LIBPYTHON_EXTERN PyObject* (*PyLong_FromLong)(long);
 LIBPYTHON_EXTERN long (*PyLong_AsLong)(PyObject *);
+LIBPYTHON_EXTERN Py_ssize_t (*PyLong_AsSsize_t)(PyObject *);
 LIBPYTHON_EXTERN long (*PyLong_AsLongAndOverflow)(PyObject *, int *);
 LIBPYTHON_EXTERN double (*PyLong_AsDouble)(PyObject *);
 LIBPYTHON_EXTERN PyObject* (*PySlice_New)(PyObject *start, PyObject *stop, PyObject *step);

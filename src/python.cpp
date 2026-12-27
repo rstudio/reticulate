@@ -1741,6 +1741,39 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   return result;
 }
 
+static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
+  PyObjectPtr na(get_pandas_na());
+  npy_intp len = PyArray_SIZE(array);
+  PyObjectPtr snapshot;
+  auto copy = [&]() {
+    // PyArray_CastToType steals the descriptor and always makes a copy.
+    snapshot.assign(PyArray_CastToType(array, PyArray_DescrFromType(NPY_OBJECT),
+                                      NPY_ARRAY_FARRAY));
+    if (snapshot.is_null())
+      throw PythonException(py_fetch_error());
+    return static_cast<PyObject**>(PyArray_DATA((PyArrayObject*)snapshot.get()));
+  };
+
+  // Borrow aligned, column-major data while reading strings. Other layouts
+  // need a copy in R's order, which can also serve as the snapshot below.
+  bool can_borrow = (PyArray_FLAGS(array) & NPY_ARRAY_FARRAY_RO) == NPY_ARRAY_FARRAY_RO;
+  PyObject** items = can_borrow ? static_cast<PyObject**>(PyArray_DATA(array)) : copy();
+  for (npy_intp i = 0; i < len; ++i) {
+    if (is_python_str(items[i]) || is_pandas_na_like(items[i], na))
+      continue;
+
+    // A custom py_to_r() method can mutate the remaining elements.
+    if (snapshot.is_null())
+      items = copy();
+    return py_to_r_objects(len, [items](R_xlen_t j) { return items[j]; }, dims);
+  }
+
+  CharacterVector result = Rf_allocArray(STRSXP, dims);
+  for (npy_intp i = 0; i < len; ++i)
+    set_string_element(result, i, items[i], na);
+  return result;
+}
+
 
 // [[Rcpp::export]]
 SEXP py_to_r_cpp(SEXP x) {
@@ -1933,6 +1966,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
 
     switch (typenum) {
+    case NPY_OBJECT:
+      return numpy_objects_to_r(array, dimsVector);
     case NPY_DATETIME:
       return numpy_temporal_to_r(x, dimsVector);
     case NPY_BOOL:
@@ -1955,18 +1990,12 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
 
     // The remaining conversions need a Fortran-order source array.
-    // Both conversion functions steal the descriptor.
+    // PyArray_FromAny steals the descriptor.
     npy_intp len = PyArray_SIZE(array);
     PyArray_Descr* descr = PyArray_DescrFromType(typenum);
-    if (typenum == NPY_OBJECT) {
-      // Custom py_to_r() methods can mutate the source array while its
-      // elements are being converted. Keep a snapshot of the object refs.
-      array = (PyArrayObject*) PyArray_CastToType(array, descr, NPY_ARRAY_FARRAY);
-    } else {
-      array = (PyArrayObject*) PyArray_FromAny(
-        (PyObject*) array, descr, 0, 0,
-        NPY_ARRAY_FARRAY_RO | NPY_ARRAY_FORCECAST, NULL);
-    }
+    array = (PyArrayObject*) PyArray_FromAny(
+      (PyObject*) array, descr, 0, 0,
+      NPY_ARRAY_FARRAY_RO | NPY_ARRAY_FORCECAST, NULL);
     if (array == NULL)
       throw PythonException(py_fetch_error());
 
@@ -2020,35 +2049,6 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           set_string_element(rArray, i, pyStr, na);
         }
         break;
-      }
-
-      case NPY_OBJECT: {
-
-        // get python objects
-        PyObject** pData = (PyObject**)PyArray_DATA(array);
-
-        // check for all strings
-        PyObjectPtr na(get_pandas_na());
-        bool allStrings = true;
-        for (npy_intp i=0; i<len; i++) {
-          auto el = pData[i];
-          if (!is_python_str(el) && !is_pandas_na_like(el, na)) {
-            allStrings = false;
-            break;
-          }
-        }
-
-        // return a character vector if it's all strings
-        if (allStrings) {
-          rArray = Rf_allocArray(STRSXP, dimsVector);
-          RObject protectArray(rArray);
-          for (npy_intp i = 0; i < len; i++)
-            set_string_element(rArray, i, pData[i], na);
-          break;
-        }
-
-        return py_to_r_objects(len, [pData](R_xlen_t i) { return pData[i]; },
-                               dimsVector);
       }
 
     case NPY_VOID: {
@@ -4160,81 +4160,218 @@ SEXP py_eval_impl(const std::string& code, bool convert = true) {
   return py_to_r(res, convert);
 }
 
-template <int RTYPE>
-RObject pandas_nullable_collect_values (PyObject* series) {
-  size_t size;
-  {
-    PyObjectPtr _size(PyObject_GetAttrString(series, "size"));
-    if (_size.is_null()) {
-      throw PythonException(py_fetch_error());
-    }
-    size = PyLong_AsLong(_size);
-  }
-
-  PyObjectPtr iter(PyObject_GetIter(series));
-  if (iter.is_null()) {
+static PyObject* get_attr(PyObject* object, const char* name) {
+  PyObject* attr = PyObject_GetAttrString(object, name);
+  if (attr == NULL)
     throw PythonException(py_fetch_error());
-  }
+  return attr;
+}
 
-  PyObjectPtr na(get_pandas_na());
-  Vector<RTYPE> output(size, Rcpp::traits::get_na<RTYPE>());
-  RObject promoted;
-  for(size_t i=0; i<size; i++) {
-    PyObjectPtr item(PyIter_Next(iter));
+class PyBuffer {
+protected:
+  Py_buffer view = {};
 
-    if (item.is_null()) {
+public:
+  explicit PyBuffer(PyObject* x, int flags = PyBUF_SIMPLE) {
+    // Arrow uses None for an absent validity bitmap.
+    if (x != Py_None && PyObject_GetBuffer(x, &view, flags) < 0)
       throw PythonException(py_fetch_error());
-    }
-
-    if (item.get() == na.get())
-      continue;
-
-    if (RTYPE == INTSXP) {
-      // pandas marks missing integers separately, so INT_MIN is a valid value.
-      double value = PyFloat_AsDouble(item);
-      if (value == -1.0 && PyErr_Occurred())
-        throw PythonException(py_fetch_error());
-      if (promoted.isNULL() && (value <= INT_MIN || value > INT_MAX))
-        promoted = Rf_coerceVector(output, REALSXP);
-      if (promoted.isNULL())
-        INTEGER(output)[i] = static_cast<int>(value);
-      else
-        REAL(promoted)[i] = value;
-    } else {
-      output[i] = Rcpp::as<Vector<RTYPE>>(py_to_r(item, true))[0];
-    }
   }
 
-  if (!promoted.isNULL())
-    return promoted;
+  PyBuffer(const PyBuffer&) = delete;
+  PyBuffer& operator=(const PyBuffer&) = delete;
+  ~PyBuffer() { PyBuffer_Release(&view); }
+
+  const char* data() const { return static_cast<const char*>(view.buf); }
+  Py_ssize_t bytes() const { return view.len; }
+};
+
+// Series.to_numpy(copy=False) can return a strided view of the original data.
+template <typename T>
+class PandasBuffer : private PyBuffer {
+public:
+  explicit PandasBuffer(PyObject* array) : PyBuffer(array, PyBUF_STRIDES) {
+    if (view.ndim != 1 || view.itemsize != sizeof(T))
+      stop("Unexpected buffer for pandas nullable array");
+  }
+
+  Py_ssize_t size() const { return view.shape[0]; }
+
+  T operator[](Py_ssize_t i) const {
+    // NumPy views need not be aligned.
+    T value;
+    memcpy(&value, data() + i * view.strides[0], sizeof(T));
+    return value;
+  }
+};
+
+template <int RTYPE, typename T>
+RObject pandas_nullable_copy(const PandasBuffer<T>& data,
+                            const PandasBuffer<npy_bool>& mask) {
+  Vector<RTYPE> output = no_init(data.size());
+  for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
+    if (mask[i])
+      output[i] = Rcpp::traits::get_na<RTYPE>();
+    else if (RTYPE == LGLSXP)
+      output[i] = data[i] != 0;
+    else
+      output[i] = data[i];
+  }
   return output;
 }
 
-#define NULLABLE_INTEGERS                                      \
-"Int8",                                                        \
-"Int16",                                                       \
-"Int32",                                                       \
-"Int64",                                                       \
-"UInt8",                                                       \
-"UInt16",                                                      \
-"UInt32",                                                      \
-"UInt64"
+template <typename T, int RTYPE = INTSXP>
+RObject pandas_nullable_values(PyObject* values, PyObject* missing) {
+  PandasBuffer<T> data(values);
+  PandasBuffer<npy_bool> mask(missing);
+  if (data.size() != mask.size())
+    stop("Nullable values and mask differ in length");
 
-
-SEXPTYPE nullable_typename_to_sexptype (const std::string& name) {
-  const static std::set<std::string> nullable_integers({NULLABLE_INTEGERS});
-
-  if (nullable_integers.find(name) != nullable_integers.end()) {
-    return INTSXP;
-  } else if (name == "Float32" || name == "Float64") {
-    return REALSXP;
-  } else if (name == "string") {
-    return STRSXP;
-  } else if (name == "boolean") {
-    return LGLSXP;
+  // Choose the result type before allocating it. R reserves INT_MIN for NA.
+  // to_numpy() filled missing entries with zero, which is always in range.
+  if (RTYPE == INTSXP && sizeof(T) >= sizeof(int)) {
+    for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
+      double value = data[i];
+      if (value <= INT_MIN || value > INT_MAX)
+        return pandas_nullable_copy<REALSXP>(data, mask);
+    }
   }
+  return pandas_nullable_copy<RTYPE>(data, mask);
+}
 
-  Rcpp::stop("Can't cast column with type name: " + name);
+// String Series retain the one-dimensional shape of the NumPy conversion.
+static CharacterVector pandas_string_array(PyObject* values) {
+  Py_ssize_t n = PyObject_Size(values);
+  if (n < 0)
+    throw PythonException(py_fetch_error());
+  if (n > INT_MAX)
+    stop("String array dimension exceeds R's integer limit");
+  return Rf_allocArray(STRSXP, IntegerVector::create(static_cast<int>(n)));
+}
+
+// Python-backed strings already live in an object array. Iterate it without
+// taking the snapshot needed for arbitrary objects and their S3 callbacks.
+static SEXP pandas_python_strings(PyObject* series) {
+  PyObjectPtr strings(PyObject_CallMethod(series, "to_numpy", NULL));
+  if (strings.is_null())
+    throw PythonException(py_fetch_error());
+  PyObjectPtr iter(PyObject_GetIter(strings));
+  if (iter.is_null())
+    throw PythonException(py_fetch_error());
+
+  PyObjectPtr na(get_pandas_na());
+  CharacterVector output = pandas_string_array(strings);
+  for (int i = 0, n = output.size(); i < n; ++i) {
+    PyObjectPtr item(PyIter_Next(iter));
+    if (item.is_null())
+      throw PythonException(py_fetch_error());
+    set_string_element(output, i, item, na);
+  }
+  return output;
+}
+
+// Arrow string arrays have a validity bitmap, a table of byte offsets, and
+// UTF-8 data. A slice shares all three buffers with the original array.
+template <typename Offset>
+void copy_arrow_strings(SEXP output, Py_ssize_t dest, PyObject* chunk, Py_ssize_t n) {
+  PyObjectPtr offset(get_attr(chunk, "offset"));
+  Py_ssize_t start = PyLong_AsSsize_t(offset);
+  if (start == -1 && PyErr_Occurred())
+    throw PythonException(py_fetch_error());
+  PyObjectPtr buffers(PyObject_CallMethod(chunk, "buffers", NULL));
+  if (buffers.is_null())
+    throw PythonException(py_fetch_error());
+  if (!PyList_Check(buffers) || PyList_Size(buffers) != 3)
+    stop("Expected three Arrow string buffers");
+
+  PyBuffer valid(PyList_GetItem(buffers, 0));
+  PyBuffer offsets(PyList_GetItem(buffers, 1));
+  PyBuffer text(PyList_GetItem(buffers, 2));
+  Py_ssize_t count = offsets.bytes() / sizeof(Offset);
+  if (start < 0 || start >= count - n ||
+      (valid.data() && (start + n - 1) / 8 >= valid.bytes()))
+    stop("Arrow string buffers are too short");
+
+  auto at = [&](Py_ssize_t i) {
+    Offset value;
+    memcpy(&value, offsets.data() + i * sizeof(Offset), sizeof(Offset));
+    return value;
+  };
+  Offset begin = at(start);
+  for (Py_ssize_t j = 0; j < n; ++j) {
+    Py_ssize_t i = start + j;
+    Offset end = at(i + 1);
+    if (begin < 0 || end < begin || end > text.bytes())
+      stop("Invalid Arrow string offsets");
+    if (valid.data() && !(valid.data()[i / 8] & (1 << (i % 8)))) {
+      SET_STRING_ELT(output, dest + j, NA_STRING);
+    } else if (end == begin) {
+      SET_STRING_ELT(output, dest + j, R_BlankString);
+    } else {
+      if (end - begin > INT_MAX)
+        stop("R character strings are limited to 2^31-1 bytes");
+      const char* s = text.data() + begin;
+      if (std::memchr(s, '\0', end - begin))
+        throw Rcpp::embedded_nul_in_string();
+      int len = static_cast<int>(end - begin);
+      SET_STRING_ELT(output, dest + j, Rf_mkCharLenCE(s, len, CE_UTF8));
+    }
+    begin = end;
+  }
+}
+
+// [[Rcpp::export]]
+SEXP py_convert_arrow_strings(PyObjectRef x) {
+  GILScope _gil;
+  PyObjectPtr arrow(PyObject_CallMethod(x, "__arrow_array__", NULL));
+  if (arrow.is_null())
+    throw PythonException(py_fetch_error());
+
+  // The Arrow type determines the offset width. R's py_str() methods can
+  // customize its display independently of the underlying storage.
+  PyObjectPtr type(get_attr(arrow, "type"));
+  auto is_type = [&](const char* name) {
+    PyObjectPtr same(PyObject_CallMethod(type, "equals", "s", name));
+    if (same.is_null())
+      throw PythonException(py_fetch_error());
+    return same.get() == Py_True;
+  };
+
+  bool large = is_type("large_string");
+  PyObjectPtr decoded;
+  if (!large && !is_type("string")) {
+    // pandas 2.x also accepts dictionary-encoded strings.
+    decoded.assign(PyObject_CallMethod(arrow, "cast", "s", "large_string"));
+    if (decoded.is_null())
+      throw PythonException(py_fetch_error());
+    large = true;
+  }
+  PyObject* array = decoded.is_null() ? arrow.get() : decoded.get();
+  PyObjectPtr iter(PyObject_CallMethod(array, "iterchunks", NULL));
+  if (iter.is_null())
+    throw PythonException(py_fetch_error());
+
+  CharacterVector output = pandas_string_array(array);
+  Py_ssize_t size = output.size();
+  Py_ssize_t dest = 0;
+  while (dest < size) {
+    PyObjectPtr chunk(PyIter_Next(iter));
+    if (chunk.is_null())
+      throw PythonException(py_fetch_error());
+    Py_ssize_t n = PyObject_Size(chunk);
+    if (n < 0)
+      throw PythonException(py_fetch_error());
+    if (!n)
+      continue;
+    if (n > size - dest)
+      stop("Arrow string chunk exceeds array length");
+    if (large)
+      copy_arrow_strings<int64_t>(output, dest, chunk, n);
+    else
+      copy_arrow_strings<int32_t>(output, dest, chunk, n);
+    dest += n;
+  }
+  return output;
 }
 
 // Native datetimes need only their labels. For object arrays, checking S3
@@ -4272,31 +4409,31 @@ bool pandas_can_format_categories(PyObject* values) {
   return Rf_asLogical(eval_call(can_format, classes));
 }
 
+// Leave final S3 dispatch to the Series or DataFrame converter.
 // [[Rcpp::export]]
 SEXP py_convert_pandas_series(PyObjectRef series_) {
   GILScope _gil;
   PyObject* series = series_.get();
 
-  auto get_attr = [](PyObject* object, const char* name) {
-    PyObject* attr = PyObject_GetAttrString(object, name);
-    if (attr == NULL)
-      throw PythonException(py_fetch_error());
-    return attr;
-  };
-
   PyObjectPtr dtype(get_attr(series, "dtype"));
   const auto name = as_std_string(PyObjectPtr(get_attr(dtype, "name")));
   const auto kind = as_std_string(PyObjectPtr(get_attr(dtype, "kind")));
 
-  const static std::set<std::string> nullable_dtypes({
-    NULLABLE_INTEGERS,
-    "boolean",
-    "Float32",
-    "Float64",
-    "string"
-  });
-
-  RObject R_obj;
+  using NullableConverter = RObject (*)(PyObject*, PyObject*);
+  static const std::map<std::string, NullableConverter> nullable_dtypes = {
+    {"Int8", pandas_nullable_values<int8_t>},
+    {"Int16", pandas_nullable_values<int16_t>},
+    {"Int32", pandas_nullable_values<int32_t>},
+    {"Int64", pandas_nullable_values<int64_t>},
+    {"UInt8", pandas_nullable_values<uint8_t>},
+    {"UInt16", pandas_nullable_values<uint16_t>},
+    {"UInt32", pandas_nullable_values<uint32_t>},
+    {"UInt64", pandas_nullable_values<uint64_t>},
+    {"Float32", pandas_nullable_values<float, REALSXP>},
+    {"Float64", pandas_nullable_values<double, REALSXP>},
+    {"boolean", pandas_nullable_values<npy_bool, LGLSXP>}
+  };
+  auto nullable = nullable_dtypes.find(name);
 
   // special treatment for pd.Categorical
   if (name == "category") {
@@ -4341,7 +4478,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     else
       factor.attr("class") = "factor";
 
-    R_obj = factor;
+    return factor;
 
   // Datetimes ("M") and timedeltas ("m") share the .dt accessor with periods.
   } else if (kind == "M" || kind == "m") {
@@ -4356,7 +4493,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     if (is_sparse) {
       // Keep sparse columns as Python arrays.
       PyObjectPtr values(get_attr(series, "values"));
-      return py_to_r(values, true);
+      return py_to_r_cpp(values, true);
     }
 
     if (py_has_attr(dtype, "pyarrow_dtype")) {
@@ -4414,27 +4551,30 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     }
     if (array.is_null())
       throw PythonException(py_fetch_error());
-    return py_to_r(array, true);
+    return py_to_r_cpp(array, true);
 
-  // Data types starting with Capitalized case are used as the nullable datatypes in
-  // Pandas. They use pd.NA to represent missing values and we preserve them in the R
-  // arrays.
-  } else if (nullable_dtypes.find(name) != nullable_dtypes.end()) {
+  } else if (nullable != nullable_dtypes.end()) {
+    // Request the native NumPy dtype and fill missing values with zero.
+    // The separate mask distinguishes missing entries from real zeros and NaNs.
+    PyObjectPtr type(get_attr(dtype, "type"));
+    PyObjectPtr values(PyObject_CallMethod(series, "to_numpy", "OOi",
+                                           type.get(), Py_False, 0));
+    if (values.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr array(get_attr(series, "array"));
+    PyObjectPtr missing(PyObject_CallMethod(array, "isna", NULL));
+    if (missing.is_null())
+      throw PythonException(py_fetch_error());
+    return nullable->second(values, missing);
 
-    // IIFE pattern
-    R_obj = [&]() {
-      switch (nullable_typename_to_sexptype(name)) {
-      case INTSXP: return pandas_nullable_collect_values<INTSXP>(series);
-      case REALSXP: return pandas_nullable_collect_values<REALSXP>(series);
-      case LGLSXP: return pandas_nullable_collect_values<LGLSXP>(series);
-      case STRSXP: return pandas_nullable_collect_values<STRSXP>(series);
-      }
-      Rcpp::stop("Unsupported data type name: " + name);
-    }();
+  } else if (name == "string") {
+    // Before pandas 1.3 only Python storage was available. Arrow-backed
+    // strings (including "pyarrow_numpy") dispatch on the array below.
+    PyObjectPtr storage(py_get_attr(dtype, "storage"));
+    if (storage.is_null() || as_std_string(storage) == "python")
+      return pandas_python_strings(series);
 
-  // default case
   } else {
-
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));
     if (pandas.is_null())
       throw PythonException(py_fetch_error());
@@ -4464,14 +4604,10 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       }
       return result;
     }
-
-    PyObjectPtr values(get_attr(series, "values"));
-    R_obj = py_to_r(values, true);
-
   }
 
-  return R_obj;
-
+  PyObjectPtr values(get_attr(series, "values"));
+  return py_to_r_cpp(values, true);
 }
 
 // [[Rcpp::export]]
@@ -4501,7 +4637,7 @@ SEXP py_convert_pandas_df(PyObjectRef df) {
 
     // delegate to py_convert_pandas_series
     PyObjectRef series_ref(series.detach(), true);
-    RObject R_obj = py_convert_pandas_series(series_ref);
+    RObject R_obj = py_to_r_dispatch(py_convert_pandas_series(series_ref));
 
     list.push_back(R_obj);
 

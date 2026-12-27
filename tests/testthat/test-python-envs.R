@@ -31,8 +31,11 @@ test_that("conda_create distinguishes Python from packages with a python prefix"
   conda_create("test", "python-dateutil", python_version = "3.10")
   expect_true(all(c(shQuote("python=3.10"), "python-dateutil") %in% captured))
 
-  conda_create("test", "python>=3.11", python_version = "3.10")
-  expect_false(shQuote("python=3.10") %in% captured)
+  for (spec in c("python>=3.11", "PYTHON", " python=3.11 ", " conda-forge::Python=3.11 ")) {
+    conda_create("test", spec, python_version = "3.10")
+    expect_true(maybe_shQuote(spec) %in% captured)
+    expect_false(shQuote("python=3.10") %in% captured)
+  }
 })
 
 test_that("conda utility functions work as expected", {

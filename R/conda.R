@@ -218,15 +218,14 @@ conda_create <- function(envname = NULL,
   # resolve environment name
   envname <- condaenv_resolve(envname)
 
-  if (!any(grepl("(^|::)python($|[[:space:]<>=!~]|\\[)", packages))) {
-
+  if (!any(grepl("(^|::)python($|[[:space:]<>=!~]|\\[)", trimws(packages),
+                 ignore.case = TRUE))) {
     python_package <- if (is.null(python_version))
       "python"
     else
       sprintf("python=%s", python_version)
 
     packages <- c(python_package, packages)
-
   }
 
   # create the environment

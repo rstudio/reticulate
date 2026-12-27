@@ -238,6 +238,17 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// py_str_value
+SEXP py_str_value(PyObjectRef x);
+RcppExport SEXP _reticulate_py_str_value(SEXP xSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
+    rcpp_result_gen = Rcpp::wrap(py_str_value(x));
+    return rcpp_result_gen;
+END_RCPP
+}
 // py_str_impl
 CharacterVector py_str_impl(PyObjectRef x);
 RcppExport SEXP _reticulate_py_str_impl(SEXP xSEXP) {
@@ -292,7 +303,7 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_list_attributes_impl
-std::vector<std::string> py_list_attributes_impl(PyObjectRef x);
+CharacterVector py_list_attributes_impl(PyObjectRef x);
 RcppExport SEXP _reticulate_py_list_attributes_impl(SEXP xSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
@@ -426,13 +437,13 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_get_attr_types
-IntegerVector py_get_attr_types(PyObjectRef x, const std::vector<std::string>& attrs, bool resolve_properties);
+IntegerVector py_get_attr_types(PyObjectRef x, CharacterVector attrs, bool resolve_properties);
 RcppExport SEXP _reticulate_py_get_attr_types(SEXP xSEXP, SEXP attrsSEXP, SEXP resolve_propertiesSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
-    Rcpp::traits::input_parameter< const std::vector<std::string>& >::type attrs(attrsSEXP);
+    Rcpp::traits::input_parameter< CharacterVector >::type attrs(attrsSEXP);
     Rcpp::traits::input_parameter< bool >::type resolve_properties(resolve_propertiesSEXP);
     rcpp_result_gen = Rcpp::wrap(py_get_attr_types(x, attrs, resolve_properties));
     return rcpp_result_gen;
@@ -534,13 +545,14 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_dict_get_keys_as_str
-CharacterVector py_dict_get_keys_as_str(PyObjectRef dict);
-RcppExport SEXP _reticulate_py_dict_get_keys_as_str(SEXP dictSEXP) {
+CharacterVector py_dict_get_keys_as_str(PyObjectRef dict, bool mark_utf8);
+RcppExport SEXP _reticulate_py_dict_get_keys_as_str(SEXP dictSEXP, SEXP mark_utf8SEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type dict(dictSEXP);
-    rcpp_result_gen = Rcpp::wrap(py_dict_get_keys_as_str(dict));
+    Rcpp::traits::input_parameter< bool >::type mark_utf8(mark_utf8SEXP);
+    rcpp_result_gen = Rcpp::wrap(py_dict_get_keys_as_str(dict, mark_utf8));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -860,6 +872,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_finalize", (DL_FUNC) &_reticulate_py_finalize, 0},
     {"_reticulate_py_is_none", (DL_FUNC) &_reticulate_py_is_none, 1},
     {"_reticulate_py_compare_impl", (DL_FUNC) &_reticulate_py_compare_impl, 3},
+    {"_reticulate_py_str_value", (DL_FUNC) &_reticulate_py_str_value, 1},
     {"_reticulate_py_str_impl", (DL_FUNC) &_reticulate_py_str_impl, 1},
     {"_reticulate_py_repr", (DL_FUNC) &_reticulate_py_repr, 1},
     {"_reticulate_py_print", (DL_FUNC) &_reticulate_py_print, 1},
@@ -885,7 +898,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_dict_set_item", (DL_FUNC) &_reticulate_py_dict_set_item, 3},
     {"_reticulate_py_dict_length", (DL_FUNC) &_reticulate_py_dict_length, 1},
     {"_reticulate_py_dict_get_keys", (DL_FUNC) &_reticulate_py_dict_get_keys, 1},
-    {"_reticulate_py_dict_get_keys_as_str", (DL_FUNC) &_reticulate_py_dict_get_keys_as_str, 1},
+    {"_reticulate_py_dict_get_keys_as_str", (DL_FUNC) &_reticulate_py_dict_get_keys_as_str, 2},
     {"_reticulate_py_tuple", (DL_FUNC) &_reticulate_py_tuple, 2},
     {"_reticulate_py_tuple_length", (DL_FUNC) &_reticulate_py_tuple_length, 1},
     {"_reticulate_py_module_import", (DL_FUNC) &_reticulate_py_module_import, 2},

@@ -114,6 +114,10 @@ py_compare_impl <- function(a, b, op) {
     .Call(`_reticulate_py_compare_impl`, a, b, op)
 }
 
+py_str_value <- function(x) {
+    .Call(`_reticulate_py_str_value`, x)
+}
+
 py_str_impl <- function(x) {
     .Call(`_reticulate_py_str_impl`, x)
 }
@@ -255,8 +259,8 @@ py_dict_get_keys <- function(dict) {
     .Call(`_reticulate_py_dict_get_keys`, dict)
 }
 
-py_dict_get_keys_as_str <- function(dict) {
-    .Call(`_reticulate_py_dict_get_keys_as_str`, dict)
+py_dict_get_keys_as_str <- function(dict, mark_utf8 = FALSE) {
+    .Call(`_reticulate_py_dict_get_keys_as_str`, dict, mark_utf8)
 }
 
 py_tuple <- function(items, convert) {

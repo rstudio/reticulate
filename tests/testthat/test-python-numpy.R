@@ -87,6 +87,18 @@ test_that("NumPy bytes use R's locale when Python initializes", {
   expect_identical(result, list(c("bytes", "unknown"), TRUE))
 })
 
+test_that("NumPy byte keys survive a round trip when R cannot translate them", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  old <- Sys.getlocale("LC_CTYPE")
+  withr::defer(Sys.setlocale("LC_CTYPE", old))
+  skip_if_not(nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", "ja_JP.SJIS"))))
+
+  # On macOS the C library accepts 0xff, but R translates it to "<ff>".
+  d <- py_dict(list(np$bytes_(as.raw(0xff)), "<ff>"), list(1L, 2L))
+  expect_true(py_eval("lambda a, b: a == b")(d, r_to_py(py_to_r(d))))
+})
+
 test_that("invalid attribute names in dir() raise errors", {
   skip_if_no_numpy()
   skip_if_not(l10n_info()[["UTF-8"]])

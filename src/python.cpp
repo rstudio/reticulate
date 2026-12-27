@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <R_ext/Riconv.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -16,12 +17,14 @@ using namespace Rcpp;
 #include "tinythread.h"
 #include "pending_py_calls_notifier.h"
 
+#include <cerrno>
 #include <climits>
 #include <clocale>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <time.h>
 
 #ifndef _WIN32
@@ -331,20 +334,37 @@ typedef PyPtr<PyArray_Descr> PyArray_DescrPtr;
 // Query R once per vector, and only for non-ASCII bytes. The locale can
 // change between conversions.
 class NativeEncoding {
-  enum Kind { Unknown, UTF8, Latin1, ASCII, Other };
-  mutable Kind kind = Unknown;
+  mutable bool utf8 = false;
+  mutable std::unique_ptr<void, decltype(&Riconv_close)> converter{nullptr, Riconv_close};
 
-  static Kind current() {
+  void initialize() const {
     Function l10n_info("l10n_info", R_BaseEnv);
     List info = l10n_info();
-    if (as<bool>(info["UTF-8"]))
-      return UTF8;
-    if (as<bool>(info["Latin-1"]))
-      return Latin1;
-    const char* ctype = std::setlocale(LC_CTYPE, NULL);
-    if (std::strcmp(ctype, "C") == 0 || std::strcmp(ctype, "POSIX") == 0)
-      return ASCII;
-    return Other;
+    utf8 = as<bool>(info["UTF-8"]);
+    if (utf8)
+      return;
+
+    // Match Rf_translateCharUTF8(), including its mapping for Latin-1.
+    const char* from = as<bool>(info["Latin-1"]) ? "CP1252" : "";
+    void* cd = Riconv_open("UTF-8", from);
+    if (cd == (void*) -1)
+      stop("Cannot convert the native encoding to UTF-8");
+    converter.reset(cd);
+  }
+
+  bool can_translate(const char* data, size_t len) const {
+    // Check without substituting escapes such as "<ff>" for invalid bytes.
+    // Discard the output in chunks. R gets the original input buffer.
+    Riconv(converter.get(), nullptr, nullptr, nullptr, nullptr);
+    do {
+      char buffer[256];
+      char* out = buffer;
+      size_t space = sizeof(buffer);
+      size_t result = Riconv(converter.get(), &data, &len, &out, &space);
+      if (result != (size_t) -1)
+        return result == 0;
+    } while (errno == E2BIG);
+    return false;
   }
 
 public:
@@ -355,21 +375,13 @@ public:
     if (!*p)
       return CE_NATIVE;
 
-    if (kind == Unknown)
-      kind = current();
-    if (kind == ASCII)
-      return CE_BYTES;
+    if (!utf8 && !converter)
+      initialize();
+    if (converter)
+      return can_translate(data, len) ? CE_NATIVE : CE_BYTES;
 
-    // R translates Latin-1 through CP1252. Decode UTF-8 directly to avoid
-    // splitting supplementary characters into two wchar_t values on Windows.
-    PyObjectPtr decoded;
-    if (kind == UTF8)
-      decoded.assign(PyUnicode_FromString(data));
-    else if (kind == Latin1)
-      decoded.assign(PyUnicode_Decode(data, len, "cp1252", "strict"));
-    else
-      decoded.assign(PyUnicode_DecodeLocale(data, "strict"));
-
+    // Decode UTF-8 strictly, including supplementary characters on Windows.
+    PyObjectPtr decoded(PyUnicode_FromString(data));
     if (!decoded.is_null())
       return CE_NATIVE;
     if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))

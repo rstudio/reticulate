@@ -279,8 +279,6 @@ LIBPYTHON_EXTERN Py_ssize_t (*PyByteArray_Size)(PyObject *bytearray);
 LIBPYTHON_EXTERN PyObject* (*PyByteArray_FromStringAndSize)(const char *string, Py_ssize_t len);
 LIBPYTHON_EXTERN char* (*PyByteArray_AsString)(PyObject *bytearray);
 LIBPYTHON_EXTERN PyObject* (*PyUnicode_FromString)(const char *u);
-LIBPYTHON_EXTERN PyObject* (*PyUnicode_Decode)(const char *, Py_ssize_t, const char *, const char *);
-LIBPYTHON_EXTERN PyObject* (*PyUnicode_DecodeLocale)(const char *str, const char *errors);
 
 LIBPYTHON_EXTERN void (*PyErr_Clear)();
 LIBPYTHON_EXTERN void (*PyErr_Print)();

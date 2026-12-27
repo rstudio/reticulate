@@ -2316,12 +2316,12 @@ SEXP py_get_formals(PyObjectRef callable)
       throw PythonException(py_fetch_error());
 
     if (param_default.get() != inspect_Parameter_empty) {
-      // Python supplies omitted arguments. Show simple scalars in formals()
-      // without decoding byte strings or traversing containers.
+      // Python supplies omitted arguments. Don't decode byte strings or
+      // traverse containers just to display a default in formals().
       PyObject* value = param_default.get();
-      bool scalar = py_is_none(value) ||
-        (!PyBytes_Check(value) && r_scalar_type(value) != NILSXP);
-      arg_default = py_to_r(value, scalar);
+      bool container = !PyUnicode_Check(value) &&
+        py_has_attr((PyObject*) Py_TYPE(value), "__iter__");
+      arg_default = py_to_r(value, !container);
     }
 
     GrowList(r_args, name_sym, arg_default); // protects arg_default

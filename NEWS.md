@@ -31,7 +31,7 @@
   NULs to R character arrays. Previously, it truncated them at the first NUL.
 
 - `py_to_r()` now converts NumPy bytes scalars (`numpy.bytes_`) to strings
-  without crashing R (@greglum).
+  without crashing R (@greglum, #1973).
 
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.

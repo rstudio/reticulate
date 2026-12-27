@@ -1,4 +1,7 @@
+import builtins
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from io import StringIO
 
 
@@ -60,9 +63,11 @@ class OutputCaptureContext:
     def __init__(self, capture_stdout, capture_stderr):
         self._capture_stdout = bool(capture_stdout)
         self._capture_stderr = bool(capture_stderr)
-        self._capturing_stream = StringIO()
+        self._capturing_stream = None
 
     def __enter__(self):
+        # Each snippet in a knitr chunk gets its own stream.
+        self._capturing_stream = StringIO()
         if self._capture_stdout:
             self._prev_stdout = sys.stdout
             sys.stdout = self._capturing_stream
@@ -98,6 +103,57 @@ class OutputCaptureContext:
             self._capturing_stream.truncate(0)
             self._capturing_stream.seek(0)
         return output
+
+
+def is_matplotlib_output(value: object) -> bool:
+    artist = sys.modules.get("matplotlib.artist")
+    if artist is None:
+        return False
+    container = sys.modules.get("matplotlib.container")
+    types = (artist.Artist, container.Container) if container else (artist.Artist,)
+    if isinstance(value, types):
+        return True
+    # plot() returns a list of artists and hist() ends with a container.
+    if isinstance(value, (list, tuple)) and len(value) > 0:
+        return isinstance(value[0], types) or isinstance(value[-1], types)
+    return False
+
+
+# A saved sys.displayhook must not retain a chunk's capture or callbacks.
+_display = sys.__displayhook__
+
+
+def _knitr_displayhook(value: object) -> None:
+    _display(value)
+
+
+@contextmanager
+def knitr_capture() -> "Iterator[OutputCaptureContext]":
+    """Install a display hook for the chunk's own output captures."""
+    global _display
+    capture = OutputCaptureContext(True, True)
+    previous, outer = sys.displayhook, _display
+
+    def display(value: object) -> None:
+        if (
+            value is not None
+            and sys.stdout is capture._capturing_stream
+            and is_matplotlib_output(value)
+        ):
+            builtins._ = value
+        else:
+            sys.__displayhook__(value)
+
+    # Nested chunks share the hook but each owns its display function.
+    _display = display
+    if previous is sys.__displayhook__:
+        sys.displayhook = _knitr_displayhook
+    try:
+        yield capture
+    finally:
+        _display = outer
+        if sys.displayhook is _knitr_displayhook:
+            sys.displayhook = previous
 
 
 class OutputRemap(object):

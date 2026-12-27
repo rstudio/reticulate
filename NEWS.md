@@ -50,13 +50,14 @@
   for a Latin-1 byte string or `as.raw(x)` for the original bytes
   (@greglum, #1973).
 
-- Dictionary keys now use UTF-8 in both directions. R callbacks report an
-  error if a Python keyword name cannot be represented in R's native
-  encoding, since escaping the name could change which argument is passed.
+- Dictionary keys now use UTF-8 in both directions. To keep distinct names
+  from colliding, `r_to_py()` rejects list names that cannot be converted
+  losslessly to UTF-8. R callbacks reject Python keyword names that cannot
+  be represented in R's native encoding.
 
-- `formals()` now keeps byte strings and containers in Python function
-  defaults as Python objects. This lets you call a function even if an
-  unused default contains invalid UTF-8.
+- `formals()` now leaves byte strings and other non-text iterables used as
+  Python function defaults as Python objects. This lets you call a function
+  even if an unused default contains invalid UTF-8.
 
 - `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
   of `str` that define their own `__str__()` method. For string subclasses,

@@ -2609,9 +2609,15 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
       SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
         SEXP key = STRING_ELT(namesSEXP, i);
-        if (Rf_getCharCE(key) == CE_BYTES)
+        cetype_t encoding = Rf_getCharCE(key);
+        if (encoding == CE_BYTES)
           stop("Cannot convert an R list name with \"bytes\" encoding to a Python dictionary key.");
         const char* name = Rf_translateCharUTF8(key);
+        // R may escape undecodable bytes as e.g. "<e9>", which can also be
+        // a literal key. Require translated names to round-trip exactly.
+        if (name != CHAR(key) &&
+            std::strcmp(CHAR(key), Rf_reEnc(name, CE_UTF8, encoding, 0)) != 0)
+          stop("Cannot convert an R list name to UTF-8 without changing it.");
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());

@@ -173,6 +173,15 @@ test_that("r_to_py() distinguishes names with identical bytes in different encod
   expect_identical(py_to_r(r_to_py(x)), x)
 })
 
+test_that("r_to_py() rejects undecodable names instead of escaping them", {
+  skip_if_no_python()
+  withr::local_locale(c(LC_CTYPE = "C"))
+  key <- rawToChar(as.raw(0xe9))
+  skip_if_not(is.na(iconv(key, to = "UTF-8")))
+  x <- setNames(list(1L, 2L), c(key, "<e9>"))
+  expect_error(r_to_py(x), "UTF-8")
+})
+
 test_that("py_to_r(dict) converts recursively, #1221", {
   skip_if_no_python()
   skip_if_no_numpy()

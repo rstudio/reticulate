@@ -583,7 +583,6 @@ as.environment.python.builtin.object <- function(x) {
 
     names <- py_dict_get_keys_as_str(x)
     names <- names[substr(names, 1, 1) != '_']
-    Encoding(names) <- "UTF-8"
     types <- rep_len(0L, length(names))
 
   } else {
@@ -615,8 +614,11 @@ as.environment.python.builtin.object <- function(x) {
   types <- types[idx]
 
   if (length(names) > 0) {
-    # set types
-    oidx <- order(names)
+    # Locale collation cannot translate byte-encoded dictionary keys.
+    oidx <- if (any(Encoding(names) == "bytes"))
+      order(names, method = "radix")
+    else
+      order(names)
     names <- names[oidx]
     attr(names, "types") <- types[oidx]
 

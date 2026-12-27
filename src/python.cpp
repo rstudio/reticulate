@@ -335,7 +335,7 @@ PyObject* as_python_str(const std::string& str);
 
 std::string as_std_string(PyObject* str) {
 
-  // conver to bytes if its unicode
+  // NumPy str_ inherits from str and bytes_ inherits from bytes.
   PyObjectPtr pStr;
   if (PyUnicode_Check(str)) {
     str = PyUnicode_AsBytes(str);
@@ -353,7 +353,34 @@ std::string as_std_string(PyObject* str) {
   return std::string(buffer, length);
 }
 
-#define as_utf8_r_string(str) Rcpp::String(as_std_string(str))
+// NumPy byte strings can contain arbitrary bytes. Only mark them as text
+// when Python can decode them as UTF-8.
+cetype_t bytes_encoding(const char* bytes) {
+  // Avoid allocating a Python string for each ASCII array element.
+  while (*bytes && static_cast<unsigned char>(*bytes) < 0x80)
+    ++bytes;
+  if (!*bytes)
+    return CE_UTF8;
+
+  PyObjectPtr decoded(PyUnicode_FromString(bytes));
+  if (!decoded.is_null())
+    return CE_UTF8;
+  if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))
+    throw PythonException(py_fetch_error());
+  PyErr_Clear();
+  return CE_BYTES;
+}
+
+SEXP as_r_string(PyObject* x) {
+  std::string str = as_std_string(x);
+  if (str.size() > INT_MAX)
+    stop("R character strings are limited to 2^31-1 bytes");
+  // An embedded NUL error from R would bypass C++ destructors.
+  if (str.find('\0') != std::string::npos)
+    throw Rcpp::embedded_nul_in_string();
+  cetype_t ce = PyUnicode_Check(x) ? CE_UTF8 : bytes_encoding(str.c_str());
+  return Rf_mkCharLenCE(str.c_str(), static_cast<int>(str.size()), ce);
+}
 
 PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
   if (handle_na && strSEXP == NA_STRING) {
@@ -449,6 +476,21 @@ bool is_numpy_str(PyObject* x) {
 
 bool is_python_str(PyObject* x) {
   return PyUnicode_Check(x) || is_numpy_str(x);
+}
+
+Rcpp::String as_r_dict_key(PyObject* key, cetype_t encoding) {
+  PyObjectPtr str;
+  if (!is_python_str(key)) {
+    str.assign(PyObject_Str(key));
+    if (str.is_null())
+      throw PythonException(py_fetch_error());
+    key = str;
+  }
+  std::string name = as_std_string(key);
+  // Dictionary names have historically ended at the first NUL.
+  if (PyBytes_Check(key))
+    encoding = bytes_encoding(name.c_str());
+  return Rcpp::String(name.c_str(), encoding);
 }
 
 // check whether a PyObject is None
@@ -1411,19 +1453,8 @@ bool is_pandas_na_like(PyObject* x, PyObject* na) {
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
-  if (is_pandas_na_like(pyStr, na)) {
-    SET_STRING_ELT(rArray, i, NA_STRING);
-    return;
-  }
-  std::string str = as_std_string(pyStr);
-  if (str.size() > INT_MAX)
-    stop("R character strings are limited to 2^31-1 bytes");
-  // An embedded NUL error from R would bypass C++ destructors.
-  if (str.find('\0') != std::string::npos)
-    throw Rcpp::embedded_nul_in_string();
-  cetype_t ce = PyUnicode_Check(pyStr) ? CE_UTF8 : CE_NATIVE;
-  SEXP strSEXP = Rf_mkCharLenCE(str.c_str(), static_cast<int>(str.size()), ce);
-  SET_STRING_ELT(rArray, i, strSEXP);
+  SET_STRING_ELT(rArray, i,
+                 is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_string(pyStr));
 }
 
 static inline
@@ -1796,7 +1827,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
     // string
     else if (scalarType == STRSXP)
-      return CharacterVector::create(as_utf8_r_string(x));
+      return Rf_ScalarString(as_r_string(x));
 
     else
       return R_NilValue; // keep compiler happy
@@ -1838,7 +1869,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     } else if (scalarType == STRSXP) {
       Rcpp::CharacterVector vec(len);
       for (Py_ssize_t i = 0; i<len; i++)
-        vec[i] = as_utf8_r_string(PyList_GetItem(x, i));
+        SET_STRING_ELT(vec, i, as_r_string(PyList_GetItem(x, i)));
       return vec;
     } else {
       return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
@@ -1873,14 +1904,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t pos = 0;
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
-      if (is_python_str(key)) {
-        names[idx] = as_std_string(key);
-      } else {
-        PyObjectPtr str(PyObject_Str(key));
-        if (str.is_null())
-          throw PythonException(py_fetch_error());
-        names[idx] = as_std_string(str);
-      }
+      names[idx] = as_r_dict_key(key, CE_NATIVE);
       list[idx] = py_to_r(value, convert);
       idx++;
     }
@@ -3487,11 +3511,11 @@ CharacterVector py_str_impl(PyObjectRef x) {
     if (str.is_null())
       throw PythonException(py_fetch_error());
 
-    return CharacterVector::create(as_utf8_r_string(str));
+    return Rf_ScalarString(as_r_string(str));
 
   }
 
-  return CharacterVector::create(as_utf8_r_string(x));
+  return Rf_ScalarString(as_r_string(x));
 
 }
 
@@ -3510,7 +3534,7 @@ SEXP py_repr(PyObjectRef object) {
   if (repr.is_null())
     throw PythonException(py_fetch_error());
 
-  return  CharacterVector::create(as_utf8_r_string(repr));
+  return Rf_ScalarString(as_r_string(repr));
 }
 
 
@@ -3549,6 +3573,8 @@ std::vector<std::string> py_list_attributes_impl(PyObjectRef x) {
   for (Py_ssize_t index = 0; index<len; index++) {
     PyObject* item = PyList_GetItem(attrs, index);
     attributes.push_back(as_std_string(item));
+    if (PyBytes_Check(item) && bytes_encoding(attributes.back().c_str()) == CE_BYTES)
+      stop("Python attribute names must be valid UTF-8");
   }
 
   return attributes;
@@ -3947,7 +3973,7 @@ CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
   PyObjectPtr py_keys(py_dict_get_keys_impl(dict));
 
   // iterate over keys and convert to string
-  std::vector<std::string> keys;
+  std::vector<Rcpp::String> keys;
 
   PyObjectPtr it(PyObject_GetIter(py_keys));
   if (it.is_null())
@@ -3957,22 +3983,8 @@ CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
        item != NULL;
        item = PyIter_Next(it))
   {
-    // decref on scope exit
     PyObjectPtr scope(item);
-
-    // check for python string and use directly
-    if (is_python_str(item)) {
-      keys.push_back(as_utf8_r_string(item));
-      continue;
-    }
-
-    // if we don't have a python string, try to create one
-    PyObjectPtr str(PyObject_Str(item));
-    if (str.is_null())
-      throw PythonException(py_fetch_error());
-
-    keys.push_back(as_utf8_r_string(str));
-
+    keys.push_back(as_r_dict_key(item, CE_UTF8));
   }
 
   if (PyErr_Occurred())

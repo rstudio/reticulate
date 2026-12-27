@@ -125,6 +125,7 @@ void initialize_type_objects() {
   PyExc_KeyboardInterrupt = PyObject_GetAttrString(builtins, "KeyboardInterrupt"); // new ref
   PyExc_RuntimeError = PyObject_GetAttrString(builtins, "RuntimeError"); // new ref
   PyExc_AttributeError = PyObject_GetAttrString(builtins, "AttributeError"); // new ref
+  PyExc_UnicodeDecodeError = PyObject_GetAttrString(builtins, "UnicodeDecodeError"); // new ref
 
   if (PyErr_Occurred()) { error:
      // Should never happen. If you see this please report a bug.

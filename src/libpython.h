@@ -142,6 +142,7 @@ LIBPYTHON_EXTERN PyObject* Py_ByteArray;
 LIBPYTHON_EXTERN PyObject* PyExc_KeyboardInterrupt;
 LIBPYTHON_EXTERN PyObject* PyExc_AttributeError;
 LIBPYTHON_EXTERN PyObject* PyExc_RuntimeError;
+LIBPYTHON_EXTERN PyObject* PyExc_UnicodeDecodeError;
 
 void initialize_type_objects();
 

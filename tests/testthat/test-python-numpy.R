@@ -58,11 +58,20 @@ test_that("NumPy bytes scalars are converted to R strings", {
   expect_identical(py_to_r(x), "a")
   expect_identical(py_to_r(np$bytes_(py_bytes("b''"))), "")
   expect_identical(py_to_r(np$array(c("a", "bc"), dtype = "S")[[1L]]), "bc")
-  expect_identical(py_to_r(r_to_py(list(x, x))), c("a", "a"))
 
-  # Invalid UTF-8 keeps its bytes. Embedded NULs can't be stored in R strings.
-  invalid <- py_to_r(np$bytes_(py_bytes("b'\\xff'")))
-  expect_identical(charToRaw(invalid), as.raw(0xff))
+  # Only bytes that aren't valid UTF-8 need a bytes encoding mark.
+  expect_identical(py_to_r(np$bytes_(py_bytes("b'\\xc3\\xbc'"))), "\u00fc")
+  invalid <- np$bytes_(py_bytes("b'\\xff'"))
+  value <- py_to_r(invalid)
+  expect_identical(charToRaw(value), as.raw(0xff))
+  expect_true(validEnc(value))
+  expect_identical(Encoding(value), "bytes")
+  expect_identical(py_str(invalid), value)
+  expect_identical(py_to_r(r_to_py(list(x, invalid))), c("a", value))
+  expect_identical(py_to_r(np$array(list(invalid), dtype = "S")), array(value))
+  d <- py_dict(list(invalid, "a"), list(x, x))
+  expect_identical(names(py_to_r(d)), c(value, "a"))
+  expect_identical(names(d), c("a", value))
   expect_error(py_to_r(np$bytes_(py_bytes("b'a\\x00b'"))), "Embedded NUL in string")
 
   # Other string and bytes types are unchanged.
@@ -70,15 +79,18 @@ test_that("NumPy bytes scalars are converted to R strings", {
   expect_s3_class(py_to_r(py_bytes("b'a'")), "python.builtin.bytes")
 })
 
-test_that("NumPy scalars that are not strings raise an error in dir()", {
+test_that("invalid attribute names in dir() raise errors", {
   skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
   x <- py_run_string("
 class Dir:
   def __dir__(self):
-    import numpy as np
-    return [np.int64(1)]
+    return [self.name]
 ", local = TRUE, convert = FALSE)$Dir()
+  x$name <- np$int64(1)
   expect_error(py_list_attributes(x), "expected bytes")
+  x$name <- np$bytes_(py_eval("b'\\xff'", convert = FALSE))
+  expect_error(py_list_attributes(x), "valid UTF-8")
 })
 
 

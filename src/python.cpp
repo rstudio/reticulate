@@ -3549,7 +3549,7 @@ CharacterVector py_list_attributes_impl(PyObjectRef x) {
 }
 
 
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 SEXP py_get_convert(PyObjectRef x) {
   return Rf_ScalarLogical(x.convert());
 }
@@ -3788,14 +3788,10 @@ SEXP py_ref_to_r(PyObjectRef x) {
   return py_ref_to_r_with_convert(x, x.convert());
 }
 
-
-
-
-// [[Rcpp::export]]
-SEXP py_call_impl(PyObjectRef x, List args = R_NilValue, List keywords = R_NilValue) {
-
-  GILScope _gil;
-  bool convert = x.convert();
+// Keep the argument containers local to the call so they are released
+// before we allocate the R result.
+static PyObject* py_call(const PyObjectRef& x, const List& args,
+                         const List& keywords, bool convert) {
 
   // unnamed arguments
   PyObjectPtr pyArgs(PyTuple_New(args.length()));
@@ -3822,14 +3818,27 @@ SEXP py_call_impl(PyObjectRef x, List args = R_NilValue, List keywords = R_NilVa
     }
   }
 
-  // call the function
-  PyObjectPtr res(PyObject_Call(x, pyArgs, pyKeywords));
-
-  // check for error
-  if (res.is_null())
+  PyObject* res = PyObject_Call(x, pyArgs, pyKeywords);
+  if (res == NULL)
     throw PythonException(py_fetch_error(true));
+  return res;
+}
 
-  // return
+// The bridge doesn't draw from R's RNG. R callbacks manage their own RNG state.
+// [[Rcpp::export(rng = false)]]
+RObject py_call_impl(PyObjectRef x, List args = R_NilValue,
+                     List keywords = R_NilValue, bool auto_convert = false) {
+  GILScope _gil;
+  bool convert = x.convert();
+  PyObjectPtr res(py_call(x, args, keywords, convert));
+
+  // Convert while we own the result, so a temporary R proxy doesn't keep it
+  // alive until the next GC. As in PyObjectRef, callables and exceptions need
+  // their wrappers even when they inherit from a convertible type.
+  if (auto_convert && convert &&
+      !PyCallable_Check(res) && !PyExceptionInstance_Check(res))
+    return py_to_r_cpp(res, true);
+
   return py_ref(res.detach(), convert);
 }
 

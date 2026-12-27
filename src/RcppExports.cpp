@@ -318,7 +318,6 @@ SEXP py_get_convert(PyObjectRef x);
 RcppExport SEXP _reticulate_py_get_convert(SEXP xSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
     rcpp_result_gen = Rcpp::wrap(py_get_convert(x));
     return rcpp_result_gen;
@@ -473,15 +472,15 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_call_impl
-SEXP py_call_impl(PyObjectRef x, List args, List keywords);
-RcppExport SEXP _reticulate_py_call_impl(SEXP xSEXP, SEXP argsSEXP, SEXP keywordsSEXP) {
+RObject py_call_impl(PyObjectRef x, List args, List keywords, bool auto_convert);
+RcppExport SEXP _reticulate_py_call_impl(SEXP xSEXP, SEXP argsSEXP, SEXP keywordsSEXP, SEXP auto_convertSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
     Rcpp::traits::input_parameter< List >::type args(argsSEXP);
     Rcpp::traits::input_parameter< List >::type keywords(keywordsSEXP);
-    rcpp_result_gen = Rcpp::wrap(py_call_impl(x, args, keywords));
+    Rcpp::traits::input_parameter< bool >::type auto_convert(auto_convertSEXP);
+    rcpp_result_gen = Rcpp::wrap(py_call_impl(x, args, keywords, auto_convert));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -892,7 +891,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_get_attr_types", (DL_FUNC) &_reticulate_py_get_attr_types, 3},
     {"_reticulate_py_ref_to_r_with_convert", (DL_FUNC) &_reticulate_py_ref_to_r_with_convert, 2},
     {"_reticulate_py_ref_to_r", (DL_FUNC) &_reticulate_py_ref_to_r, 1},
-    {"_reticulate_py_call_impl", (DL_FUNC) &_reticulate_py_call_impl, 3},
+    {"_reticulate_py_call_impl", (DL_FUNC) &_reticulate_py_call_impl, 4},
     {"_reticulate_py_dict_impl", (DL_FUNC) &_reticulate_py_dict_impl, 3},
     {"_reticulate_py_dict_get_item", (DL_FUNC) &_reticulate_py_dict_get_item, 2},
     {"_reticulate_py_dict_set_item", (DL_FUNC) &_reticulate_py_dict_set_item, 3},

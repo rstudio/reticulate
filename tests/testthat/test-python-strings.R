@@ -44,5 +44,9 @@ nul = Command('a\\x00b')
   expect_identical(as.character(strings$x), "abc_xyz")
   expect_identical(as.character(strings$command), "run")
   expect_error(as.character(strings$nul), "Embedded NUL")
+
+  # Automatic conversion of a call result must keep the command callable.
+  command <- py_eval("lambda x: x")(strings$command)
+  expect_identical(command(), 1L)
 })
 

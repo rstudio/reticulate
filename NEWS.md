@@ -50,9 +50,6 @@
   for a Latin-1 byte string or `as.raw(x)` for the original bytes
   (@greglum, #1973).
 
-- `py_to_r()` marks non-ASCII Python text keys as UTF-8 in R so that
-  dictionary names survive a round trip in non-UTF-8 locales.
-
 - `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.

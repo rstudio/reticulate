@@ -106,7 +106,7 @@ test_that("Dictionary conversion preserves names and a snapshot of entries", {
   named <- py_eval("{'\\u00fc\\U0001f40d': 1, 2: 3}")
   expect_identical(named,
                    setNames(list(1L, 3L), c("\u00fc\U0001f40d", "2")))
-  expect_identical(Encoding(names(named)), c("UTF-8", "unknown"))
+  expect_identical(Encoding(names(named)), c("unknown", "unknown"))
   expect_identical(py_eval("{'a\\x00b': 1}"), list(a = 1L))
 
   main <- py_run_string("
@@ -138,21 +138,35 @@ mapping = {BadKey(): 1}
   expect_identical(py_eval("1 + 1"), 2L)
 })
 
-test_that("NumPy byte strings and Unicode dictionary keys use UTF-8", {
+test_that("NumPy byte strings use UTF-8 as dictionary keys", {
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)
-  withr::local_locale(c(LC_CTYPE = "C"))
   key <- np$bytes_(charToRaw("\u00e9"))
   d <- py_dict(list(key, "u\u00e9"), list(1L, 2L))
   expect_setequal(names(d), c("\u00e9", "u\u00e9"))
   expect_identical(Encoding(names(d)), c("UTF-8", "UTF-8"))
-  result <- py_to_r(d)
-  expect_identical(names(result), c("\u00e9", "u\u00e9"))
-  expect_identical(py_to_r(r_to_py(result)), result)
 
   bad <- py_dict(list(np$bytes_(as.raw(0xe9))), list(1L))
   expect_error(py_to_r(bad), "UTF-8")
   expect_error(names(bad), "UTF-8")
+
+  # A conversion to native text would collapse the two keys in this locale.
+  withr::local_locale(c(LC_CTYPE = "C"))
+  result <- py_to_r(py_dict(list(key, "<U+00E9>"), list(1L, 2L)))
+  expect_identical(Encoding(names(result)), c("UTF-8", "unknown"))
+  check <- py_eval("lambda d: d == {chr(233): 1, '<U+00E9>': 2}")
+  expect_true(check(r_to_py(result)))
+})
+
+test_that("r_to_py() releases dictionary values on a byte-marked name", {
+  skip_if_no_python()
+  x <- py_eval("object()", convert = FALSE)
+  refs <- import("sys")$getrefcount
+  key <- "\u00e9"
+  Encoding(key) <- "bytes"
+  before <- refs(x)
+  expect_error(r_to_py(setNames(list(x, x), c("a", key))), "bytes")
+  expect_identical(refs(x), before)
 })
 
 test_that("py_to_r(dict) converts recursively, #1221", {

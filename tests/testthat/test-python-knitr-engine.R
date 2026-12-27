@@ -86,6 +86,20 @@ test_that("In Rmd chunks, comments and output attach to code correctly", {
 })
 
 
+test_that("Python chunks with no visible output knit silently", {
+  skip_if_not_installed("knitr")
+
+  out <- knitr::knit(text = c(
+    "```{python, echo=FALSE}",
+    "x = 1",
+    "```",
+    "```{python, echo=FALSE, results='hide'}",
+    "print(x)",
+    "```"
+  ), quiet = TRUE)
+  expect_identical(trimws(out), "")
+})
+
 test_that("knitr 'warning=FALSE' option", {
 
   skip_on_cran()

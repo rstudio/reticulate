@@ -1,5 +1,8 @@
 # reticulate (development version)
 
+- Python chunks with no visible output no longer fail with
+  `attempt to set an attribute on NULL` in knitr 1.53.
+
 - `py_to_r()` now uses a compact R sequence for pandas Series names and
   DataFrame column names when the index is a contiguous `RangeIndex` and
   its labels fit in R integers. This avoids formatting each label in Python.

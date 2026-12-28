@@ -374,39 +374,49 @@ test_that("only Quarto uses pandas notebook representations by default", {
   skip_if_no_pandas()
   skip_if_not_installed("rmarkdown")
 
-  chunk <- c(
-    "```{python, echo=FALSE}",
-    "import pandas as pd",
-    "with pd.option_context('display.max_rows', 2):",
-    "    pd.DataFrame({'city': ['Lima', 'Oslo', 'Tokyo'], 'n': [3, 5, 8]})",
-    "with pd.option_context('display.max_rows', 2, 'display.large_repr', 'info'):",
-    "    pd.DataFrame({'count': range(3)})",
-    "with pd.option_context('display.notebook_repr_html', False):",
-    "    print('before', end=': '); pd.DataFrame({'city': ['Perth']})",
-    "class Cities(pd.DataFrame):",
-    "    def _repr_markdown_(self):",
-    "        if self.empty:",
-    "            return '| city |\\n|:-----|\\n| empty |', {'isolated': True}",
-    "    def _repr_html_(self):",
-    "        print('Rendering HTML')",
-    "        return super()._repr_html_()",
-    "Cities({'city': ['Berlin']})",
-    "class Custom(pd.DataFrame):",
-    "    def _repr_html_(self): return self.html",
-    "def custom(city, start, end='</table>'):",
-    "    df = Custom({'city': [city]})",
-    "    df.html = f'{start}<tr><td>{city}</td></tr>{end}'",
-    "    return df",
-    "custom('Rome', '<table title=\"n > 2\" data-quarto-disable-processing=\"true\" aria-label=\"n < 5\">')",
-    "custom('Dublin', '<table quarto-disable-processing=\"true\">')",
-    "custom('Paris', '<!--| quarto-html-table-processing: none --><table>')",
-    "custom('Kyoto', '<TABLE>', '</TABLE>')",
-    "```",
-    "",
-    "```{python, echo=FALSE, results='asis'}",
-    "Cities(); Cities()",
-    "```"
-  )
+  chunk <- glue::trim("
+    ```{python, echo=FALSE}
+    import pandas as pd
+
+    with pd.option_context('display.max_rows', 2):
+        pd.DataFrame({'city': ['Lima', 'Oslo', 'Tokyo'], 'n': [3, 5, 8]})
+
+    with pd.option_context('display.max_rows', 2, 'display.large_repr', 'info'):
+        pd.DataFrame({'count': range(3)})
+
+    with pd.option_context('display.notebook_repr_html', False):
+        print('before', end=': '); pd.DataFrame({'city': ['Perth']})
+
+    class Cities(pd.DataFrame):
+        def _repr_markdown_(self):
+            if self.empty:
+                return '| city |\\n|:-----|\\n| empty |', {'isolated': True}
+
+        def _repr_html_(self):
+            print('Rendering HTML')
+            return super()._repr_html_()
+
+    Cities({'city': ['Berlin']})
+
+    class Custom(pd.DataFrame):
+        def _repr_html_(self): return self.html
+
+    def custom(city, start, end='</table>'):
+        df = Custom({'city': [city]})
+        df.html = f'{start}<tr><td>{city}</td></tr>{end}'
+        return df
+
+    custom('Rome', '<table title=\"n > 2\" data-quarto-disable-processing=\"true\" aria-label=\"n < 5\">')
+    custom('Dublin', '<table quarto-disable-processing=\"true\">')
+    custom('Paris', '<!--| quarto-html-table-processing: none --><table>')
+    custom('Kyoto', '<TABLE>', '</TABLE>')
+    ```
+
+    ```{python, echo=FALSE, results='asis'}
+    Cities(); Cities()
+    ```
+    ")
+
   expect_match(knitr::knit(text = chunk, quiet = TRUE), "## 0 +Lima")
 
   render <- function(to, code = chunk) {
@@ -435,7 +445,7 @@ test_that("only Quarto uses pandas notebook representations by default", {
     }
   }
 
-  disabled <- append(chunk, "#| html-table-processing: none", after = 1L)
+  disabled <- sub("\n", "\n#| html-table-processing: none\n", chunk)
   out <- render("docx", disabled)
   expect_match(out, "## 0 +Lima")
   expect_no_match(out, "Rendering HTML")

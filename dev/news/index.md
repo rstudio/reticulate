@@ -20,6 +20,11 @@
   [`return()`](https://rdrr.io/r/base/function.html) in an argument
   exits the calling R function before the Python call runs.
 
+- [`conda_create()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
+  now respects `python_version` when installing packages such as
+  `python-dateutil` ([@greglum](https://github.com/greglum),
+  [\#1981](https://github.com/rstudio/reticulate/issues/1981)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reads Arrow-backed pandas strings directly from Arrow buffers,
   avoiding an intermediate array of Python strings. It also avoids

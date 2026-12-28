@@ -83,6 +83,14 @@
   column names when the index is a contiguous `RangeIndex` and its
   labels fit in R integers. This avoids formatting each label in Python.
 
+- The Python knitr engine now displays pandas data frames as tables in
+  Quarto HTML output and respects R Markdown’s `df_print` setting. To
+  keep plain text output, set
+  `options(reticulate.engine.render_df = FALSE)` in an R setup chunk
+  ([@dfalbel](https://github.com/dfalbel),
+  [\#783](https://github.com/rstudio/reticulate/issues/783),
+  [\#1474](https://github.com/rstudio/reticulate/issues/1474)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now converts Python lists and NumPy object arrays of dates to `Date`
   vectors and datetimes with a common time zone to `POSIXct` vectors.

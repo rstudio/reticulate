@@ -81,6 +81,20 @@ Note that <code>knitr</code> (since version 1.18) will use the <code>reticulate<
 default when executing Python chunks within an R Markdown document.</p>
     </div>
     <div class="section level2">
+    <h2 id="printing-pandas-data-frames">Printing pandas data frames<a class="anchor" aria-label="anchor" href="#printing-pandas-data-frames"></a></h2>
+
+
+<p>In Quarto formats that support HTML, a data frame displayed by a Python
+expression uses its Markdown representation if available, or its notebook
+HTML representation. Pandas display settings such as <code>display.max_rows</code>
+apply. PDF and Word documents keep Python's text output.</p>
+<p>In R Markdown, the default is Python's text representation. If the document
+specifies a different <code>df_print</code> method, reticulate converts the data frame
+to an R data frame and lets knitr print it.</p>
+<p>Use <code>print(df)</code> for plain text or set <code>options(reticulate.engine.render_df = FALSE)</code>
+in an R setup chunk to use plain text throughout the document.</p>
+    </div>
+    <div class="section level2">
     <h2 id="supported-knitr-chunk-options">Supported <code>knitr</code> chunk options<a class="anchor" aria-label="anchor" href="#supported-knitr-chunk-options"></a></h2>
 
 

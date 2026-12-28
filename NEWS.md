@@ -74,6 +74,10 @@
   plain text output, set `options(reticulate.engine.render_df = FALSE)` in
   an R setup chunk (@dfalbel, #783, #1474).
 
+- In R 4.3 or later, `inherits(x, <python-type-object>)` now works with builtin
+  Python classes such as `dict` and `IndexError`. Previously, it returned
+  `FALSE` even when `x` was an instance of the class (@greglum).
+
 - `py_to_r()` now converts Python lists and NumPy object arrays of dates to
   `Date` vectors and datetimes with a common time zone to `POSIXct` vectors.
   Missing values become `NA`. This also applies to pandas object columns.

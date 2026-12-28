@@ -1566,11 +1566,10 @@ py_register_load_hook <- function(module, hook) {
 #'   inherits(x, numpy$ndarray)
 #' }
 nameOfClass.python.builtin.type <- function(x) {
-  paste(
-    as_r_value(py_get_attr(x, "__module__")),
-    as_r_value(py_get_attr(x, "__name__")),
-    sep = "."
-  )
+  module <- as_r_value(py_get_attr(x, "__module__"))
+  if (identical(module, "builtins"))
+    module <- "python.builtin"
+  paste(module, as_r_value(py_get_attr(x, "__name__")), sep = ".")
 }
 
 #' @rawNamespace if (getRversion() >= "4.3.0") S3method(chooseOpsMethod,python.builtin.object)

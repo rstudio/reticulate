@@ -318,6 +318,41 @@ test_that("py_require() warns missing packages in a virtual env", {
   )
 })
 
+test_that("py_require() warns if a virtual env has the wrong Python version", {
+  local_edition(3)
+  starter <- virtualenv_starter(">=3,<3.15")
+  skip_if(
+    is.null(starter),
+    "Embedding a Python 3.15 virtualenv prints a startup warning (#1960)"
+  )
+  venv <- virtualenv_create(
+    envname = tempfile("venv-"),
+    python = starter,
+    packages = FALSE
+  )
+  on.exit(unlink(venv, recursive = TRUE), add = TRUE)
+  venv <- normalizePath(venv, winslash = "/")
+
+  session <- function(python_version) {
+    expr <- bquote({
+      library(reticulate)
+      use_virtualenv(.(venv), required = TRUE)
+      py_require(character(), python_version = .(python_version), action = "set")
+      config <- py_config()
+    })
+    do.call(r_session, list(force_managed_python = FALSE, exprs = expr))
+  }
+  scrub <- function(x) {
+    x <- gsub(virtualenv_python(venv), "***", x, fixed = TRUE)
+    x <- gsub(venv, "***", x, fixed = TRUE)
+    x <- sub("selected: [0-9.]+", "selected: <version>", x)
+    trimws(x, which = "right")
+  }
+
+  expect_snapshot(session(">=3,<4"), transform = scrub)
+  expect_snapshot(session(">=3,>=4"), transform = scrub)
+})
+
 test_that("package load hooks get startup messages, not warnings", {
   expect_true(is_package_loading(list(quote(runHook(".onLoad", foo)))))
   expect_true(is_package_loading(list(quote(runHook(.onAttach, foo)))))

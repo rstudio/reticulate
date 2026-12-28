@@ -14,6 +14,9 @@
   named `callable` or `list2` now work, and `return()` in an argument exits
   the calling R function before the Python call runs.
 
+- `conda_create()` now respects `python_version` when installing packages
+  such as `python-dateutil` (@greglum, #1981).
+
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
   avoids copying references for Python-backed pandas strings and aligned,
@@ -106,6 +109,9 @@
 
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
+
+- reticulate now warns when the selected Python virtual environment does not
+  satisfy `py_require(python_version = )` (@greglum, #1867).
 
 # reticulate 1.48.0
 

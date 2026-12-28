@@ -15,6 +15,29 @@ python_is_free_threaded_via_vv <- function(python) {
   any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
 }
 
+test_that("conda_create distinguishes Python from packages with a python prefix", {
+  captured <- NULL
+  testthat::local_mocked_bindings(
+    check_forbidden_install = function(...) NULL,
+    conda_binary = identity,
+    local_conda_paths = function(...) NULL,
+    system2t = function(command, args) {
+      captured <<- args
+      0L
+    },
+    conda_python = function(...) "python"
+  )
+
+  conda_create("test", "python-dateutil", python_version = "3.10")
+  expect_true(all(c(shQuote("python=3.10"), "python-dateutil") %in% captured))
+
+  for (spec in c("python>=3.11", "PYTHON", " python=3.11 ", " conda-forge::Python=3.11 ")) {
+    conda_create("test", spec, python_version = "3.10")
+    expect_true(maybe_shQuote(spec) %in% captured)
+    expect_false(shQuote("python=3.10") %in% captured)
+  }
+})
+
 test_that("conda utility functions work as expected", {
   # TODO: reenable these tests
   skip_if_no_test_environments()

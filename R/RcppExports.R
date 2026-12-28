@@ -235,8 +235,8 @@ py_ref_to_r <- function(x) {
     .Call(`_reticulate_py_ref_to_r`, x)
 }
 
-py_call_impl <- function(x, args = NULL, keywords = NULL) {
-    .Call(`_reticulate_py_call_impl`, x, args, keywords)
+py_call_impl <- function(x, args) {
+    .Call(`_reticulate_py_call_impl`, x, args)
 }
 
 py_dict_impl <- function(keys, items, convert) {
@@ -293,6 +293,10 @@ py_run_file_impl <- function(file, local = FALSE, convert = TRUE) {
 
 py_eval_impl <- function(code, convert = TRUE) {
     .Call(`_reticulate_py_eval_impl`, code, convert)
+}
+
+py_convert_arrow_strings <- function(x) {
+    .Call(`_reticulate_py_convert_arrow_strings`, x)
 }
 
 py_convert_pandas_series <- function(series_) {

@@ -121,6 +121,11 @@ eng_python <- function(options) {
   # a list of pending plots / outputs
   .engine_context$pending_plots <- stack()
 
+  # A nested knit must not send its implicit plots to the outer snippet.
+  previous_show <- .engine_context$show
+  .engine_context$show <- NULL
+  on.exit(.engine_context$show <- previous_show, add = TRUE)
+
   eng_python_initialize(options = options, envir = environment())
 
   # helper function for extracting range of code, dropping blank lines
@@ -197,6 +202,7 @@ eng_python <- function(options) {
 
   # Stash some options.
   is_hold <- identical(options$results, "hold")
+  echo_source <- !is_hold && !identical(options$echo, FALSE)
   is_include <- isTRUE(options$include)
   jupyter_compat <- isTRUE(options$jupyter_compat)
 
@@ -235,6 +241,43 @@ eng_python <- function(options) {
     }, add = TRUE)
   }
 
+  # Emit the pending source once, before the first result from this snippet.
+  emit <- function(value) {
+    if (echo_source && pending_source_index <= range[2]) {
+      src <- extract(code, c(pending_source_index, range[2]))
+      if (!identical(options$collapse, TRUE) && identical(options$strip.white, TRUE))
+        src <- sub("^\\n+", "", sub("\\n+$", "", src))
+      outputs$push(structure(list(src = src), class = "source"))
+      pending_source_index <<- range[2] + 1L
+    }
+    if (is_include)
+      outputs_target$push(value)
+  }
+
+  hook <- import("rpytools.output")$knitr_capture()
+  capture <- hook$`__enter__`()
+  on.exit(hook$`__exit__`(NULL, NULL, NULL), add = TRUE)
+
+  # A nested py_capture_output() owns its own stream. Only flush the
+  # snippet's capture when pyplot.show() displays a plot.
+  show <- function(value) {
+    before <- capture$collect_output()
+    if (nzchar(before))
+      emit(before)
+    emit(value)
+  }
+
+  capture_output <- function(expr) {
+    capture$`__enter__`()
+    .engine_context$show <- show
+    on.exit({
+      .engine_context$show <- NULL
+      capture$`__exit__`()
+    })
+    force(expr)
+    capture$collect_output()
+  }
+
   for (i in seq_along(ranges)) {
 
     # extract range
@@ -254,7 +297,7 @@ eng_python <- function(options) {
     # run code and capture output
     captured_stdout <- if (capture_errors) {
       tryCatch(
-        py_compile_eval(snippet, compile_mode),
+        py_compile_eval(snippet, compile_mode, capture = capture_output),
         error = function(e) {
 
           # if the chunk option is error = FALSE (the default).
@@ -272,7 +315,7 @@ eng_python <- function(options) {
 
     }
     else
-      py_compile_eval(snippet, compile_mode)
+      py_compile_eval(snippet, compile_mode, capture = capture_output)
 
     # handle matplotlib plots and other special output
     captured <- eng_python_autoprint(
@@ -285,56 +328,18 @@ eng_python <- function(options) {
     if (suppress)
       captured <- captured_stdout
 
-    # emit outputs if we have any
-    has_outputs <-
-      !.engine_context$pending_plots$empty() ||
-      !identical(captured, "")
+    if (!identical(captured, ""))
+      emit(captured)
+    for (plot in .engine_context$pending_plots$data())
+      emit(plot)
+    .engine_context$pending_plots$clear()
 
-    if (has_outputs) {
-
-      # append pending source to outputs (respecting 'echo' option)
-      if (!identical(options$echo, FALSE) && !is_hold) {
-        extracted <- extract(code, c(pending_source_index, range[2]))
-        if(!identical(options$collapse, TRUE) &&
-           identical(options$strip.white, TRUE)) {
-          extracted <- sub("^\\n+", "", sub("\\n+$", "", extracted))
-          # trimws(whitespace = ) requires R 3.6
-          # extracted <- trimws(extracted, whitespace = "[\n]")
-        }
-        output <- structure(list(src = extracted), class = "source")
-        outputs$push(output)
-      }
-
-      # append captured outputs (respecting 'include' option)
-      if (is_include) {
-        # append captured output
-        if (!identical(captured, ""))
-          outputs_target$push(captured)
-
-        # append captured images / figures
-        for (plot in .engine_context$pending_plots$data())
-          outputs_target$push(plot)
-        .engine_context$pending_plots$clear()
-      }
-
-      # update pending source range
-      pending_source_index <- range[2] + 1
-
-      # bail if we had an error with 'error=FALSE'
-      if (had_error && identical(options$error, FALSE))
-        break
-
-    }
+    if (had_error && identical(options$error, FALSE))
+      break
   }
 
   # if we have leftover input, add that now
-  has_leftovers <-
-    !had_error &&
-    !identical(options$echo, FALSE) &&
-    !identical(options$results, "hold") &&
-    pending_source_index <= n
-
-  if (has_leftovers) {
+  if (!had_error && echo_source && pending_source_index <= n) {
     leftover <- extract(code, c(pending_source_index, n))
     output <- structure(list(src = leftover), class = "source")
     outputs$push(output)
@@ -577,8 +582,9 @@ eng_python_initialize_matplotlib <- function(options, envir) {
     hook <- getOption("reticulate.engine.matplotlib.show", eng_python_matplotlib_show)
     graphic <- hook(plt, options)
 
-    # update set of pending plots
-    .engine_context$pending_plots$push(graphic)
+    # Plots shown implicitly at chunk end are queued after the source.
+    show <- .engine_context$show %||% .engine_context$pending_plots$push
+    show(graphic)
 
     # return None to ensure no printing of output here (just inclusion of
     # plot as a side effect)
@@ -649,32 +655,6 @@ eng_python_validate_options <- function(options) {
   options
 }
 
-eng_python_is_matplotlib_output <- function(value) {
-
-  matplotlib_plot_types <- c("matplotlib.artist.Artist",
-                             "matplotlib.container.Container",
-                             "matplotlib.image.AxesImage",
-                             "matplotlib.image.BboxImage",
-                             "matplotlib.image.FigureImage",
-                             "matplotlib.image.NonUniformImage",
-                             "matplotlib.image.PcolorImage")
-
-  if (inherits(value, c("python.builtin.tuple", "python.builtin.list")) &&
-      length(value) > 0L) {
-
-    # some functions returned list-"boxed" images, like [<img>]
-    if (inherits(py_get_item(value, 0L), matplotlib_plot_types))
-      return(TRUE)
-
-    # plt.hist returns (<np.array>, <np.array>, <img>)
-    if(length(value) > 1L &&
-       inherits(py_get_item(value, length(value)-1L), matplotlib_plot_types))
-      return(TRUE)
-  }
-
-  inherits(value, matplotlib_plot_types)
-}
-
 eng_python_is_seaborn_output <- function(value) {
   inherits(value, "seaborn.axisgrid.Grid")
 }
@@ -726,11 +706,10 @@ eng_python_autoprint <- function(captured, options) {
   # check if output format is html
   isHtml <- knitr::is_html_output()
 
-  if (eng_python_is_matplotlib_output(value)) {
-    # We handle pending Matplotlib plots with fignums check later.
-
-    # Always suppress Matplotlib reprs
-    return("")
+  if (isTRUE(.globals$matplotlib_initialized) &&
+      import("rpytools.output")$is_matplotlib_output(value)) {
+    # Matplotlib reprs are suppressed by the display hook. Keep explicit prints.
+    return(captured)
 
   } else if (eng_python_is_seaborn_output(value)) {
 

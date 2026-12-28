@@ -1,7 +1,35 @@
 # reticulate (development version)
 
+- Automatic conversion of a Python function's return value now finds
+  `py_to_r()` methods defined in the caller's environment.
+
+- Calling Python functions from R uses fewer allocations. Python parameters
+  named `callable` or `list2` now work, and `return()` in an argument exits
+  the calling R function before the Python call runs.
+
+- `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
+  buffers, avoiding an intermediate array of Python strings. It also
+  avoids copying references for Python-backed pandas strings and aligned,
+  column-major NumPy object arrays containing only strings and missing
+  values. Both paths support the default `str` dtype in pandas 3.
+
+- `py_to_r()` now converts nullable pandas integer, floating-point, and
+  Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
+  the R vector once, even when large integers require doubles.
+
+- Automatic conversion of Python function results now skips a temporary R
+  wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
+  short calls and lets Python release large results without waiting for R's
+  garbage collector.
+
+- Calling a Python function from R now preserves the random seed restored by
+  `withr::with_seed()` in an R callback.
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
+
+- In Python chunks, knitr now preserves the order of printed text and
+  Matplotlib plots displayed with `plt.show()` inside a loop.
 
 - `py_to_r()` now uses a compact R sequence for pandas Series names and
   DataFrame column names when the index is a contiguous `RangeIndex` and

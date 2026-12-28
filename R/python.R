@@ -1005,8 +1005,8 @@ iter_next <- function(it, completed = NULL) {
 #'
 #' @export
 py_call <- function(x, ...) {
-  dots <- split_named_unnamed(list(...))
-  py_call_impl(x, dots$unnamed, dots$named)
+  args <- list(...)
+  py_call_impl(x, args)
 }
 
 
@@ -1341,34 +1341,11 @@ py_ellipsis <- function() {
 }
 
 #' @importFrom rlang list2
-py_callable_as_function <- function(callable) {
-
-  force(callable)
-
-  as.function.default(c(py_get_formals(callable), quote({
-    cl <- sys.call()
-    cl[[1L]] <- list2
-
-    call_args <- split_named_unnamed(eval(cl, parent.frame()))
-    result <- py_call_impl(callable, call_args$unnamed, call_args$named)
-
-    if(py_get_convert(callable))
-      result <- py_to_r(result)
-
-    if (is.null(result))
-      invisible(result)
-    else
-      result
-  })))
-}
-
-
-split_named_unnamed <- function(x) {
-  nms <- names(x)
-  if (is.null(nms))
-    return(list(unnamed = x, named = list()))
-  named <- nzchar(nms)
-  list(unnamed = x[!named], named = x[named])
+py_callable_as_function <- function(.callable) {
+  # Dotted names can't collide with Python parameters.
+  as.function.default(c(py_get_formals(.callable), quote(
+    .External2(.reticulate_py_call_as_r, .callable)
+  )))
 }
 
 

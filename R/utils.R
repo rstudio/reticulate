@@ -103,14 +103,9 @@ get_r_trace <- function(maybe_use_cached = FALSE, trim_tail = 1L) {
 call_r_function <- function(fn, args, named_args) {
   withRestarts(
 
-    withCallingHandlers({
-      # do.call() uses native symbols. Escaping an unrepresentable character
-      # could turn two distinct keyword arguments into the same name.
-      keys <- names(named_args)
-      if (length(keys) && !identical(keys, enc2native(keys)))
-        stop("Python keyword names must be representable in R's native encoding.")
-      return(list(do.call(fn, c(args, named_args)), NULL))
-    },
+    withCallingHandlers(
+
+      return(list(do.call(fn, c(args, named_args)), NULL)),
 
       python.builtin.BaseException = function(e) {
         # check if rethrowing an exception that we've already seen

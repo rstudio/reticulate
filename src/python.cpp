@@ -2768,7 +2768,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
       rArgs[i] = py_to_r(PyTuple_GetItem(args, i + 1), convert);
 
     // get keyword arguments
-    if (keywords != NULL) {
+    Py_ssize_t nkeywords = keywords ? PyDict_Size(keywords) : 0;
+    if (nkeywords) {
 
       if (convert) {
         rKeywords = py_to_r(keywords, convert);
@@ -2776,9 +2777,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
 
         PyObject *key, *value;
         Py_ssize_t pos = 0;
-        Py_ssize_t size = PyDict_Size(keywords);
-        rKeywords = List(size);
-        CharacterVector names(size);
+        rKeywords = List(nkeywords);
+        CharacterVector names(nkeywords);
         Py_ssize_t i = 0;
 
         while (PyDict_Next(keywords, &pos, &key, &value)) {
@@ -2790,6 +2790,17 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
         rKeywords.names() = names;
       }
 
+      // do.call() can escape unrepresentable keywords into other names.
+      // Only check the round trip if R translated the name.
+      SEXP names = Rf_getAttrib(rKeywords, R_NamesSymbol);
+      for (Py_ssize_t i = 0; i < nkeywords; ++i) {
+        SEXP key = STRING_ELT(names, i);
+        const char* native = Rf_translateChar(key);
+        if (native != CHAR(key) &&
+            strcmp(CHAR(key), Rf_reEnc(native, CE_NATIVE, CE_UTF8, 0)) != 0)
+          return PythonCallResult::error(
+            "Python keyword names must be representable in R's native encoding.");
+      }
     }
 
   } catch (const PythonException& e) {

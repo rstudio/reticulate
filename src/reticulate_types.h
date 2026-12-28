@@ -11,12 +11,12 @@ using namespace reticulate::libpython;
 #include "r_api.h"
 
 inline void python_object_finalize(SEXP object);
-SEXP py_callable_as_function(SEXP refenv, bool convert);
+SEXP py_callable_as_function(SEXP refenv, PyObject* object);
 SEXP py_class_names(PyObject*, bool exception);
 SEXP py_to_r_wrapper(SEXP ref);
 bool is_py_object(SEXP x);
 bool try_py_resolve_module_proxy(SEXP);
-SEXP new_refenv();
+SEXP new_refenv(SEXP parent = R_EmptyEnv);
 SEXP py_exception_as_condition(PyObject*, SEXP refenv);
 
 extern SEXP sym_py_object;
@@ -55,7 +55,7 @@ public:
     Rf_setAttrib(refenv, R_ClassSymbol, py_class_names(object, exception));
 
     if (callable) {
-      SEXP r_fn = PROTECT(py_callable_as_function(refenv, convert));
+      SEXP r_fn = PROTECT(py_callable_as_function(refenv, object));
       r_fn = PROTECT(py_to_r_wrapper(r_fn));
       this->set__(r_fn); // PROTECT()
       UNPROTECT(4);

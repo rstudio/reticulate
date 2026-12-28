@@ -1,5 +1,20 @@
 # reticulate (development version)
 
+- In local benchmarks, reading scalar Python attributes with `$` or `[[`
+  took about 70% less time. The default `$`, `[[`, and `[` methods for Python
+  objects and `$` for modules now skip a temporary R wrapper when converting
+  scalars, lists, and NumPy arrays. Python can release these values without
+  waiting for R's garbage collector. These methods also find `py_to_r()`
+  methods defined in the caller's environment.
+
+- For Python objects with `__getitem__`, the default `[[` and `[` methods now
+  try item lookup first for string keys. They read the corresponding
+  attribute only if item lookup fails, evaluating a fallback property once
+  instead of twice.
+
+- Converting a Python exception to an R condition no longer leaks a
+  reference to its `call` attribute.
+
 - `r_to_py()` can reuse Python strings for repeated values in character
   vectors, arrays and data frame columns, reducing conversion time and
   memory use.
@@ -29,8 +44,8 @@
   short calls and lets Python release large results without waiting for R's
   garbage collector.
 
-- Calling a Python function from R now preserves the random seed restored by
-  `withr::with_seed()` in an R callback.
+- Calling a Python function or reading a Python property from R now preserves
+  the random seed restored by `withr::with_seed()` in an R callback.
 
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.

@@ -111,7 +111,6 @@ bool is_py_object(SEXP x);
 RcppExport SEXP _reticulate_is_py_object(SEXP xSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type x(xSEXP);
     rcpp_result_gen = Rcpp::wrap(is_py_object(x));
     return rcpp_result_gen;
@@ -122,20 +121,8 @@ SEXP py_to_r_cpp(SEXP x);
 RcppExport SEXP _reticulate_py_to_r_cpp(SEXP xSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< SEXP >::type x(xSEXP);
     rcpp_result_gen = Rcpp::wrap(py_to_r_cpp(x));
-    return rcpp_result_gen;
-END_RCPP
-}
-// py_get_formals
-SEXP py_get_formals(PyObjectRef callable);
-RcppExport SEXP _reticulate_py_get_formals(SEXP callableSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
-    Rcpp::traits::input_parameter< PyObjectRef >::type callable(callableSEXP);
-    rcpp_result_gen = Rcpp::wrap(py_get_formals(callable));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -348,27 +335,39 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_has_attr
-bool py_has_attr(PyObjectRef x, const std::string& name);
+bool py_has_attr(PyObjectRef x, const char* name);
 RcppExport SEXP _reticulate_py_has_attr(SEXP xSEXP, SEXP nameSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type name(nameSEXP);
+    Rcpp::traits::input_parameter< const char* >::type name(nameSEXP);
     rcpp_result_gen = Rcpp::wrap(py_has_attr(x, name));
     return rcpp_result_gen;
 END_RCPP
 }
 // py_get_attr
-PyObjectRef py_get_attr(PyObjectRef x, const std::string& name, bool silent);
+PyObjectRef py_get_attr(PyObjectRef x, const char* name, bool silent);
 RcppExport SEXP _reticulate_py_get_attr(SEXP xSEXP, SEXP nameSEXP, SEXP silentSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
-    Rcpp::traits::input_parameter< const std::string& >::type name(nameSEXP);
+    Rcpp::traits::input_parameter< const char* >::type name(nameSEXP);
     Rcpp::traits::input_parameter< bool >::type silent(silentSEXP);
     rcpp_result_gen = Rcpp::wrap(py_get_attr(x, name, silent));
+    return rcpp_result_gen;
+END_RCPP
+}
+// py_get_attr_or_item
+SEXP py_get_attr_or_item(PyObjectRef x, SEXP name, bool prefer_attr, SEXP caller, SEXP on_missing);
+RcppExport SEXP _reticulate_py_get_attr_or_item(SEXP xSEXP, SEXP nameSEXP, SEXP prefer_attrSEXP, SEXP callerSEXP, SEXP on_missingSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type name(nameSEXP);
+    Rcpp::traits::input_parameter< bool >::type prefer_attr(prefer_attrSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type caller(callerSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type on_missing(on_missingSEXP);
+    rcpp_result_gen = Rcpp::wrap(py_get_attr_or_item(x, name, prefer_attr, caller, on_missing));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -398,13 +397,12 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_get_item
-PyObjectRef py_get_item(PyObjectRef x, RObject key, bool silent);
+PyObjectRef py_get_item(PyObjectRef x, SEXP key, bool silent);
 RcppExport SEXP _reticulate_py_get_item(SEXP xSEXP, SEXP keySEXP, SEXP silentSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
-    Rcpp::traits::input_parameter< RObject >::type key(keySEXP);
+    Rcpp::traits::input_parameter< SEXP >::type key(keySEXP);
     Rcpp::traits::input_parameter< bool >::type silent(silentSEXP);
     rcpp_result_gen = Rcpp::wrap(py_get_item(x, key, silent));
     return rcpp_result_gen;
@@ -500,7 +498,6 @@ SEXP py_dict_get_item(PyObjectRef dict, RObject key);
 RcppExport SEXP _reticulate_py_dict_get_item(SEXP dictSEXP, SEXP keySEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
-    Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type dict(dictSEXP);
     Rcpp::traits::input_parameter< RObject >::type key(keySEXP);
     rcpp_result_gen = Rcpp::wrap(py_dict_get_item(dict, key));
@@ -870,7 +867,6 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_is_callable", (DL_FUNC) &_reticulate_py_is_callable, 1},
     {"_reticulate_is_py_object", (DL_FUNC) &_reticulate_is_py_object, 1},
     {"_reticulate_py_to_r_cpp", (DL_FUNC) &_reticulate_py_to_r_cpp, 1},
-    {"_reticulate_py_get_formals", (DL_FUNC) &_reticulate_py_get_formals, 1},
     {"_reticulate_r_to_py_impl", (DL_FUNC) &_reticulate_r_to_py_impl, 2},
     {"_reticulate_install_interrupt_handlers", (DL_FUNC) &_reticulate_install_interrupt_handlers, 0},
     {"_reticulate_py_activate_virtualenv", (DL_FUNC) &_reticulate_py_activate_virtualenv, 1},
@@ -892,6 +888,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_new_ref", (DL_FUNC) &_reticulate_py_new_ref, 2},
     {"_reticulate_py_has_attr", (DL_FUNC) &_reticulate_py_has_attr, 2},
     {"_reticulate_py_get_attr", (DL_FUNC) &_reticulate_py_get_attr, 3},
+    {"_reticulate_py_get_attr_or_item", (DL_FUNC) &_reticulate_py_get_attr_or_item, 5},
     {"_reticulate_py_set_attr", (DL_FUNC) &_reticulate_py_set_attr, 3},
     {"_reticulate_py_del_attr", (DL_FUNC) &_reticulate_py_del_attr, 2},
     {"_reticulate_py_get_item", (DL_FUNC) &_reticulate_py_get_item, 3},

@@ -71,14 +71,11 @@
 #' @rdname py_get_item
 #' @export
 `[.python.builtin.object` <- function(x, ...) {
-
-  key <- dots_to__getitem__key(..., .envir = parent.frame())
-
-  out <- if(inherits(key, "python.builtin.tuple"))
-    py_get_item(x, key)
-  else
-    py_get_attr_or_item(x, key, FALSE) # prefer_attr = FALSE
-  py_maybe_convert(out, py_has_convert(x))
+  caller <- parent.frame()
+  key <- dots_to__getitem__key(..., .envir = caller)
+  if (is.numeric(key))
+    key <- as.integer(key)
+  py_get_attr_or_item(x, key, FALSE, caller)
 }
 
 #' @rdname py_get_item

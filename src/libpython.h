@@ -267,6 +267,7 @@ LIBPYTHON_EXTERN int (*PyObject_HasAttrStringWithError)(PyObject*, const char *)
 LIBPYTHON_EXTERN int (*PyObject_GetOptionalAttrString)(PyObject* obj, const char* attr_name, PyObject** result);
 
 
+LIBPYTHON_EXTERN int (*PyMapping_Check)(PyObject*);
 LIBPYTHON_EXTERN PyObject* (*PyObject_GetItem)(PyObject*, PyObject*);
 LIBPYTHON_EXTERN int (*PyObject_SetItem)(PyObject*, PyObject*, PyObject*);
 LIBPYTHON_EXTERN int (*PyObject_DelItem)(PyObject*, PyObject*);

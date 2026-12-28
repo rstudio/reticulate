@@ -59,7 +59,7 @@ SEXP sym_convert;
 
 SEXP r_func_py_filter_classes;
 SEXP r_func_get_r_trace;
-SEXP r_func_py_callable_as_function;
+SEXP py_call_body;
 SEXP r_func_list2;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
@@ -108,7 +108,7 @@ void reticulate_init(DllInfo *dll) {
   ns_reticulate = reticulate_find_namespace("reticulate");
 
   r_func_py_filter_classes = reticulate_get_ns_var("py_filter_classes");
-  r_func_py_callable_as_function = reticulate_get_ns_var("py_callable_as_function");
+  py_call_body = reticulate_get_ns_var("py_call_body");
   r_func_list2 = Rf_findFun(Rf_install("list2"), ns_reticulate);
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
@@ -263,13 +263,18 @@ PyObject* py_capsule_new(SEXP object) {
 
 }
 
-PyObject* py_get_attr(PyObject* object, const std::string& name) {
-
-  PyObject* attr = PyObject_GetAttrString(object, name.c_str());
-  if(attr == NULL)
+static PyObject* get_optional_attr(PyObject* object, const char* name) {
+  PyObject* attr;
+  if (PyObject_GetOptionalAttrString(object, name, &attr) < 0)
     PyErr_Clear();
   return attr;
+}
 
+static PyObject* get_attr(PyObject* object, const char* name) {
+  PyObject* attr = PyObject_GetAttrString(object, name);
+  if (attr == NULL)
+    throw PythonException(py_fetch_error());
+  return attr;
 }
 
 bool is_r_object_capsule(PyObject* capsule) {
@@ -567,14 +572,6 @@ SEXP eval_call(SEXP r_func, SEXP arg) {
 }
 
 static inline
-SEXP eval_call_fast_unsafe(SEXP r_func, SEXP arg) {
-  SEXP cl = PROTECT(Rf_lang2(r_func, arg));
-  SEXP res = Rf_eval(cl, ns_reticulate);
-  UNPROTECT(1);
-  return res;
-}
-
-static inline
 SEXP eval_call(SEXP r_func, SEXP arg1, SEXP arg2) {
   RObject cl(Rf_lang3(r_func, arg1, arg2));
   return Rcpp_fast_eval(cl, ns_reticulate);
@@ -840,22 +837,13 @@ SEXP py_class_names(PyObject* object) {
 }
 
 
-// needs to be defined here, though only used in reticulate_types.h
-SEXP new_refenv() {
-
+SEXP new_refenv(SEXP parent) {
 #if defined(R_VERSION) && R_VERSION >= R_Version(4, 1, 0)
-  return R_NewEnv(/*enclos =*/ R_EmptyEnv, /*hash =*/ false, /*size =*/ 0);
+  return R_NewEnv(parent, /*hash =*/ false, /*size =*/ 0);
 #else
-  // R_NewEnv() C func introducted in R 4.1.
-  // Prior to that, we need to call R func new.env()
-  static SEXP call = []() {
-    SEXP call = Rf_lang3(Rf_findFun(Rf_install("new.env"), R_BaseEnv),
-                    /*hash =*/ Rf_ScalarLogical(FALSE),
-                    /*parent =*/ R_EmptyEnv);
-    R_PreserveObject(call);
-    return call;
-  }();
-  return Rf_eval(call, R_BaseEnv);
+  static SEXP new_env = Rf_install("new.env");
+  RObject call(Rf_lang3(new_env, Rf_ScalarLogical(FALSE), parent));
+  return Rcpp_fast_eval(call, R_BaseEnv);
 #endif
 }
 
@@ -1537,16 +1525,24 @@ PyObject* get_np_nditer() {
 }
 
 
-SEXP py_callable_as_function(SEXP callable, bool convert) {
-  SEXP f = PROTECT(eval_call_fast_unsafe(r_func_py_callable_as_function, callable));
+static SEXP py_get_formals(PyObject* callable);
 
-  // copy over class attribute
-  Rf_setAttrib(f, R_ClassSymbol, Rf_getAttrib(callable, R_ClassSymbol));
+SEXP py_callable_as_function(SEXP refenv, PyObject* object) {
+  static SEXP sym_function = Rf_install("function"); // R_FunctionSymbol requires R 4.1
+  static SEXP sym_callable = Rf_install(".callable");
 
-  // save reference to underlying py_object
-  Rf_setAttrib(f, sym_py_object, callable);
+  // Use the formals pairlist directly. as.function() would require a
+  // named list and then build a second pairlist from it.
+  SEXP formals = PROTECT(py_get_formals(object));
+  SEXP env = PROTECT(new_refenv(ns_reticulate));
+  Rf_defineVar(sym_callable, refenv, env);
+  SEXP def = PROTECT(Rf_lang3(sym_function, formals, py_call_body));
+  SEXP f = PROTECT(Rcpp_fast_eval(def, env));
 
-  UNPROTECT(1);
+  Rf_setAttrib(f, R_ClassSymbol, Rf_getAttrib(refenv, R_ClassSymbol));
+  Rf_setAttrib(f, sym_py_object, refenv);
+
+  UNPROTECT(4);
   return f;
 }
 
@@ -1586,7 +1582,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple = true);
 //' @return \code{TRUE} or \code{FALSE}.
 //' @export
 //' @keywords internal
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 bool is_py_object(SEXP x) {
   if(Rf_isObject(x)) {
     switch (TYPEOF(x)) {
@@ -1625,13 +1621,13 @@ SEXP py_to_r(PyObject* x, bool convert) {
 // An offset can't identify a zone and utcoffset(None) needn't be supported.
 PyObject* datetime_zone_key(PyObject* item) {
   // NumPy datetime64 has no time zone. Avoid a failed lookup per scalar.
-  PyObjectPtr tz(isPyArrayScalar(item) ? NULL : py_get_attr(item, "tzinfo"));
+  PyObjectPtr tz(isPyArrayScalar(item) ? NULL : get_optional_attr(item, "tzinfo"));
   if (tz.is_null() || tz.get() == Py_None) {
     Py_IncRef(Py_None);
     return Py_None;
   }
   for (auto name : {"zone", "key"}) {
-    PyObjectPtr id(py_get_attr(tz, name));
+    PyObjectPtr id(get_optional_attr(tz, name));
     if (!id.is_null() && PyUnicode_Check(id.get()))
       return id.detach();
   }
@@ -1793,7 +1789,7 @@ static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
 }
 
 
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 SEXP py_to_r_cpp(SEXP x) {
 
   // reflect non python objects
@@ -2203,12 +2199,8 @@ void GrowList(SEXP args_list, SEXP tag, SEXP dflt) {
   UNPROTECT(2);
 }
 
-// [[Rcpp::export]]
-SEXP py_get_formals(PyObjectRef callable)
+static SEXP py_get_formals(PyObject* callable)
 {
-  GILScope _gil;
-  PyObject* callable_ = callable.get();
-
   static PyObject *inspect_module = NULL;
   static PyObject *inspect_signature = NULL;
   static PyObject *inspect_Parameter = NULL;
@@ -2244,7 +2236,7 @@ SEXP py_get_formals(PyObjectRef callable)
 
   }
 
-  PyObjectPtr sig(PyObject_CallFunctionObjArgs(inspect_signature, callable_, NULL));
+  PyObjectPtr sig(PyObject_CallFunctionObjArgs(inspect_signature, callable, NULL));
   if (sig.is_null())
   {
     // inspect.signature() can error on builtins in cpython,
@@ -3647,11 +3639,10 @@ PyObjectRef py_new_ref(PyObjectRef x, SEXP convert) {
 //' @return \code{TRUE} if the object has the attribute \code{name}, and
 //'   \code{FALSE} otherwise.
 //' @export
-// [[Rcpp::export]]
-bool py_has_attr(PyObjectRef x, const std::string& name) {
+// [[Rcpp::export(rng = false)]]
+bool py_has_attr(PyObjectRef x, const char* name) {
   GILScope _gil;
-  PyObject* x_ = x.get(); // ensure python initialized, module proxy resolved
-  return py_has_attr(x_, name.c_str());
+  return py_has_attr(x.get(), name);
 }
 
 //' Get an attribute of a Python object
@@ -3663,25 +3654,96 @@ bool py_has_attr(PyObjectRef x, const std::string& name) {
 //'
 //' @return Attribute of Python object
 //' @export
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 PyObjectRef py_get_attr(PyObjectRef x,
-                        const std::string& name,
+                        const char* name,
                         bool silent = false)
 {
   GILScope _gil;
-  PyObject* x_ = x.get(); // ensure python initialized, module proxy resolved
-  PyObject *attr = PyObject_GetAttrString(x_, name.c_str()); // new ref
+  PyObject* attr = silent ? get_optional_attr(x.get(), name) : get_attr(x.get(), name);
+  if (attr == NULL)
+    return PyObjectRef(R_NilValue, false);
+  return PyObjectRef(attr, x.convert());
+}
 
-  if (attr == NULL) {
-    if (silent) {
-      PyErr_Clear();
-      return PyObjectRef(R_NilValue, false);
-    } else {
-      throw PythonException(py_fetch_error());
-    }
+// Callables and exceptions keep their wrappers even for scalar subclasses.
+static SEXP py_convert_result(PyObjectPtr& value) {
+  if (PyCallable_Check(value) || PyExceptionInstance_Check(value))
+    return py_ref(value.detach(), true);
+  return py_to_r_cpp(value, true);
+}
+
+static PyObject* get_item(PyObject* x, SEXP key) {
+  PyObjectPtr py_key(r_to_py(key, false));
+  return PyObject_GetItem(x, py_key);
+}
+
+static bool can_index_by_name(PyObject* x) {
+  // Check the mapping slot without binding __getitem__ a second time.
+  // Classes without a mapping slot may still support __class_getitem__.
+  // Keep attribute priority there unless the class exposes __getitem__.
+  return PyMapping_Check(x) || (PyType_Check(x) && py_has_attr(x, "__getitem__"));
+}
+
+// Brackets prefer items. For backwards compatibility a string key can
+// also name an attribute, including on objects without __getitem__.
+static PyObject* get_item_or_attr(PyObject* x, SEXP key) {
+  const char* name = TYPEOF(key) == STRSXP ? as<const char*>(key) : NULL;
+  if (name && !can_index_by_name(x)) {
+    PyObject* attr = get_optional_attr(x, name);
+    if (attr)
+      return attr;
+    name = NULL;
   }
 
-  return PyObjectRef(attr, x.convert());
+  PyObject* item = get_item(x, key);
+  if (item)
+    return item;
+
+  // Only evaluate a fallback property on a miss. Preserve the original
+  // item error if the attribute is also unavailable.
+  if (name) {
+    PyErrorScopeGuard error;
+    item = get_optional_attr(x, name);
+  }
+  if (item == NULL)
+    throw PythonException(py_fetch_error());
+  PyErr_Clear();
+  return item;
+}
+
+// [[Rcpp::export(rng = false)]]
+SEXP py_get_attr_or_item(PyObjectRef x, SEXP name, bool prefer_attr,
+                         SEXP caller, SEXP on_missing = R_NilValue) {
+  // Ordinary objects return NULL for a serialized reference. Modules report
+  // invalid references and can resolve a delayed import on first use.
+  if (on_missing == R_NilValue && x.is_null_xptr())
+    return R_NilValue;
+
+  RObject result;
+  bool found;
+  {
+    GILScope _gil;
+    PyObject* object = x.get();
+    PyObjectPtr value;
+    if (!prefer_attr)
+      value.assign(get_item_or_attr(object, name));
+    else if (on_missing == R_NilValue)
+      value.assign(get_attr(object, as<const char*>(name)));
+    else
+      value.assign(get_optional_attr(object, as<const char*>(name)));
+
+    found = !value.is_null();
+    if (found) {
+      if (!x.convert())
+        return py_ref(value.detach(), false);
+      result = py_convert_result(value);
+    }
+  }
+  // Python None also converts to NULL. Only a failed lookup uses the fallback.
+  if (!found)
+    return eval_call(on_missing, x, name);
+  return py_to_r_dispatch(result, caller);
 }
 
 
@@ -3725,19 +3787,16 @@ PyObjectRef py_del_attr(PyObjectRef x, const std::string& name)
 
 //' @rdname py_get_item
 //' @export
-// [[Rcpp::export]]
-PyObjectRef py_get_item(PyObjectRef x, RObject key, bool silent = false)
+// [[Rcpp::export(rng = false)]]
+PyObjectRef py_get_item(PyObjectRef x, SEXP key, bool silent = false)
 {
   GILScope _gil;
-  PyObject* x_ = x.get(); // ensure python initialized, module proxy resolved
-  PyObjectPtr py_key(r_to_py(key, false));
-  PyObject *item = PyObject_GetItem(x_, py_key);
+  PyObject* item = get_item(x.get(), key);
   if (item == NULL) {
-    if (silent) {
-      PyErr_Clear();
-      return PyObjectRef(R_NilValue, false);
-    }
-    throw PythonException(py_fetch_error());
+    if (!silent)
+      throw PythonException(py_fetch_error());
+    PyErr_Clear();
+    return PyObjectRef(R_NilValue, false);
   }
   return PyObjectRef(item, x.convert());
 }
@@ -3911,14 +3970,9 @@ static SEXP py_call_as_r_impl(SEXP callable, SEXP args, SEXP caller) {
     GILScope _gil;
     bool convert = x.convert();
     PyObjectPtr res(py_call(x, args, convert));
-    if (!convert) {
-      result = py_ref(res.detach(), false);
-      return result;
-    }
-
-    // Callables and exceptions keep their wrappers even for scalar subclasses.
-    bool simple = !PyCallable_Check(res) && !PyExceptionInstance_Check(res);
-    result = py_to_r_cpp(res, true, simple);
+    if (!convert)
+      return py_ref(res.detach(), false);
+    result = py_convert_result(res);
   }
   // Drop the call's reference and release the GIL before an R method can
   // modify the result or wait for a Python worker.
@@ -3977,7 +4031,7 @@ PyObjectRef py_dict_impl(const List& keys, const List& items, bool convert) {
 }
 
 
-// [[Rcpp::export]]
+// [[Rcpp::export(rng = false)]]
 SEXP py_dict_get_item(PyObjectRef dict, RObject key) {
   GILScope _gil;
   PyObject* dict_ = dict.get(); // ensure python initialized, module proxy resolved
@@ -4265,13 +4319,6 @@ SEXP py_eval_impl(const std::string& code, bool convert = true) {
 
   // return (convert to R if requested)
   return py_to_r(res, convert);
-}
-
-static PyObject* get_attr(PyObject* object, const char* name) {
-  PyObject* attr = PyObject_GetAttrString(object, name);
-  if (attr == NULL)
-    throw PythonException(py_fetch_error());
-  return attr;
 }
 
 class PyBuffer {
@@ -4677,7 +4724,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   } else if (name == "string") {
     // Before pandas 1.3 only Python storage was available. Arrow-backed
     // strings (including "pyarrow_numpy") dispatch on the array below.
-    PyObjectPtr storage(py_get_attr(dtype, "storage"));
+    PyObjectPtr storage(get_optional_attr(dtype, "storage"));
     if (storage.is_null() || as_std_string(storage) == "python")
       return pandas_python_strings(series);
 
@@ -5387,8 +5434,7 @@ SEXP py_exception_as_condition(PyObject* object, SEXP refenv) {
   SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
 
   SET_VECTOR_ELT(out, 0, Rcpp::wrap(conditionMessage_from_py_exception(object)));
-  PyObject* call = py_get_attr(object, "call");
-  if(call != NULL)
+  if (PyObjectPtr call{get_optional_attr(object, "call")})
     SET_VECTOR_ELT(out, 1, py_to_r(call, true));
 
   Rf_setAttrib(out, R_NamesSymbol, names);

@@ -1,5 +1,72 @@
 context("objects")
 
+test_that("$ releases converted attributes but keeps explicit Python references", {
+  skip_if_no_python()
+  raw <- py_eval("type('Box', (), {'data': [1, 2, 3]})()", convert = FALSE)
+  box <- py_to_r(raw)
+  data <- py_get_attr(box, "data")
+  refcount <- import("sys")$getrefcount
+
+  before <- refcount(data)
+  result <- box$data
+  expect_identical(refcount(data), before)
+  expect_identical(result, 1:3)
+
+  expect_identical(py_id(raw$data), py_id(data))
+})
+
+test_that("attribute access finds py_to_r methods local to the caller", {
+  skip_if_no_python()
+  module <- import("types")$ModuleType("example")
+  module$child <- py_eval("type('AttrValue', (), {'value': 42})()")
+  py_to_r.__main__.AttrValue <- function(x) x$value
+
+  expect_identical(module$child, 42L)
+  expect_identical(module[["child"]], 42L)
+})
+
+test_that("brackets read a property only when the item is missing", {
+  skip_if_no_python()
+  x <- py_run_string("
+class Example:
+    reads = 0
+    lookups = 0
+    items = {'value': None}
+    @property
+    def value(self):
+        self.reads += 1
+        return self.reads
+    @property
+    def __getitem__(self):
+        self.lookups += 1
+        return self.items.__getitem__
+x = Example()
+", local = TRUE)$x
+
+  expect_null(x[["value"]])
+  expect_identical(x$reads, 0L)
+  expect_identical(x$lookups, 1L)
+  x$items <- dict()
+  expect_identical(x[["value"]], 1L)
+  expect_identical(x["value"], 2L)
+  expect_error(x[["missing"]], class = "python.builtin.KeyError")
+})
+
+test_that("indexing a Python class binds its item getter once", {
+  skip_if_no_python()
+  cls <- py_run_string("
+class Meta(type):
+    @property
+    def __getitem__(cls):
+        cls.calls += 1
+        return lambda key: cls.calls
+class Example(metaclass=Meta):
+    calls = 0
+", local = TRUE)$Example
+
+  expect_identical(cls[["key"]], 1L)
+})
+
 test_that("py_list_attributes() marks non-ASCII names as UTF-8", {
   skip_if_no_python()
   obj <- py_eval("type('Example', (), {'__dir__': lambda self: ['caf\\u00e9']})()")

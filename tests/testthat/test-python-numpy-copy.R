@@ -96,21 +96,32 @@ test_that("NumPy conversion preserves string widths and object values", {
   bytes <- matrix(c("a", "longer string", "", "z"), nrow = 2L)
   expect_identical(py_to_r(np$array(bytes, dtype = "S", order = "F")), bytes)
 
-  native <- enc2native("\u00e9")
-  scalar <- np$bytes_(charToRaw(native))
+  text <- "\u00e9\U0001f40d"
+  scalar <- np$bytes_(charToRaw(text))
   for (x in list(scalar, r_to_py(list(scalar)))) {
     result <- py_to_r(x)
-    expect_identical(result, native)
-    expect_identical(Encoding(result), "unknown")
+    expect_identical(result, text)
+    expect_identical(Encoding(result), "UTF-8")
   }
   x <- np$array(list(scalar, "\u03bb", NULL), dtype = "object")
-  expect_identical(py_to_r(x), array(c(native, "\u03bb", NA)))
+  expect_identical(py_to_r(x), array(c(text, "\u03bb", NA)))
+  expect_identical(py_to_r(np$array(list(scalar), dtype = "S")), array(text))
 
   if (package_version(py_to_r(np$`__version__`)) >= "2") {
     x <- np$array(values, dtype = np$dtypes$StringDType(), order = "F")
     x$setflags(write = FALSE)
     expect_identical(py_to_r(x), values)
   }
+})
+
+test_that("NumPy byte strings require UTF-8 for automatic conversion", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  x <- np$bytes_(as.raw(0xe9))
+  expect_error(py_to_r(x), "UTF-8.*convert = FALSE.*as.character.*as.raw")
+  expect_error(py_to_r(np$array(list("a", x), dtype = "S")), "UTF-8")
+  expect_identical(as.character(x, encoding = "latin1"), "\u00e9")
+  expect_identical(as.raw(x), as.raw(0xe9))
 })
 
 test_that("NumPy datetime arrays retain their units when converted", {

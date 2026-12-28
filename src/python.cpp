@@ -63,6 +63,7 @@ SEXP py_call_body;
 SEXP r_func_list2;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
+SEXP r_func_convert_callback_arg;
 SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
 SEXP r_func_r_convert_dataframe_column;
@@ -112,6 +113,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_list2 = Rf_findFun(Rf_install("list2"), ns_reticulate);
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
+  r_func_convert_callback_arg = reticulate_get_ns_var("convert_callback_arg");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
   r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
@@ -363,7 +365,28 @@ struct PyStringBuffer {
       throw PythonException(py_fetch_error());
   }
 
-  SEXP to_r(cetype_t unicode_encoding, bool truncate_at_nul) const {
+  void check_utf8() const {
+    // ASCII needs no decoding. Let Python validate the rest strictly.
+    const char* p = data;
+    const char* end = data + size;
+    while (p < end && static_cast<unsigned char>(*p) < 0x80)
+      ++p;
+    if (p == end)
+      return;
+
+    PyObjectPtr decoded(PyUnicode_DecodeUTF8(p, end - p, NULL));
+    if (!decoded.is_null())
+      return;
+    if (!PyErr_ExceptionMatches(PyExc_UnicodeDecodeError))
+      throw PythonException(py_fetch_error());
+    PyErr_Clear();
+    stop("Invalid UTF-8 in a NumPy byte string. Use `convert = FALSE` to keep "
+         "the Python object. For each byte string `x`, use "
+         "`as.character(x, encoding = \"latin1\")` for Latin-1 text or "
+         "`as.raw(x)` for the original bytes.");
+  }
+
+  SEXP to_r(bool truncate_at_nul) const {
     if (size > INT_MAX)
       stop("R character strings are limited to 2^31-1 bytes");
     int len = static_cast<int>(size);
@@ -374,7 +397,9 @@ struct PyStringBuffer {
         throw Rcpp::embedded_nul_in_string();
       len = static_cast<int>(nul - data);
     }
-    return Rf_mkCharLenCE(data, len, utf8.is_null() ? CE_NATIVE : unicode_encoding);
+    if (utf8.is_null())
+      check_utf8();
+    return Rf_mkCharLenCE(data, len, CE_UTF8);
   }
 };
 
@@ -384,12 +409,12 @@ std::string as_std_string(PyObject* str) {
 }
 
 SEXP as_r_char(PyObject* str) {
-  return PyStringBuffer(str).to_r(CE_UTF8, /*truncate_at_nul=*/false);
+  return PyStringBuffer(str).to_r(/*truncate_at_nul=*/false);
 }
 
 // R names have historically stopped at the first NUL.
-SEXP as_r_name(PyObject* str, cetype_t unicode_encoding) {
-  return PyStringBuffer(str).to_r(unicode_encoding, /*truncate_at_nul=*/true);
+SEXP as_r_name(PyObject* str) {
+  return PyStringBuffer(str).to_r(/*truncate_at_nul=*/true);
 }
 
 PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
@@ -406,6 +431,29 @@ PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
 
 PyObject* as_python_str(const std::string& str) {
   return PyUnicode_FromString(str.c_str());
+}
+
+const char* as_python_dict_key(SEXP key) {
+  cetype_t encoding = Rf_getCharCE(key);
+  if (encoding == CE_BYTES)
+    stop("Cannot convert an R list name with \"bytes\" encoding to a Python dictionary key.");
+
+  const char* name = Rf_translateCharUTF8(key);
+  if (name == CHAR(key))
+    return name;
+
+  // R escapes undecodable bytes as e.g. "<e9>", also a possible literal
+  // key. Compare with a translation that drops those bytes. Count characters
+  // because R's two APIs can map Latin-1 punctuation to different code points.
+  auto nchars = [](const char* s) {
+    size_t n = 0;
+    for (; *s; ++s)
+      n += (*s & 0xc0) != 0x80; // count UTF-8 leading bytes
+    return n;
+  };
+  if (nchars(name) != nchars(Rf_reEnc(CHAR(key), encoding, CE_UTF8, 0)))
+    stop("Cannot convert an R list name to UTF-8 without changing it.");
+  return name;
 }
 
 // The NumPy type used for conversion to R, or -1 for unsupported types.
@@ -491,18 +539,18 @@ bool is_python_str(PyObject* x) {
   return PyUnicode_Check(x) || is_numpy_str(x);
 }
 
-void set_stringified_name(SEXP names, R_xlen_t i, PyObject* key, cetype_t encoding) {
+void set_stringified_name(SEXP names, R_xlen_t i, PyObject* key) {
   PyObjectPtr str(PyObject_Str(key));
   if (str.is_null())
     throw PythonException(py_fetch_error());
-  SET_STRING_ELT(names, i, as_r_name(str, encoding));
+  SET_STRING_ELT(names, i, as_r_name(str));
 }
 
-void set_key_name(SEXP names, R_xlen_t i, PyObject* key, cetype_t encoding) {
+void set_key_name(SEXP names, R_xlen_t i, PyObject* key) {
   if (is_python_str(key))
-    SET_STRING_ELT(names, i, as_r_name(key, encoding));
+    SET_STRING_ELT(names, i, as_r_name(key));
   else
-    set_stringified_name(names, i, key, encoding);
+    set_stringified_name(names, i, key);
 }
 
 // check whether a PyObject is None
@@ -1596,9 +1644,28 @@ bool is_py_object(SEXP x) {
   return false;
 }
 
+static bool converting_callback_args = false;
+
+struct CallbackConversionError {
+  RObject condition;
+};
+
 inline SEXP py_to_r_dispatch(SEXP result, SEXP env = ns_reticulate) {
   if (!is_py_object(result))
     return result;
+
+  // Catch errors from R methods before they unwind past the Python caller.
+  // Nested conversions are already covered by the outer method's handler.
+  if (converting_callback_args) {
+    ScopedAssign guard(&converting_callback_args, false);
+    RObject out(eval_call(r_func_convert_callback_arg, result));
+    if (Rf_inherits(out, "interrupt"))
+      throw Rcpp::internal::InterruptedException();
+    if (Rf_inherits(out, "error"))
+      throw CallbackConversionError{out};
+    return VECTOR_ELT(out, 0);
+  }
+
   RObject call(Rf_lang2(r_func_py_to_r, result));
   return Rcpp_fast_eval(call, env);
 }
@@ -1939,7 +2006,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t pos = 0;
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
-      set_key_name(names, idx, key, CE_NATIVE);
+      set_key_name(names, idx, key);
       list[idx] = py_to_r(value, convert);
       idx++;
     }
@@ -2302,8 +2369,15 @@ static SEXP py_get_formals(PyObject* callable)
     if (param_default.is_null())
       throw PythonException(py_fetch_error());
 
-    if (param_default.get() != inspect_Parameter_empty)
-      arg_default = py_to_r(param_default, true); // needs protection before next potential R allocation
+    if (param_default.get() != inspect_Parameter_empty) {
+      // Python supplies omitted arguments. Don't decode bytes or traverse
+      // containers for formals(). Scalars and factories can be iterable too.
+      PyObject* value = param_default.get();
+      bool defer = PyBytes_Check(value) ||
+        (r_scalar_type(value) == NILSXP && !PyCallable_Check(value) &&
+         py_has_attr(value, "__iter__"));
+      arg_default = py_to_r(value, !defer);
+    }
 
     GrowList(r_args, name_sym, arg_default); // protects arg_default
   }
@@ -2631,7 +2705,7 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
       CharacterVector names = x.attr("names");
       SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
-        const char* name = Rf_translateChar(STRING_ELT(namesSEXP, i));
+        const char* name = as_python_dict_key(STRING_ELT(namesSEXP, i));
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());
@@ -2761,14 +2835,15 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
   List rKeywords;
 
   // Return conversion errors to Python so its except and finally blocks run.
-  // Rcpp::LongjumpException from an R converter must reach END_RCPP.
   try {
+    ScopedAssign guard(&converting_callback_args, true);
 
     for (Py_ssize_t i = 0; i < nargs; i++)
       rArgs[i] = py_to_r(PyTuple_GetItem(args, i + 1), convert);
 
     // get keyword arguments
-    if (keywords != NULL) {
+    Py_ssize_t nkeywords = keywords ? PyDict_Size(keywords) : 0;
+    if (nkeywords) {
 
       if (convert) {
         rKeywords = py_to_r(keywords, convert);
@@ -2776,13 +2851,12 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
 
         PyObject *key, *value;
         Py_ssize_t pos = 0;
-        Py_ssize_t size = PyDict_Size(keywords);
-        rKeywords = List(size);
-        CharacterVector names(size);
+        rKeywords = List(nkeywords);
+        CharacterVector names(nkeywords);
         Py_ssize_t i = 0;
 
         while (PyDict_Next(keywords, &pos, &key, &value)) {
-          set_stringified_name(names, i, key, CE_NATIVE);
+          set_stringified_name(names, i, key);
           rKeywords[i] = py_to_r(value, convert);
           i++;
         }
@@ -2790,8 +2864,21 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
         rKeywords.names() = names;
       }
 
+      // do.call() can escape unrepresentable keywords into other names.
+      // Only check the round trip if R translated the name.
+      SEXP names = Rf_getAttrib(rKeywords, R_NamesSymbol);
+      for (Py_ssize_t i = 0; i < nkeywords; ++i) {
+        SEXP key = STRING_ELT(names, i);
+        const char* native = Rf_translateChar(key);
+        if (native != CHAR(key) &&
+            strcmp(CHAR(key), Rf_reEnc(native, CE_NATIVE, CE_UTF8, 0)) != 0)
+          return PythonCallResult::error(
+            "Python keyword names must be representable in R's native encoding.");
+      }
     }
 
+  } catch (const CallbackConversionError& e) {
+    return PythonCallResult{NULL, r_to_py(e.condition, true)};
   } catch (const PythonException& e) {
     return PythonCallResult{NULL, r_to_py(e.condition, true)};
   } catch (const Rcpp::internal::InterruptedException&) {
@@ -3598,7 +3685,7 @@ CharacterVector py_list_attributes_impl(PyObjectRef x) {
   Py_ssize_t len = PyList_Size(attrs);
   CharacterVector attributes(len);
   for (Py_ssize_t i = 0; i < len; ++i)
-    SET_STRING_ELT(attributes, i, as_r_name(PyList_GetItem(attrs, i), CE_UTF8));
+    SET_STRING_ELT(attributes, i, as_r_name(PyList_GetItem(attrs, i)));
   return attributes;
 }
 
@@ -3941,8 +4028,8 @@ static PyObject* py_call(const PyObjectRef& x, SEXP args, bool convert) {
     for (R_xlen_t i = 0; i < n; i++) {
       if (!named(i))
         continue;
+      const char* name = as_python_dict_key(STRING_ELT(names, i));
       PyObjectPtr arg(r_to_py(VECTOR_ELT(args, i), convert));
-      const char* name = Rf_translateCharUTF8(STRING_ELT(names, i));
       if (PyDict_SetItemString(pyKeywords, name, arg) != 0)
         throw PythonException(py_fetch_error());
     }
@@ -3994,8 +4081,9 @@ static SEXP py_call_as_r(SEXP, SEXP, SEXP args, SEXP env) {
   SEXP call = PROTECT(Rf_eval(sys_call, env));
   SEXP caller = PROTECT(Rf_eval(parent_frame, env));
 
-  // Replay the original arguments with list2() for dynamic dots and exact
-  // keyword names, before acquiring the GIL or owning any C++ resources.
+  // Replay the original arguments with list2() for dynamic dots before
+  // acquiring the GIL or owning any C++ resources. This includes list2()'s
+  // handling of Unicode escapes such as "<U+00E9>" in spliced names.
   SEXP values = R_NilValue;
   if (CDR(call) != R_NilValue) {
     SEXP collect = PROTECT(Rf_lcons(r_func_list2, CDR(call)));
@@ -4115,14 +4203,13 @@ PyObjectRef py_dict_get_keys(PyObjectRef dict) {
 }
 
 // [[Rcpp::export]]
-CharacterVector py_dict_get_keys_as_str(PyObjectRef dict, bool mark_utf8 = false) {
+CharacterVector py_dict_get_keys_as_str(PyObjectRef dict) {
   GILScope _gil;
   PyObjectPtr keys(py_dict_get_keys_impl(dict));
   Py_ssize_t len = PyList_Size(keys);
   CharacterVector names(len);
-  cetype_t encoding = mark_utf8 ? CE_UTF8 : CE_NATIVE;
   for (Py_ssize_t i = 0; i < len; ++i)
-    set_key_name(names, i, PyList_GetItem(keys, i), encoding);
+    set_key_name(names, i, PyList_GetItem(keys, i));
   return names;
 }
 
@@ -5431,7 +5518,7 @@ SEXP py_exception_as_condition(PyObject* object, SEXP refenv) {
     SET_STRING_ELT(names, 1, Rf_mkChar("call"));
     return names;
   }();
-  SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+  Shield<SEXP> out(Rf_allocVector(VECSXP, 2));
 
   SET_VECTOR_ELT(out, 0, Rcpp::wrap(conditionMessage_from_py_exception(object)));
   if (PyObjectPtr call{get_optional_attr(object, "call")})
@@ -5440,7 +5527,6 @@ SEXP py_exception_as_condition(PyObject* object, SEXP refenv) {
   Rf_setAttrib(out, R_NamesSymbol, names);
   Rf_setAttrib(out, R_ClassSymbol, Rf_getAttrib(refenv, R_ClassSymbol));
   Rf_setAttrib(out, sym_py_object, refenv);
-  UNPROTECT(1);
   return out;
 }
 

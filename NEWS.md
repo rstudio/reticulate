@@ -103,9 +103,24 @@
   lists of strings, dictionary keys, and NumPy string arrays to R.
   `py_list_attributes()` now fills the R character vector directly.
 
-- `py_to_r()` now reads NumPy `bytes_` scalars in the native encoding,
-  fixing a crash when converting them on their own or in lists and object
-  arrays.
+- `py_to_r()` no longer crashes when converting NumPy `bytes_` scalars on
+  their own or in lists and object arrays.
+
+- `py_to_r()` now reads NumPy `bytes_` scalars and byte string arrays as UTF-8
+  in every locale. Invalid UTF-8 raises an error. Use `convert = FALSE` to
+  keep the Python object, then use `as.character(x, encoding = "latin1")`
+  for a Latin-1 byte string or `as.raw(x)` for the original bytes
+  (@greglum, #1973).
+
+- Dictionary keys now use UTF-8 in both directions. To keep distinct names
+  from colliding, `r_to_py()` rejects list names that cannot be converted
+  losslessly to UTF-8. The same check applies to keyword names in calls
+  to Python. R callbacks reject keyword names that R cannot represent in
+  its native encoding.
+
+- `formals()` now leaves byte strings and other non-text iterables used as
+  Python function defaults as Python objects. This lets you call a function
+  even if an unused default contains invalid UTF-8.
 
 - `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
   of `str` that define their own `__str__()` method. For string subclasses,

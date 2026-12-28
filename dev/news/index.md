@@ -2,6 +2,23 @@
 
 ## reticulate (development version)
 
+- Attribute access is much faster now. Reading scalar Python attributes
+  with `$` or `[[` took about 70% less time in local benchmarks. The
+  default `$`, `[[`, and `[` methods for Python objects and `$` for
+  modules now skip a temporary R wrapper when converting scalars, lists,
+  and NumPy arrays. Python can release these values without waiting for
+  R’s garbage collector. These methods also find
+  [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  methods defined in the caller’s environment.
+
+- For Python objects with `__getitem__`, the default `[[` and `[`
+  methods now try item lookup first for string keys. They read the
+  corresponding attribute only if item lookup fails, evaluating a
+  fallback property once instead of twice.
+
+- Converting a Python exception to an R condition no longer leaks a
+  reference to its `call` attribute.
+
 - [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   can reuse Python strings for repeated values in character vectors,
   arrays and data frame columns, reducing conversion time and memory
@@ -42,8 +59,8 @@
   speeds up short calls and lets Python release large results without
   waiting for R’s garbage collector.
 
-- Calling a Python function from R now preserves the random seed
-  restored by
+- Calling a Python function or reading a Python property from R now
+  preserves the random seed restored by
   [`withr::with_seed()`](https://withr.r-lib.org/reference/with_seed.html)
   in an R callback.
 

@@ -827,7 +827,11 @@ eng_python_autoprint <- function(captured, options) {
 
   if (py_has_method(value, "to_html")) {
 
-    data <- as_r_value(value$to_html())
+    to_html <- value$to_html
+    if (!import("rpytools.knitr")$can_call_without_args(to_html))
+      return(captured)
+
+    data <- as_r_value(to_html())
     .engine_context$pending_plots$push(knitr::raw_html(data))
     return("")
 

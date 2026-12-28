@@ -42,7 +42,8 @@
   knitr now tries the next available representation. For `(data, metadata)`
   pairs, it displays only the data. Consecutive Markdown displays now form
   separate blocks. With `include = FALSE` or `results = "hide"`, knitr skips
-  notebook formatting and HTML export.
+  notebook formatting and HTML export. The `to_html()` fallback now checks
+  that the method can be called without arguments.
 
 - `py_to_r()` now uses a compact R sequence for pandas Series names and
   DataFrame column names when the index is a contiguous `RangeIndex` and

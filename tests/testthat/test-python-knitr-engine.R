@@ -204,6 +204,30 @@ test_that("Hidden Python results run the code without formatting the value", {
   }
 })
 
+test_that("Python HTML export skips methods that require arguments", {
+  skip_if_not_installed("knitr")
+  skip_if_not_installed("rmarkdown")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'html')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class FileReport:",
+    "    def _repr_html_(self): return None",
+    "    def to_html(self, path): pass",
+    "    def __repr__(self): return 'plain report'",
+    "class InlineReport(FileReport):",
+    "    def to_html(self, path=None): return '<b>inline report</b>'",
+    "FileReport()",
+    "InlineReport()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_match(out, "plain report", fixed = TRUE)
+  expect_match(out, "<b>inline report</b>", fixed = TRUE)
+})
+
 test_that("Declining Markdown in LaTeX output preserves the Python text", {
   skip_if_not_installed("knitr")
 

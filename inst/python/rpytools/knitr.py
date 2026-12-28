@@ -1,3 +1,7 @@
+import inspect
+from collections.abc import Callable
+
+
 def notebook_repr(value: object, *formats: str) -> "tuple[str, str] | None":
     """Return the first available notebook representation without its metadata."""
     for kind in formats:
@@ -10,3 +14,13 @@ def notebook_repr(value: object, *formats: str) -> "tuple[str, str] | None":
         if data is not None:
             return kind, data
     return None
+
+
+def can_call_without_args(method: Callable) -> bool:
+    """Check the bound method without running the exporter."""
+    try:
+        inspect.signature(method).bind()
+    except (TypeError, ValueError):
+        # Required arguments or no inspectable signature.
+        return False
+    return True

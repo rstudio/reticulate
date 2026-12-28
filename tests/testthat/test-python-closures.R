@@ -14,6 +14,14 @@ test_that("R functions can accept named arguments from Python", {
   expect_equal(func(x = 15, y = 10), test$callFunc(pyfunc, y = 10, x = 15))
 })
 
+test_that("Python calls respect the random seed restored by an R callback", {
+  skip_if_no_python()
+  invoke <- py_eval("lambda f: f()")
+  withr::local_seed(1)
+  invoke(function() withr::with_seed(2, runif(1)))
+  expect_identical(runif(1), withr::with_seed(1, runif(1)))
+})
+
 test_that("R callbacks receive positional and keyword arguments with either conversion setting", {
   skip_if_no_python()
   invoke <- py_eval("lambda f: f(1, 2.5, label='\\u00fc\\U0001f40d')",

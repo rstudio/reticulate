@@ -41,6 +41,42 @@ def write_to_file_from_thread(path, lines):
 
 
 
+test_that("a Python worker can respond during S3 conversion of a call result", {
+  skip_if_no_python()
+  start <- py_run_string("
+def start() -> object:
+    import socket
+    import threading
+
+    server = socket.socket()
+    server.bind(('127.0.0.1', 0))
+    server.listen(1)
+
+    class WorkerReply:
+        port = server.getsockname()[1]
+
+    def reply() -> None:
+        with server, server.accept()[0] as client:
+            client.sendall(b'ok\\n')
+
+    threading.Thread(target=reply, daemon=True).start()
+    return WorkerReply()
+", local = TRUE)$start
+
+  # The worker can only reply once the conversion method connects.
+  receive <- function(x) {
+    con <- socketConnection("127.0.0.1", x$port, open = "rb", blocking = TRUE,
+                            timeout = 5)
+    on.exit(close(con))
+    readLines(con, n = 1L)
+  }
+  registerS3method("py_to_r", "__main__.WorkerReply", receive,
+                   asNamespace("reticulate"))
+  on.exit(rm(list = "py_to_r.__main__.WorkerReply",
+             envir = environment(py_to_r)$.__S3MethodsTable__.))
+  expect_identical(start(), "ok")
+})
+
 test_that("Python calls into R from a background thread are evaluated", {
 
   x <- 0L

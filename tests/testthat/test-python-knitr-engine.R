@@ -19,6 +19,67 @@ test_that("Altair concatenations have unique containers within and across chunks
 
 })
 
+test_that("Python loops interleave printed text and explicit Matplotlib plots", {
+  skip_on_cran()
+  skip_if_not_installed("knitr")
+  skip_if_not(py_module_available("matplotlib"))
+  dir <- withr::local_tempdir()
+  withr::local_dir(dir)
+
+  for (results in c("markup", "hold")) {
+    out <- knitr::knit(text = c(
+      sprintf("```{python, echo=FALSE, results='%s'}", results),
+      "import matplotlib.pyplot as plt",
+      "for i in [1, 2]:",
+      "    print('before', i)",
+      "    plt.plot([0, i])",
+      "    plt.show()",
+      "    print('after', i)",
+      "```"
+    ), quiet = TRUE)
+
+    markers <- gregexpr("before [12]|after [12]|\\.png|Line2D", out)
+    expect_identical(regmatches(out, markers)[[1L]],
+                     c("before 1", ".png", "after 1", "before 2", ".png", "after 2"))
+  }
+})
+
+test_that("Nested Python captures and chunks keep their own output", {
+  skip_on_cran()
+  skip_if_not_installed("knitr")
+  skip_if_not(py_module_available("matplotlib"))
+  dir <- withr::local_tempdir()
+  withr::local_dir(dir)
+
+  nested_show <- function() {
+    py_capture_output(py_run_string("print('private'); plt.show()"))
+  }
+  nested_knit <- function() {
+    knitr::knit(text = c(
+      "```{python hidden, include=FALSE}",
+      "lines = plt.plot([0, 1])",
+      "```",
+      "```{python visible, echo=FALSE}",
+      "plt.plot([1, 2])",
+      "```"
+    ), quiet = TRUE)
+  }
+  out <- knitr::knit(text = c(
+    "```{python, echo=FALSE}",
+    "import matplotlib.pyplot as plt",
+    "plt.plot([0, 1])",
+    "print('public'); nested_text = r.nested_show()",
+    "nested_output = r.nested_knit()",
+    "```"
+  ), quiet = TRUE, envir = environment())
+
+  expect_identical(py$nested_text, "private\n")
+  expect_match(py$nested_output, "visible-[0-9]+\\.png")
+  expect_no_match(py$nested_output, "hidden|Line2D")
+  markers <- gregexpr("public|private|\\.png", out)
+  expect_identical(regmatches(out, markers)[[1L]], c("public", ".png"))
+})
+
 test_that("An R Markdown document can be rendered using reticulate", {
 
   skip_on_cran()

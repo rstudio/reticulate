@@ -295,3 +295,94 @@ test_that("Conversion with unsorted values works in coo", {
   dimnames(mat_r) <- NULL
   expect_equal(as.matrix(mat_py_to_r), mat_r)
 })
+
+test_that("Boolean and integer Scipy sparse matrices convert to numeric matrices", {
+  skip_on_cran()
+  skip_if_no_scipy()
+
+  sp <- import("scipy.sparse", convert = FALSE)
+  classes <- c(csc = "dgCMatrix", csr = "dgRMatrix", coo = "dgTMatrix")
+  row <- c(0L, 1L, 0L, 1L)
+  col <- c(0L, 0L, 1L, 2L)
+  # Each includes a stored zero. float32 and float64 are controls.
+  values <- list(
+    bool = c(1, 0, 1, 1),
+    int8 = c(-128, 0, 1, 127),
+    uint8 = c(1, 0, 128, 255),
+    int16 = c(-32768, 0, 1, 32767),
+    int32 = c(-2147483648, 0, -1, 2147483647),
+    int64 = c(-2^53, 0, -2147483648, 2^53),
+    float32 = c(-1.5, 0, 0.25, 2),
+    float64 = c(-1.5, 0, 0.1, 2)
+  )
+
+  for (format in names(classes)) {
+    for (dtype in names(values)) {
+      info <- paste(format, dtype)
+      data <- values[[dtype]]
+      x <- sp$coo_matrix(
+        tuple(np_array(data, dtype), tuple(np_array(row), np_array(col))),
+        shape = tuple(2L, 3L)
+      )$asformat(format)
+      expected <- matrix(0, 2, 3)
+      expected[cbind(row, col) + 1] <- data
+
+      result <- py_to_r(x)
+      expect_true(is(result, classes[[format]]), info = info)
+      expect_identical(sort(result@x), sort(data), info = info)
+      expect_identical(unname(as.matrix(result)), expected, info = info)
+
+      empty <- py_to_r(sp$coo_matrix(tuple(2L, 3L), dtype = dtype)$asformat(format))
+      expect_true(is(empty, classes[[format]]), info = info)
+      expect_identical(empty@x, numeric(), info = info)
+      expect_identical(dim(empty), c(2L, 3L), info = info)
+    }
+  }
+})
+
+test_that("Repeated entries in Boolean and integer Scipy COO matrices are combined like in Scipy", {
+  skip_on_cran()
+  skip_if_no_scipy()
+
+  sp <- import("scipy.sparse", convert = FALSE)
+  # The first and third values share a position. The fourth value is their sum in
+  # the original type.
+  cases <- list(
+    bool = c(1, 1, 1, 1),
+    int8 = c(127, 5, 1, -128),
+    uint8 = c(255, 5, 1, 0)
+  )
+
+  for (dtype in names(cases)) {
+    values <- cases[[dtype]]
+    x <- sp$coo_matrix(
+      tuple(
+        np_array(values[1:3], dtype),
+        tuple(np_array(c(0L, 1L, 0L)), np_array(c(2L, 0L, 2L)))
+      ),
+      shape = tuple(2L, 3L)
+    )
+    dense <- unname(as.matrix(py_to_r(x$toarray())))
+    storage.mode(dense) <- "double"
+    expect_identical(dense[1, 3], values[4], info = dtype)
+
+    result <- py_to_r(x)
+    expect_true(is(result, "dgTMatrix"), info = dtype)
+    expect_identical(unname(as.matrix(result)), dense, info = dtype)
+
+    # The Python matrix keeps its repeated entries.
+    expect_equal(py_to_r(x$nnz), 3, info = dtype)
+    expect_false(py_to_r(x$has_canonical_format), info = dtype)
+    expect_equal(as.numeric(py_to_r(x$data)), values[1:3], info = dtype)
+  }
+})
+
+test_that("Complex Scipy sparse matrices are still rejected", {
+  skip_on_cran()
+  skip_if_no_scipy()
+
+  sp <- import("scipy.sparse", convert = FALSE)
+  x <- sp$coo_matrix(np_array(matrix(c(1 + 2i, 0, 0, 3 - 1i), 2)))
+  for (format in c("csc", "csr", "coo"))
+    expect_error(py_to_r(x$asformat(format)), info = format)
+})

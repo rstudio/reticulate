@@ -538,6 +538,15 @@ r_to_py.sparseMatrix <- function(x, convert = FALSE) {
   r_to_py(x, convert = convert)
 }
 
+# Matrix's numeric sparse classes store doubles. Cast integers and Booleans in
+# NumPy, because the smallest int32 value would become NA in an R integer.
+# `data` must have automatic conversion disabled.
+scipy_sparse_values <- function(data) {
+  if (as_r_value(data$dtype$kind) %in% c("b", "i", "u"))
+    data <- data$astype("float64")
+  as.vector(as_r_value(data))
+}
+
 # Conversion between `Matrix::dgCMatrix` and `scipy.sparse.csc.csc_matrix`.
 # Scipy CSC Matrix: https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csc_matrix.html
 
@@ -575,7 +584,7 @@ py_to_r.scipy.sparse.csc.csc_matrix <- function(x) {
     "dgCMatrix",
     i = as.integer(as_r_value(x$indices)),
     p = as.integer(as_r_value(x$indptr)),
-    x = as.vector(as_r_value(x$data)),
+    x = scipy_sparse_values(x$data),
     Dim = as.integer(dim(x))
   )
 
@@ -617,7 +626,7 @@ py_to_r.scipy.sparse.csr.csr_matrix <- function(x) {
     "dgRMatrix",
     j = as.integer(as_r_value(x$indices)),
     p = as.integer(as_r_value(x$indptr)),
-    x = as.vector(as_r_value(x$data)),
+    x = scipy_sparse_values(x$data),
     Dim = as.integer(dim(x))
   )
 
@@ -658,11 +667,18 @@ r_to_py.dgTMatrix <- function(x, convert = FALSE) {
 py_to_r.scipy.sparse.coo.coo_matrix <- function(x) {
   disable_conversion_scope(x)
 
+  # Combine repeated coordinates in the original type. Matrix would add them as
+  # doubles, but SciPy treats Boolean sums as "or" and wraps integer overflow.
+  if (as_r_value(x$data$dtype$kind) %in% c("b", "i", "u")) {
+    x <- x$copy()
+    x$sum_duplicates()
+  }
+
   new(
     "dgTMatrix",
     i = as.integer(as_r_value(x$row)),
     j = as.integer(as_r_value(x$col)),
-    x = as.vector(as_r_value(x$data)),
+    x = scipy_sparse_values(x$data),
     Dim = as.integer(dim(x))
   )
 

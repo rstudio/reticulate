@@ -16,7 +16,7 @@
 - The default `[[` and `[` methods for Python objects now accept character
   vectors of any length as item keys. For example, `df[c("a", "b")]` selects
   two columns of a pandas data frame. Previously, only a single string worked
-  (@greglum).
+  (@greglum, #1988).
 
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.

@@ -340,7 +340,7 @@ test_that("Boolean and integer Scipy sparse matrices convert to numeric matrices
   }
 })
 
-test_that("Repeated entries in Boolean and integer Scipy COO matrices are combined like in Scipy", {
+test_that("Repeated sparse entries are combined in the original SciPy dtype", {
   skip_on_cran()
   skip_if_no_scipy()
 
@@ -355,25 +355,31 @@ test_that("Repeated entries in Boolean and integer Scipy COO matrices are combin
 
   for (dtype in names(cases)) {
     values <- cases[[dtype]]
-    x <- sp$coo_matrix(
-      tuple(
-        np_array(values[1:3], dtype),
-        tuple(np_array(c(0L, 1L, 0L)), np_array(c(2L, 0L, 2L)))
-      ),
-      shape = tuple(2L, 3L)
+    data <- np_array(values[1:3], dtype)
+    indices <- np_array(c(2L, 0L, 2L))
+    # Converting COO to CSC or CSR would combine duplicates before py_to_r().
+    compressed <- tuple(data, indices, np_array(c(0L, 0L, 0L, 3L)))
+    matrices <- list(
+      dgTMatrix = sp$coo_matrix(tuple(data, tuple(indices, indices))),
+      dgCMatrix = sp$csc_matrix(compressed),
+      dgRMatrix = sp$csr_matrix(compressed)
     )
-    dense <- unname(as.matrix(py_to_r(x$toarray())))
-    storage.mode(dense) <- "double"
-    expect_identical(dense[1, 3], values[4], info = dtype)
+    for (cls in names(matrices)) {
+      x <- matrices[[cls]]
+      info <- paste(cls, dtype)
+      dense <- unname(as.matrix(py_to_r(x$toarray())))
+      storage.mode(dense) <- "double"
+      expect_identical(dense[3, 3], values[4], info = info)
 
-    result <- py_to_r(x)
-    expect_true(is(result, "dgTMatrix"), info = dtype)
-    expect_identical(unname(as.matrix(result)), dense, info = dtype)
+      result <- py_to_r(x)
+      expect_true(is(result, cls), info = info)
+      expect_identical(unname(as.matrix(result)), dense, info = info)
 
-    # The Python matrix keeps its repeated entries.
-    expect_equal(py_to_r(x$nnz), 3, info = dtype)
-    expect_false(py_to_r(x$has_canonical_format), info = dtype)
-    expect_equal(as.numeric(py_to_r(x$data)), values[1:3], info = dtype)
+      # The Python matrix keeps its repeated entries.
+      expect_equal(py_to_r(x$nnz), 3, info = info)
+      expect_false(py_to_r(x$has_canonical_format), info = info)
+      expect_equal(as.numeric(py_to_r(x$data)), values[1:3], info = info)
+    }
   }
 })
 

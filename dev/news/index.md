@@ -70,6 +70,14 @@
 - In Python chunks, knitr now preserves the order of printed text and
   Matplotlib plots displayed with `plt.show()` inside a loop.
 
+- When a Python object’s `_repr_html_()` or `_repr_markdown_()` returns
+  `None`, knitr now tries the next available representation. For
+  `(data, metadata)` pairs, it displays only the data. Consecutive
+  Markdown displays now form separate blocks. Hidden results skip
+  notebook formatting and HTML export. Inline Altair and Plotly charts
+  follow `fig.show` independently of `results`. The `to_html()` fallback
+  now checks that the method can be called without arguments.
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now uses a compact R sequence for pandas Series names and DataFrame
   column names when the index is a contiguous `RangeIndex` and its

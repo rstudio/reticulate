@@ -22,6 +22,19 @@
 #' @param options
 #'   Chunk options, as provided by `knitr` during chunk execution.
 #'
+#' @section Printing pandas data frames:
+#' In Quarto formats that support HTML, a data frame displayed by a Python
+#' expression uses its Markdown representation if available, or its notebook
+#' HTML representation. Pandas display settings such as `display.max_rows`
+#' apply. PDF and Word documents keep Python's text output.
+#'
+#' In R Markdown, the default is Python's text representation. If the document
+#' specifies a different `df_print` method, reticulate converts the data frame
+#' to an R data frame and lets knitr print it.
+#'
+#' Use `print(df)` for plain text or set `options(reticulate.engine.render_df = FALSE)`
+#' in an R setup chunk to use plain text throughout the document.
+#'
 #' @section Supported `knitr` chunk options:
 #'
 #' For most options, reticulate's python engine behaves the same as the default
@@ -254,18 +267,22 @@ eng_python <- function(options) {
       outputs_target$push(value)
   }
 
-  hook <- import("rpytools.output")$knitr_capture()
-  capture <- hook$`__enter__`()
-  on.exit(hook$`__exit__`(NULL, NULL, NULL), add = TRUE)
-
   # A nested py_capture_output() owns its own stream. Only flush the
-  # snippet's capture when pyplot.show() displays a plot.
+  # snippet's capture before a plot or table.
   show <- function(value) {
     before <- capture$collect_output()
     if (nzchar(before))
       emit(before)
     emit(value)
   }
+
+  # Storing the Python callback in this environment would keep the chunk
+  # alive through the callback's reference to show().
+  hook <- import("rpytools.output")$knitr_capture(
+    eng_python_pandas_printer(options, show)
+  )
+  capture <- hook$`__enter__`()
+  on.exit(hook$`__exit__`(NULL, NULL, NULL), add = TRUE)
 
   capture_output <- function(expr) {
     capture$`__enter__`()
@@ -412,6 +429,42 @@ eng_python_initialize <- function(options, envir) {
   ensure_python_initialized()
   eng_python_initialize_hooks(options, envir)
 
+}
+
+eng_python_pandas_printer <- function(options, show) {
+  if (!getOption("reticulate.engine.render_df", TRUE) ||
+      !isTRUE(options$include) || identical(options$results, "hide"))
+    return(NULL)
+
+  if (!is.null(knitr::opts_knit$get("quarto.version"))) {
+    if (!knitr::is_html_output())
+      return(NULL)
+
+    return(r_to_py(function(frame) {
+      repr <- import("rpytools.knitr")$notebook_repr(frame, "markdown", "html")
+      if (is.null(repr))
+        return(FALSE)
+      show(eng_python_notebook_output(repr[[1L]], repr[[2L]]))
+      TRUE
+    }))
+  }
+
+  df_print <- knitr::opts_knit$get("rmarkdown.df_print")
+  if (is.null(df_print) || identical(df_print, "default") ||
+      !getOption("rmarkdown.df_print", TRUE))
+    return(NULL)
+
+  r_to_py(function(frame) {
+    # Some printers write text (tibble), others return knit_asis (kable).
+    text <- capture.output(
+      result <- withVisible(knitr::knit_print(py_to_r(frame), options = options))
+    )
+    if (length(text))
+      show(paste(c(text, ""), collapse = "\n"))
+    if (result$visible && !is.null(result$value))
+      show(result$value)
+    TRUE
+  })
 }
 
 eng_python_knit_include_graphics <-
@@ -739,25 +792,8 @@ eng_python_autoprint <- function(captured, options) {
 
   } else if (inherits(value, c("pandas.core.frame.DataFrame", "pandas.DataFrame"))) {
 
-    # this comes from https://github.com/yihui/knitr/blob/7bc8b393e261c88f299bccc7eee40b4e952ebd57/R/output.R#L197
-    isQuarto <- !is.null(knitr::opts_knit$get('quarto.version'))
-    renderDF <- getOption("reticulate.engine.render_df", default = TRUE)
-
-    # Quarto documents running Python with the Jupyter engine return richly rendered
-    # data.frames and we want keep the same behavior for documents rendered with
-    # the knitr engine
-    if (isQuarto && renderDF) {
-      return(eng_python_generic_autoprint(captured, value))
-    }
-
-    # we respect the Rmarkdown `df_print` option that allows to control how
-    # to display data.frames in the document. In the case it's not the default,
-    # we cast into an R data.frame and let knitr handle the rendering.
-    if (knitr::opts_knit$get("rmarkdown.df_print") != "default" && renderDF) {
-      return(knitr::knit_print(py_to_r(value), options = options))
-    }
-
     return(captured)
+
   }
 
   # Inline charts follow knitr's figure settings even when text is hidden.
@@ -833,13 +869,7 @@ eng_python_autoprint <- function(captured, options) {
 
     return(captured)
 
-  } else {
-    return(eng_python_generic_autoprint(captured, value, isHtml))
-  }
-}
-
-eng_python_generic_autoprint <- function(captured, value, isHtml = knitr::is_html_output()) {
-  if (py_has_method(value, "_repr_markdown_")) {
+  } else if (py_has_method(value, "_repr_markdown_")) {
 
     if (eng_python_autoprint_repr(value, "markdown"))
       return("")
@@ -867,4 +897,5 @@ eng_python_generic_autoprint <- function(captured, value, isHtml = knitr::is_htm
     return(captured)
 
   }
+
 }

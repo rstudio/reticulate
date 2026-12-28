@@ -1,8 +1,0 @@
----
-title: "Python Multiple Print & Comments"
----
-
-```{python}
-r.mtcars
-```
-

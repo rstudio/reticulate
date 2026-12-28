@@ -26,6 +26,21 @@ environment requesting that Python chunks be processed by this engine.
 Note that \code{knitr} (since version 1.18) will use the \code{reticulate} engine by
 default when executing Python chunks within an R Markdown document.
 }
+\section{Printing pandas data frames}{
+
+In Quarto formats that support HTML, a data frame displayed by a Python
+expression uses its Markdown representation if available, or its notebook
+HTML representation. Pandas display settings such as \code{display.max_rows}
+apply. PDF and Word documents keep Python's text output.
+
+In R Markdown, the default is Python's text representation. If the document
+specifies a different \code{df_print} method, reticulate converts the data frame
+to an R data frame and lets knitr print it.
+
+Use \code{print(df)} for plain text or set \code{options(reticulate.engine.render_df = FALSE)}
+in an R setup chunk to use plain text throughout the document.
+}
+
 \section{Supported \code{knitr} chunk options}{
 
 

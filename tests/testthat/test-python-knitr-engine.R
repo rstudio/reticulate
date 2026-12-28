@@ -320,24 +320,93 @@ test_that("Output streams are remapped when kniting", {
   expect_snapshot_file(test_path("resources", "knitr-print2.md"))
 })
 
-test_that("correctly handles `df_print` for pandas data frames", {
+test_that("pandas data frames respect R Markdown's df_print", {
 
-  skip_on_cran()
+  skip_if_no_pandas()
   skip_if_not_installed("rmarkdown")
-  local_edition(3)
 
-  owd <- setwd(test_path("resources"))
-  on.exit({setwd(owd)}, add = TRUE)
-  for (df_print in c("paged", "default", "kable")) {
-    out_file <- paste0(df_print, ".html")
-    rmarkdown::render(
-      "pandas-autoprint.Rmd",
-      quiet = TRUE,
-      output_file = out_file,
-      output_format = rmarkdown::html_document(
-        df_print = df_print
-      ))
-    expect_snapshot_file(out_file)
+  withr::local_dir(withr::local_tempdir())
+  writeLines(c(
+    "```{python, echo=FALSE}",
+    "import pandas as pd",
+    "cities = pd.DataFrame({'city': ['hidden']})",
+    "print('before'); pd.DataFrame({'city': ['Lima']}); print('after')",
+    "```",
+    "",
+    "```{python, results='hide'}",
+    "cities",
+    "```"
+  ), "pandas.Rmd")
+
+  render <- function(df_print) {
+    output <- rmarkdown::render(
+      "pandas.Rmd", output_format = rmarkdown::html_document(df_print = df_print),
+      run_pandoc = FALSE, quiet = TRUE
+    )
+    paste(readLines(output), collapse = "\n")
   }
 
+  plain <- render("default")
+  expect_match(plain, "## 0 +Lima")
+  kable <- render("kable")
+  expect_match(kable, "## before.*[|]Lima *[|].*## after")
+  expect_match(kable, "cities")
+  expect_no_match(kable, "hidden")
+  paged <- render("paged")
+  expect_match(paged, "data-pagedtable-source")
+  expect_match(paged, "Lima")
+
+  printer <- function(x) cat("City:", x$city)
+  expect_match(render(printer), "## City: Lima")
+  expect_identical(withr::with_options(
+    list(reticulate.engine.render_df = FALSE), render(printer)
+  ), plain)
+
+  writeLines(c(
+    "```{python, echo=FALSE, results='hold'}",
+    "print('before'); r.mtcars; print('after')",
+    "```"
+  ), "pandas.Rmd")
+  expect_match(render(function(x) invisible(NULL)), "## before\n## after")
+})
+
+test_that("Quarto HTML uses pandas notebook representations", {
+  skip_if_no_pandas()
+  skip_if_not_installed("rmarkdown")
+
+  chunk <- c(
+    "```{python, echo=FALSE}",
+    "import pandas as pd",
+    "with pd.option_context('display.max_rows', 2):",
+    "    pd.DataFrame({'city': ['Lima', 'Oslo', 'Tokyo']})",
+    "with pd.option_context('display.notebook_repr_html', False):",
+    "    print('before', end=': '); pd.DataFrame({'city': ['Perth']})",
+    "class Cities(pd.DataFrame):",
+    "    def _repr_markdown_(self):",
+    "        if self.empty:",
+    "            return '| city |\\n|:-----|\\n| empty |', {'isolated': True}",
+    "Cities({'city': ['Berlin']})",
+    "```",
+    "",
+    "```{python, echo=FALSE, results='asis'}",
+    "Cities(); Cities()",
+    "```"
+  )
+  expect_match(knitr::knit(text = chunk, quiet = TRUE), "## 0 +Lima")
+
+  render <- function(to) {
+    knitr::knit(text = c(
+      "```{r, include=FALSE}",
+      sprintf("knitr::opts_knit$set(quarto.version = '1.0', rmarkdown.pandoc.to = '%s')", to),
+      "```", chunk
+    ), quiet = TRUE)
+  }
+  expect_match(render("latex"), "## 0 +Lima")
+  out <- render("html")
+  expect_match(out, "<td>Lima</td>")
+  expect_no_match(out, "Oslo")
+  expect_match(out, "## before: +city\n## 0 +Perth")
+  expect_match(out, "[|] empty [|]\n\n+[|] city [|]")
+  expect_no_match(out, "isolated")
+  expect_match(out, "<td>Berlin</td>")
 })

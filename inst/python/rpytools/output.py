@@ -1,6 +1,6 @@
 import builtins
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from io import StringIO
 
@@ -128,21 +128,33 @@ def _knitr_displayhook(value: object) -> None:
 
 
 @contextmanager
-def knitr_capture() -> "Iterator[OutputCaptureContext]":
+def knitr_capture(
+    render_pandas: "Callable[[object], bool] | None",
+) -> "Iterator[OutputCaptureContext]":
     """Install a display hook for the chunk's own output captures."""
     global _display
     capture = OutputCaptureContext(True, True)
     previous, outer = sys.displayhook, _display
 
     def display(value: object) -> None:
-        if (
-            value is not None
-            and sys.stdout is capture._capturing_stream
-            and is_matplotlib_output(value)
-        ):
+        if value is None or sys.stdout is not capture._capturing_stream:
+            return sys.__displayhook__(value)
+        if is_matplotlib_output(value):
             builtins._ = value
-        else:
-            sys.__displayhook__(value)
+            return
+
+        pandas = sys.modules.get("pandas")
+        if (
+            render_pandas is not None
+            and pandas is not None
+            and isinstance(value, pandas.DataFrame)
+        ):
+            # Match the default hook while computing a representation.
+            builtins._ = None
+            if render_pandas(value):
+                builtins._ = value
+                return
+        sys.__displayhook__(value)
 
     # Nested chunks share the hook but each owns its display function.
     _display = display

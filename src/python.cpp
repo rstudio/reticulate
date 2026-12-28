@@ -3898,8 +3898,8 @@ static PyObject* py_call(const PyObjectRef& x, SEXP args, bool convert) {
     for (R_xlen_t i = 0; i < n; i++) {
       if (!named(i))
         continue;
+      const char* name = as_python_dict_key(STRING_ELT(names, i));
       PyObjectPtr arg(r_to_py(VECTOR_ELT(args, i), convert));
-      const char* name = Rf_translateCharUTF8(STRING_ELT(names, i));
       if (PyDict_SetItemString(pyKeywords, name, arg) != 0)
         throw PythonException(py_fetch_error());
     }
@@ -3956,8 +3956,9 @@ static SEXP py_call_as_r(SEXP, SEXP, SEXP args, SEXP env) {
   SEXP call = PROTECT(Rf_eval(sys_call, env));
   SEXP caller = PROTECT(Rf_eval(parent_frame, env));
 
-  // Replay the original arguments with list2() for dynamic dots and exact
-  // keyword names, before acquiring the GIL or owning any C++ resources.
+  // Replay the original arguments with list2() for dynamic dots before
+  // acquiring the GIL or owning any C++ resources. This includes list2()'s
+  // handling of Unicode escapes such as "<U+00E9>" in spliced names.
   SEXP values = R_NilValue;
   if (CDR(call) != R_NilValue) {
     SEXP collect = PROTECT(Rf_lcons(r_func_list2, CDR(call)));

@@ -80,8 +80,9 @@
 
 - Dictionary keys now use UTF-8 in both directions. To keep distinct names
   from colliding, `r_to_py()` rejects list names that cannot be converted
-  losslessly to UTF-8. R callbacks reject Python keyword names that cannot
-  be represented in R's native encoding.
+  losslessly to UTF-8. The same check applies to keyword names in calls
+  to Python. R callbacks reject keyword names that R cannot represent in
+  its native encoding.
 
 - `formals()` now leaves byte strings and other non-text iterables used as
   Python function defaults as Python objects. This lets you call a function

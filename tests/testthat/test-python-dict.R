@@ -175,13 +175,16 @@ test_that("r_to_py() respects R's encoding of dictionary keys", {
   expect_identical(py_to_r(x), setNames(values, enc2utf8(keys)))
 })
 
-test_that("r_to_py() rejects undecodable names instead of escaping them", {
+test_that("Python dictionaries and calls reject undecodable names", {
   skip_if_no_python()
   withr::local_locale(c(LC_CTYPE = "C"))
   key <- rawToChar(as.raw(0xe9))
   skip_if_not(is.na(iconv(key, to = "UTF-8")))
   x <- setNames(list(1L, 2L), c(key, "<e9>"))
   expect_error(r_to_py(x), "UTF-8")
+  echo <- py_eval("lambda **kwargs: kwargs")
+  splice <- function() echo(!!!x)
+  expect_error(splice(), "UTF-8")
 })
 
 test_that("py_to_r(dict) converts recursively, #1221", {

@@ -1,7 +1,7 @@
 # reticulate (development version)
 
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
-  report of the next Python error (@greglum).
+  report of the next Python error (@greglum, #1986).
 
 - Attribute access is much faster now. Reading scalar Python attributes
   with `$` or `[[` took about 70% less time in local benchmarks. The default

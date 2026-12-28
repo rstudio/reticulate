@@ -42,12 +42,15 @@ test_that("Python signatures convert scalar defaults without decoding byte strin
   f <- py_run_string("
 import numpy as np
 from datetime import date
-def f(x=np.bytes_(b'\\xe9'), n=np.int64(1), d=date(2024, 1, 2), make=lambda: 9):
+from http import HTTPStatus
+def f(x=np.bytes_(b'\\xe9'), n=np.int64(1), d=date(2024, 1, 2),
+      status=HTTPStatus.OK, make=lambda: 9):
     return x
 ", local = TRUE, convert = FALSE)$f
   defaults <- formals(f)
   expect_identical(defaults$n, 1)
   expect_identical(defaults$d, as.Date("2024-01-02"))
+  expect_identical(defaults$status, 200L)
   expect_identical(defaults$make(), 9L)
   expect_identical(py_to_r(f(42L)), 42L)
   expect_identical(as.raw(f()), as.raw(0xe9))

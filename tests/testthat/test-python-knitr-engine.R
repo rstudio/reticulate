@@ -175,6 +175,35 @@ test_that("Python notebook representations can decline a format or supply metada
   expect_no_match(out, "metadata|unused")
 })
 
+test_that("Hidden Python results run the code without formatting the value", {
+  skip_if_not_installed("knitr")
+
+  for (target in c("html", "latex")) {
+    out <- knitr::knit(text = c(
+      "```{r, include=FALSE}",
+      sprintf("knitr::opts_knit$set(rmarkdown.pandoc.to = '%s')", target),
+      "```",
+      "```{python, include=FALSE}",
+      "calls = []",
+      "class Report:",
+      "    def __init__(self, name): calls.append(name)",
+      "    def _repr_html_(self): calls.append('html')",
+      "    def _repr_markdown_(self): calls.append('markdown')",
+      "    def to_html(self): calls.append('export')",
+      "Report('first')",
+      "```",
+      "```{python, echo=FALSE, results='hide'}",
+      "Report('second')",
+      "```",
+      "```{python, echo=FALSE, results='asis'}",
+      "print(' '.join(calls))",
+      "```"
+    ), quiet = TRUE)
+
+    expect_identical(trimws(out), "first second")
+  }
+})
+
 test_that("Declining Markdown in LaTeX output preserves the Python text", {
   skip_if_not_installed("knitr")
 

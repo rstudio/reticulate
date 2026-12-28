@@ -723,6 +723,7 @@ eng_python_autoprint <- function(captured, options) {
 
   # check if output format is html
   isHtml <- knitr::is_html_output()
+  hide_results <- !isTRUE(options$include) || identical(options$results, "hide")
 
   if (isTRUE(.globals$matplotlib_initialized) &&
       import("rpytools.output")$is_matplotlib_output(value)) {
@@ -742,6 +743,11 @@ eng_python_autoprint <- function(captured, options) {
 
   } else if (inherits(value, c("pandas.core.frame.DataFrame", "pandas.DataFrame"))) {
 
+    return(captured)
+
+  } else if (isHtml && hide_results) {
+
+    # Skip embedded HTML. Other formats may still need plot files below.
     return(captured)
 
   } else if (isHtml && py_has_method(value, "_repr_html_")) {
@@ -802,6 +808,10 @@ eng_python_autoprint <- function(captured, options) {
     }
 
     return("")
+
+  } else if (hide_results) {
+
+    return(captured)
 
   } else if (py_has_method(value, "_repr_markdown_")) {
 

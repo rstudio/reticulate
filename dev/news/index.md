@@ -2,6 +2,15 @@
 
 ## reticulate (development version)
 
+- Automatic conversion of a Python function’s return value now finds
+  [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  methods defined in the caller’s environment.
+
+- Calling Python functions from R uses fewer allocations. Python
+  parameters named `callable` or `list2` now work, and
+  [`return()`](https://rdrr.io/r/base/function.html) in an argument
+  exits the calling R function before the Python call runs.
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reads Arrow-backed pandas strings directly from Arrow buffers,
   avoiding an intermediate array of Python strings. It also avoids

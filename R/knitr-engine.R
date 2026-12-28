@@ -721,10 +721,6 @@ eng_python_autoprint <- function(captured, options) {
       return(captured)
   }
 
-  # check if output format is html
-  isHtml <- knitr::is_html_output()
-  hide_results <- !isTRUE(options$include) || identical(options$results, "hide")
-
   if (isTRUE(.globals$matplotlib_initialized) &&
       import("rpytools.output")$is_matplotlib_output(value)) {
     # Matplotlib reprs are suppressed by the display hook. Keep explicit prints.
@@ -745,12 +741,21 @@ eng_python_autoprint <- function(captured, options) {
 
     return(captured)
 
-  } else if (isHtml && hide_results) {
+  }
 
-    # Skip embedded HTML. Other formats may still need plot files below.
-    return(captured)
+  # Inline charts follow knitr's figure settings even when text is hidden.
+  isHtml <- knitr::is_html_output()
+  is_plotly <- eng_python_is_plotly_plot(value)
+  is_altair <- eng_python_is_altair_chart(value)
+  inline_chart <- isHtml && (is_plotly || is_altair)
+  display <- if (inline_chart) options$fig.show else options$results
+  hidden <- !isTRUE(options$include) || identical(display, "hide")
 
-  } else if (isHtml && py_has_method(value, "_repr_html_")) {
+  # Other formats may still need plot files for excluded chunks.
+  if (isHtml && hidden)
+    return("")
+
+  if (isHtml && py_has_method(value, "_repr_html_")) {
 
     py_capture_output(printed <- eng_python_autoprint_repr(value, "html"))
     if (printed)
@@ -758,9 +763,7 @@ eng_python_autoprint <- function(captured, options) {
 
   }
 
-  if (eng_python_is_plotly_plot(value) &&
-      py_module_available("psutil") &&
-      py_module_available("kaleido")) {
+  if (is_plotly && py_module_available("psutil") && py_module_available("kaleido")) {
 
     included_path <- eng_python_knit_include_graphics(
       options, write_figure = function(path) {
@@ -774,7 +777,7 @@ eng_python_autoprint <- function(captured, options) {
     .engine_context$pending_plots$push(included_path)
     return("")
 
-  } else if (eng_python_is_altair_chart(value)) {
+  } else if (is_altair) {
 
     # set width and height if it's not already set
     # This only applies to Chart objects, compound charts like HConcatChart
@@ -809,7 +812,7 @@ eng_python_autoprint <- function(captured, options) {
 
     return("")
 
-  } else if (hide_results) {
+  } else if (hidden) {
 
     return(captured)
 

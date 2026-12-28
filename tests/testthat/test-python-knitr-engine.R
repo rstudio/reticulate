@@ -16,6 +16,7 @@ test_that("Altair concatenations have unique containers within and across chunks
   containers <- regmatches(html, gregexpr(pattern, html))[[1L]]
   expect_length(containers, 3L)
   expect_length(unique(containers), 3L)
+  expect_no_match(html, "hidden chart text")
 
 })
 

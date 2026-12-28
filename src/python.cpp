@@ -2380,10 +2380,9 @@ SEXP py_get_formals(PyObjectRef callable)
     if (param_default.get() != inspect_Parameter_empty) {
       // Python supplies omitted arguments. Don't decode byte strings or
       // traverse containers just to display a default in formals().
-      // An IntEnum class is iterable, but its members are integers.
+      // A class can be iterable even when its instances aren't (e.g. Enum).
       PyObject* value = param_default.get();
-      bool container = !PyUnicode_Check(value) && !PyLong_Check(value) &&
-        py_has_attr((PyObject*) Py_TYPE(value), "__iter__");
+      bool container = !PyUnicode_Check(value) && py_has_attr(value, "__iter__");
       arg_default = py_to_r(value, !container);
     }
 

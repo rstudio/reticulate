@@ -1,11 +1,12 @@
 # reticulate (development version)
 
-- In local benchmarks, reading scalar Python attributes with `$` or `[[`
-  took about 70% less time. The default `$`, `[[`, and `[` methods for Python
-  objects and `$` for modules now skip a temporary R wrapper when converting
-  scalars, lists, and NumPy arrays. Python can release these values without
-  waiting for R's garbage collector. These methods also find `py_to_r()`
-  methods defined in the caller's environment.
+- Attribute access is much faster now. Reading scalar Python attributes
+  with `$` or `[[` took about 70% less time in local benchmarks. The default
+  `$`, `[[`, and `[` methods for Python objects and `$` for modules now skip a
+  temporary R wrapper when converting scalars, lists, and NumPy arrays.
+  Python can release these values without waiting for R's garbage collector.
+  These methods also find `py_to_r()` methods defined in the caller's
+  environment.
 
 - For Python objects with `__getitem__`, the default `[[` and `[` methods now
   try item lookup first for string keys. They read the corresponding

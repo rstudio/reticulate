@@ -16,6 +16,7 @@ using namespace Rcpp;
 #include "tinythread.h"
 #include "pending_py_calls_notifier.h"
 
+#include <algorithm>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -415,7 +416,10 @@ PyObject* as_python_str(SEXP strSEXP, bool handle_na=false) {
     return Py_None;
   }
 
-  return PyUnicode_FromString(Rf_translateCharUTF8(strSEXP));
+  PyObject* value = PyUnicode_FromString(Rf_translateCharUTF8(strSEXP));
+  if (value == NULL)
+    throw PythonException(py_fetch_error());
+  return value;
 }
 
 PyObject* as_python_str(const std::string& str) {
@@ -2386,6 +2390,41 @@ bool is_convertible_to_numpy(RObject x) {
     type == STRSXP;
 }
 
+// Repeated strings in x share a CHARSXP. The cache borrows the key from x
+// and the Python string from the list or array being filled.
+template <bool na_to_none, typename Set>
+void r_strings_to_py(SEXP x, Set set) {
+  R_xlen_t n = XLENGTH(x);
+  const auto* data = static_cast<const SEXP*>(DATAPTR_OR_NULL(x));
+  if (!data) {
+    // Read deferred strings without forcing materialization.
+    for (R_xlen_t i = 0; i < n; ++i)
+      set(i, as_python_str(STRING_ELT(x, i), na_to_none));
+    return;
+  }
+
+  struct Entry { SEXP key; PyObject* value; };
+  // Largest prime number of entries that fits in 16 KiB on a 64-bit machine.
+  constexpr size_t capacity = 1021;
+  Entry cache[capacity];
+
+  // Only clear the slots we use. Round n up to an odd number so aligned
+  // pointers can reach every slot.
+  const size_t slots = std::min<size_t>(capacity, n | 1);
+  std::fill_n(cache, slots, Entry{});
+
+  for (R_xlen_t i = 0; i < n; ++i) {
+    SEXP key = data[i];
+    Entry& entry = cache[reinterpret_cast<uintptr_t>(key) % slots];
+    if (entry.key == key)
+      Py_IncRef(entry.value);
+    else
+      entry = {key, as_python_str(key, na_to_none)};
+    // Each position owns a reference, even after a collision replaces the entry.
+    set(i, entry.value);
+  }
+}
+
 PyObject* r_to_py_numpy(RObject x, bool convert) {
 
   int type = x.sexp_type();
@@ -2455,7 +2494,7 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
 
   }
   // create the array
-  PyObject* array = PyArray_New(&PyArray_Type,
+  PyObjectPtr array(PyArray_New(&PyArray_Type,
                                 nd,
                                 &(dims[0]),
                                 typenum,
@@ -2466,24 +2505,22 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
                                 // RAWSXP is converted to void8 (i.e., V1)
                                 typenum == NPY_VOID ? 1 : 0, // itemsize
                                 flags,
-                                NULL);
+                                NULL));
 
   if(typenum == NPY_BOOL)
     UNPROTECT(1); // strides_s
 
   // check for error
-  if (array == NULL)
+  if (array.is_null())
     throw PythonException(py_fetch_error());
 
   // if this is a character vector we need to convert and set the elements,
   // otherwise the memory is shared with the underlying R vector
   if (type == STRSXP) {
-    void** pData = (void**)PyArray_DATA((PyArrayObject*)array);
-    R_xlen_t len = Rf_xlength(x);
-    for (R_xlen_t i = 0; i<len; i++) {
-      PyObject* pyStr = as_python_str(STRING_ELT(x, i), /*handle_na=*/true);
-      pData[i] = pyStr;
-    }
+    void** pData = (void**)PyArray_DATA((PyArrayObject*)array.get());
+    r_strings_to_py</*na_to_none=*/true>(sexp, [pData](R_xlen_t i, PyObject* value) {
+      pData[i] = value;
+    });
 
   } else {
     // wrap the R object in a capsule that's tied to the lifetime of the matrix
@@ -2493,16 +2530,16 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
     // set base object using correct version of the API (detach since this
     // effectively steals a reference to the provided base object)
     if (PyArray_GetNDArrayCFeatureVersion() >= NPY_1_7_API_VERSION) {
-      int res = PyArray_SetBaseObject((PyArrayObject *)array, capsule.detach());
+      int res = PyArray_SetBaseObject((PyArrayObject *)array.get(), capsule.detach());
       if (res != 0)
         throw PythonException(py_fetch_error());
     } else {
-      PyArray_BASE(array) = capsule.detach();
+      PyArray_BASE(array.get()) = capsule.detach();
     }
   }
 
   // return it
-  return array;
+  return array.detach();
 
 }
 
@@ -2617,9 +2654,18 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
   }
 
   if (type == STRSXP) {
-    return r_vector_to_py(XLENGTH(sexp), [sexp](R_xlen_t i) {
-      return as_python_str(STRING_ELT(sexp, i));
+    R_xlen_t n = XLENGTH(sexp);
+    if (n == 1)
+      return as_python_str(STRING_ELT(sexp, 0));
+
+    PyObjectPtr list(PyList_New(n));
+    if (list.is_null())
+      throw PythonException(py_fetch_error());
+    r_strings_to_py</*na_to_none=*/false>(sexp, [&list](R_xlen_t i, PyObject* value) {
+      if (PyList_SetItem(list, i, value))
+        throw PythonException(py_fetch_error());
     });
+    return list.detach();
   }
 
   // bytes
@@ -2867,6 +2913,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
     err_cnd = result[1];
     exception = r_to_py(err_cnd, true);
 
+  } catch (const PythonException& e) {
+    return PythonCallResult{NULL, r_to_py(e.condition, true)};
   } catch (const Rcpp::internal::InterruptedException&) {
     return PythonCallResult::interrupt();
   } catch (const std::exception& e) {
@@ -4094,7 +4142,7 @@ PyObjectRef py_tuple(const List& items, bool convert) {
   GILScope _gil;
 
   R_xlen_t n = items.length();
-  PyObject* tuple = PyTuple_New(n);
+  PyObjectPtr tuple(PyTuple_New(n));
   for (R_xlen_t i = 0; i < n; i++) {
     PyObject* item = r_to_py(items.at(i), convert);
     // NOTE: reference to arg is "stolen" by the tuple
@@ -4103,7 +4151,7 @@ PyObjectRef py_tuple(const List& items, bool convert) {
       throw PythonException(py_fetch_error());
   }
 
-  return py_ref(tuple, convert);
+  return py_ref(tuple.detach(), convert);
 
 }
 

@@ -8,6 +8,32 @@ test_that("py_unicode preserves Unicode strings", {
   expect_identical(py_to_r(converted), value)
 })
 
+test_that("r_to_py() reports invalid UTF-8 and clears the Python error", {
+  skip_if_no_python()
+  bad <- rawToChar(as.raw(0xff))
+  Encoding(bad) <- "UTF-8"
+  expect_error(r_to_py(bad), class = "python.builtin.UnicodeDecodeError")
+  expect_error(r_to_py(c("ok", bad, bad)), class = "python.builtin.UnicodeDecodeError")
+  invoke <- py_eval("lambda f: f()")
+  expect_error(invoke(function() bad), class = "python.builtin.UnicodeDecodeError")
+  expect_identical(py_eval("1 + 1"), 2L)
+})
+
+test_that("r_to_py() reuses repeated strings and preserves missing values", {
+  skip_if_no_numpy()
+  latin1 <- iconv("caf\u00e9", "UTF-8", "latin1")
+  x <- rep(c(latin1, latin1, "\u03bb", "", "NA", NA_character_), 100L)
+  shared <- py_eval("lambda x: x[0] is x[1]")
+
+  values <- r_to_py(x)
+  expect_true(shared(values))
+  expect_identical(py_to_r(values), replace(x, is.na(x), "NA"))
+
+  values <- r_to_py(array(x))
+  expect_true(shared(values))
+  expect_identical(py_to_r(values), array(x))
+})
+
 test_that("Unicode strings are handled by py_str", {
   skip_if_no_python()
   skip_on_cran()

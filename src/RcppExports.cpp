@@ -472,26 +472,13 @@ BEGIN_RCPP
 END_RCPP
 }
 // py_call_impl
-RObject py_call_impl(PyObjectRef x, List args, List keywords);
-RcppExport SEXP _reticulate_py_call_impl(SEXP xSEXP, SEXP argsSEXP, SEXP keywordsSEXP) {
+RObject py_call_impl(PyObjectRef x, List args);
+RcppExport SEXP _reticulate_py_call_impl(SEXP xSEXP, SEXP argsSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
     Rcpp::traits::input_parameter< List >::type args(argsSEXP);
-    Rcpp::traits::input_parameter< List >::type keywords(keywordsSEXP);
-    rcpp_result_gen = Rcpp::wrap(py_call_impl(x, args, keywords));
-    return rcpp_result_gen;
-END_RCPP
-}
-// py_call_as_r
-RObject py_call_as_r(PyObjectRef x, List args, List keywords);
-RcppExport SEXP _reticulate_py_call_as_r(SEXP xSEXP, SEXP argsSEXP, SEXP keywordsSEXP) {
-BEGIN_RCPP
-    Rcpp::RObject rcpp_result_gen;
-    Rcpp::traits::input_parameter< PyObjectRef >::type x(xSEXP);
-    Rcpp::traits::input_parameter< List >::type args(argsSEXP);
-    Rcpp::traits::input_parameter< List >::type keywords(keywordsSEXP);
-    rcpp_result_gen = Rcpp::wrap(py_call_as_r(x, args, keywords));
+    rcpp_result_gen = Rcpp::wrap(py_call_impl(x, args));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -913,8 +900,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_get_attr_types", (DL_FUNC) &_reticulate_py_get_attr_types, 3},
     {"_reticulate_py_ref_to_r_with_convert", (DL_FUNC) &_reticulate_py_ref_to_r_with_convert, 2},
     {"_reticulate_py_ref_to_r", (DL_FUNC) &_reticulate_py_ref_to_r, 1},
-    {"_reticulate_py_call_impl", (DL_FUNC) &_reticulate_py_call_impl, 3},
-    {"_reticulate_py_call_as_r", (DL_FUNC) &_reticulate_py_call_as_r, 3},
+    {"_reticulate_py_call_impl", (DL_FUNC) &_reticulate_py_call_impl, 2},
     {"_reticulate_py_dict_impl", (DL_FUNC) &_reticulate_py_dict_impl, 3},
     {"_reticulate_py_dict_get_item", (DL_FUNC) &_reticulate_py_dict_get_item, 2},
     {"_reticulate_py_dict_set_item", (DL_FUNC) &_reticulate_py_dict_set_item, 3},

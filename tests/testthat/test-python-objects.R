@@ -178,7 +178,7 @@ def free_py_capsule_on_other_thread():
   expect_no_error({
     # gctorture()
 
-    py_call_impl(free_py_capsule_on_other_thread, NULL, NULL)
+    py_call(free_py_capsule_on_other_thread)
 
     gc()
     # gctorture(FALSE)

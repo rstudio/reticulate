@@ -1,9 +1,11 @@
 # reticulate (development version)
 
-- When a Python object's `_repr_html_()` or `_repr_markdown_()` returns `None`,
-  knitr now tries the next available representation. For `(data, metadata)`
-  pairs, it displays only the data. Consecutive Markdown displays now form
-  separate blocks.
+- Automatic conversion of a Python function's return value now finds
+  `py_to_r()` methods defined in the caller's environment.
+
+- Calling Python functions from R uses fewer allocations. Python parameters
+  named `callable` or `list2` now work, and `return()` in an argument exits
+  the calling R function before the Python call runs.
 
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
@@ -28,6 +30,11 @@
 
 - In Python chunks, knitr now preserves the order of printed text and
   Matplotlib plots displayed with `plt.show()` inside a loop.
+
+- When a Python object's `_repr_html_()` or `_repr_markdown_()` returns `None`,
+  knitr now tries the next available representation. For `(data, metadata)`
+  pairs, it displays only the data. Consecutive Markdown displays now form
+  separate blocks.
 
 - `py_to_r()` now uses a compact R sequence for pandas Series names and
   DataFrame column names when the index is a contiguous `RangeIndex` and

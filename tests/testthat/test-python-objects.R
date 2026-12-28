@@ -1,5 +1,80 @@
 context("objects")
 
+test_that("$ releases converted attributes but keeps explicit Python references", {
+  skip_if_no_python()
+  raw <- py_eval("type('Box', (), {'data': [1, 2, 3]})()", convert = FALSE)
+  box <- py_to_r(raw)
+  data <- py_get_attr(box, "data")
+  refcount <- import("sys")$getrefcount
+
+  before <- refcount(data)
+  result <- box$data
+  expect_identical(refcount(data), before)
+  expect_identical(result, 1:3)
+
+  expect_identical(py_id(raw$data), py_id(data))
+})
+
+test_that("attribute access finds py_to_r methods local to the caller", {
+  skip_if_no_python()
+  module <- import("types")$ModuleType("example")
+  module$child <- py_eval("type('AttrValue', (), {'value': 42})()")
+  py_to_r.__main__.AttrValue <- function(x) x$value
+
+  expect_identical(module$child, 42L)
+  expect_identical(module[["child"]], 42L)
+})
+
+test_that("brackets read a property only when the item is missing", {
+  skip_if_no_python()
+  x <- py_run_string("
+class Example:
+    reads = 0
+    lookups = 0
+    items = {'value': None}
+    @property
+    def value(self):
+        self.reads += 1
+        return self.reads
+    @property
+    def __getitem__(self):
+        self.lookups += 1
+        return self.items.__getitem__
+x = Example()
+", local = TRUE)$x
+
+  expect_null(x[["value"]])
+  expect_identical(x$reads, 0L)
+  expect_identical(x$lookups, 1L)
+  x$items <- dict()
+  expect_identical(x[["value"]], 1L)
+  expect_identical(x["value"], 2L)
+  expect_error(x[["missing"]], class = "python.builtin.KeyError")
+})
+
+test_that("indexing a Python class binds its item getter once", {
+  skip_if_no_python()
+  cls <- py_run_string("
+class Meta(type):
+    @property
+    def __getitem__(cls):
+        cls.calls += 1
+        return lambda key: cls.calls
+class Example(metaclass=Meta):
+    calls = 0
+", local = TRUE)$Example
+
+  expect_identical(cls[["key"]], 1L)
+})
+
+test_that("py_list_attributes() marks non-ASCII names as UTF-8", {
+  skip_if_no_python()
+  obj <- py_eval("type('Example', (), {'__dir__': lambda self: ['caf\\u00e9']})()")
+  attrs <- py_list_attributes(obj)
+  expect_identical(attrs, "caf\u00e9")
+  expect_identical(Encoding(attrs), "UTF-8")
+})
+
 test_that("the length of a Python object can be computed", {
   skip_if_no_python()
 
@@ -37,7 +112,6 @@ class M:
 })
 
 
-
 test_that("py_id() returns unique strings; #1216", {
   skip_if_no_python()
 
@@ -50,8 +124,6 @@ test_that("py_id() returns unique strings; #1216", {
   expect_false(py_id(py_eval("object()")) == py_id(py_eval("object()")))
   expect_true(py_id(py_eval("object")) == py_id(py_eval("object")))
 })
-
-
 
 
 
@@ -75,7 +147,14 @@ class List(Sequence, list):
     return len(self._storage)
 ")$List
 
-  expect_identical(List(1,2,3), list(1,2,3))
+  expect_contains(class(List(1,2,3)),
+                  c("__main__.List",
+                    "collections.abc.Sequence",
+                    "python.builtin.list",
+                    "python.builtin.object"))
+
+  py_bt_list <- import_builtins()$list
+  expect_identical(py_bt_list(List(1, 2, "3")), list(1, 2, "3"))
 
 })
 
@@ -96,11 +175,45 @@ assert isinstance(Dict({}), dict)
 
 ")$Dict
 
-  expect_identical(Dict(dict()), structure(list(), names = character(0)))
-  expect_identical(Dict(list("abc" = 1:3)), list("abc" = 1:3))
+  classes <- class(Dict(dict()))
+  # This unit test is somewhat clunky because in Python 3.13, the precedence
+  # between class data descriptors and regular attributes has changed. This has
+  # consequences for classes like wrapt.ObjectProxy that use metaclasses in
+  # __new__ in two ways:
+  #
+  # 1. Dict.__module__ fails to resolve correctly
+  # 2. inspect.getmro(Dict) return value changes.
+  #
+  # Python < 3.13:
+  # - Dict.__module__ returns "__main__" correctly.
+  # - inspect.getmro(type(Dict({})) does not contain `NewBase`
+  # - We can build an R class vector as:
+  #     classes <- c("__main__.Dict", "ObjectProxy", "python.builtin.object")
+  #
+  # Python >= 3.13:
+  # - Dict.__module__ returns <property object at 0x133f7e5c0>
+  # - Dict(dict()).__module__ raises:
+  #     AttributeError: 'dict' object has no attribute '__module__'. Did you mean:
+  #     '__reduce__'?
+  # - Note: dict.__module__ still returns 'builtins', the above Exceptoin is a
+  #   metaclass/ObjectProxy issue
+  # - So for metaclasses like this we do the best we can and try to resolve
+  #   __module__ from the type(type(cls)) and build an R class vector as:
+  #      classes <- c("wrapt.wrappers.Dict", "wrapt.wrappers.ObjectProxy", "wrapt.wrappers.NewBase",
+  #                   "python.builtin.object")
+  #   (we could instead fail earlier and instead build:
+  #      classes <- c("Dict", "ObjectProxy", "NewBase", "python.builtin.object")
+  #    it's not clear which is a better approach)
+
+  expect_true(grepl("Dict$", classes[1]))
+  expect_true(grepl("ObjectProxy$", classes[2]))
+  expect_equal(tail(classes, 1), "python.builtin.object")
+
+  x <- list("abc" = 1:3)
+  py_bt_dict <- import_builtins()$dict
+  expect_identical(py_bt_dict(Dict(x)), x)
 
 })
-
 
 
 test_that("capsules can be freed by other threads", {
@@ -132,12 +245,58 @@ def free_py_capsule_on_other_thread():
   expect_no_error({
     # gctorture()
 
-    py_call_impl(free_py_capsule_on_other_thread, NULL, NULL)
+    py_call(free_py_capsule_on_other_thread)
 
     gc()
     # gctorture(FALSE)
   })
 
   expect_true(e_finalized)
+
+})
+
+
+test_that("py_to_r() generics are found from R functions called in Python", {
+  skip_if_no_python()
+
+
+  py_new_callback_caller <- py_run_string("
+def py_new_callback_caller(callback):
+    def callback_caller(*args, **kwargs):
+        callback(*args, **kwargs)
+    return callback_caller
+", local = TRUE)$py_new_callback_caller
+
+  r_callback <- function(x) {
+    expect_false(is_py_object(x))
+    expect_identical(x, list(a = 42))
+    x
+  }
+  callback_caller <- py_new_callback_caller(r_callback)
+
+
+  # simple type conversion handled in py_to_r_cpp
+  d <- list(a = 42)
+  callback_caller(d) # list() -> dict() -> list()
+
+  # conversion via package S3 method
+  od <- import("collections", convert = FALSE)$OrderedDict(d)
+  callback_caller(od)
+
+  # conversion via user S3 method
+  # ideally we would test by just defining `py_to_r.__main__.MyFoo` in the calling
+  # env like this:
+  #   (function() {
+  #     py_to_r.__main__.MyFoo <- function(x) list(a = 42)
+  #     callback_caller(new_MyFoo())
+  #   })()
+  #
+  # unfortunately, our ability to infer the userenv needs a little work.
+  # we register the S3 method directly as an alternative.
+  new_MyFoo <- py_eval("type('MyFoo', (), {})")
+  registerS3method("py_to_r", "__main__.MyFoo", function(x) list(a = 42),
+                   asNamespace("reticulate"))
+  new_MyFoo <- py_eval("type('MyFoo', (), {})")
+  callback_caller(new_MyFoo())
 
 })

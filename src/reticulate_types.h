@@ -8,66 +8,159 @@ using namespace reticulate::libpython;
 #define RCPP_NO_MODULES
 #define RCPP_NO_SUGAR
 #include <Rcpp.h>
+#include "r_api.h"
 
 inline void python_object_finalize(SEXP object);
+SEXP py_callable_as_function(SEXP refenv, PyObject* object);
+SEXP py_class_names(PyObject*, bool exception);
+SEXP py_to_r_wrapper(SEXP ref);
+bool is_py_object(SEXP x);
+bool try_py_resolve_module_proxy(SEXP);
+SEXP new_refenv(SEXP parent = R_EmptyEnv);
+SEXP py_exception_as_condition(PyObject*, SEXP refenv);
 
-class PyObjectRef : public Rcpp::Environment {
+extern SEXP sym_py_object;
+extern SEXP sym_convert;
+extern SEXP sym_simple;
+extern SEXP sym_pyobj;
+extern bool is_py_finalized;
+
+
+
+class PyObjectRef: public Rcpp::RObject {
 
 public:
 
-  explicit PyObjectRef(SEXP object) : Rcpp::Environment(object) {}
-
-  explicit PyObjectRef(PyObject* object, bool convert) :
-      Rcpp::Environment(Rcpp::Environment::empty_env().new_child(false)) {
-    set(object);
-    assign("convert", convert);
+  explicit PyObjectRef(SEXP object, bool check = true) : Rcpp::RObject(object) {
+    if(!check) return;
+    if(is_py_object(object)) return;
+    Rcpp::stop("Expected a python object, received a %s",
+               Rf_type2char(TYPEOF(object)));
   }
 
-  PyObject* get() const {
+  explicit PyObjectRef(PyObject* object, bool convert, bool simple = true) {
+    // this steals a reference to 'object'.
+    // (i.e., we call Py_DecRef on it eventually, from the xtptr finalizer)
+    SEXP xptr = PROTECT(R_MakeExternalPtr((void*) object, R_NilValue, R_NilValue));
+    R_RegisterCFinalizer(xptr, python_object_finalize);
 
-    SEXP pyObject = getFromEnvironment("pyobj");
-    if (pyObject != R_NilValue) {
-      PyObject* obj = (PyObject*)R_ExternalPtrAddr(pyObject);
-      if (obj != NULL)
-        return obj;
+
+    SEXP refenv = PROTECT(new_refenv());
+    Rf_defineVar(sym_pyobj, xptr, refenv);
+    Rf_defineVar(sym_convert, Rf_ScalarLogical(convert), refenv);
+    bool callable = PyCallable_Check(object);
+    bool exception = !callable && PyExceptionInstance_Check(object);
+    if (callable || exception || !simple)
+      Rf_defineVar(sym_simple, Rf_ScalarLogical(false), refenv);
+    Rf_setAttrib(refenv, R_ClassSymbol, py_class_names(object, exception));
+
+    if (callable) {
+      SEXP r_fn = PROTECT(py_callable_as_function(refenv, object));
+      r_fn = PROTECT(py_to_r_wrapper(r_fn));
+      this->set__(r_fn); // PROTECT()
+      UNPROTECT(4);
+    } else if (exception) {
+      SEXP r_cond = PROTECT(py_exception_as_condition(object, refenv));
+      this->set__(r_cond);
+      UNPROTECT(3);
+    } else {
+      this->set__(refenv);
+      UNPROTECT(2);
     }
 
-    Rcpp::stop("Unable to access object (object is from previous session and is now invalid)");
+  }
+
+  void set(PyObject* object) {
+    // used to populate delay_load module proxies
+    SEXP refenv = get_refenv();
+    SEXP xptr = PROTECT(R_MakeExternalPtr((void*) object, R_NilValue, R_NilValue));
+    R_RegisterCFinalizer(xptr, python_object_finalize);
+    Rf_defineVar(sym_pyobj, xptr, refenv);
+    UNPROTECT(1);
+  }
+
+  // get() will initialize python + resolve module proxies as needed
+  // or throw an exception if it can't return a valid PyObject*
+  PyObject* get() const {
+
+    SEXP refenv = get_refenv();
+    SEXP xptr = reticulate_get_var_or_null(refenv, sym_pyobj);
+    if (xptr == NULL) {
+      if (try_py_resolve_module_proxy(refenv)) {
+        return get();
+      }
+      Rcpp::stop("malformed pyobj");
+    }
+
+    if(TYPEOF(xptr) == EXTPTRSXP) {
+      PyObject* pyobj = (PyObject*) R_ExternalPtrAddr(xptr);
+      if(pyobj == NULL)
+        Rcpp::stop("Unable to access object (object is from previous session and is now invalid)");
+      return pyobj;
+    }
+
+    Rcpp::stop("malformed pyobj");
+    return NULL; // unreachable, for compiler
+  }
+
+  SEXP get_refenv() const {
+
+    SEXP sexp = this->get__();
+    unwrap:
+    switch(TYPEOF(sexp)) {
+    case ENVSXP:
+      break;
+    case CLOSXP:
+    case VECSXP:
+      sexp = Rf_getAttrib(sexp, sym_py_object);
+      goto unwrap;
+    default:
+        Rcpp::stop("malformed py_object, has type %s", Rf_type2char(TYPEOF(sexp)));
+    }
+
+    return sexp;
   }
 
   operator PyObject*() const {
     return get();
   }
 
+  // This will *not* initialize Python or resolve module proxies
   bool is_null_xptr() const {
-    SEXP pyObject = getFromEnvironment("pyobj");
-    if (pyObject == NULL)
-      return true;
-    else if (pyObject == R_NilValue)
-      return true;
-    else if ((PyObject*)R_ExternalPtrAddr(pyObject) == NULL)
-      return true;
-    else
-      return false;
-  }
+    SEXP refenv = get_refenv();
+    SEXP xptr = reticulate_get_var_or_null(refenv, sym_pyobj);
+    if (xptr == NULL)
+      return false; // return false for lazy module proxy
 
-  void set(PyObject* object) {
-    Rcpp::RObject xptr = R_MakeExternalPtr((void*) object, R_NilValue, R_NilValue);
-    R_RegisterCFinalizer(xptr, python_object_finalize);
-    assign("pyobj", xptr);
+    if(TYPEOF(xptr) == EXTPTRSXP)
+      return ((PyObject*) R_ExternalPtrAddr(xptr) == NULL);
+    if(xptr == R_NilValue)
+      return true; // ??? manually finalized obj? ??? should never happen ???
+    return false; // should never happen
   }
 
   bool convert() const {
-    Rcpp::RObject pyObject = getFromEnvironment("convert");
-    if (pyObject == R_NilValue)
+    SEXP refenv = get_refenv();
+    SEXP sexp = reticulate_get_var_or_null(refenv, sym_convert);
+    if (sexp == NULL)
       return true;
-    else
-      return Rcpp::as<bool>(pyObject);
+
+    if(TYPEOF(sexp) == LGLSXP)
+      return (bool) Rf_asLogical(sexp);
+
+    return true;
   }
 
+  bool simple() const {
+    SEXP refenv = get_refenv();
+    SEXP sexp = reticulate_get_var_or_null(refenv, sym_simple);
+    if (sexp == NULL)
+      return true;
 
-  SEXP getFromEnvironment(const std::string& name) const {
-    return Rcpp::Environment::get(name);
+    if(TYPEOF(sexp) == LGLSXP)
+      return (bool) Rf_asLogical(sexp);
+
+    return true;
   }
 
 };
@@ -77,29 +170,19 @@ extern bool s_is_python_initialized;
 class GILScope {
  private:
   PyGILState_STATE gstate;
-  bool acquired = false;
 
  public:
   GILScope() {
-    if (s_is_python_initialized) {
       gstate = PyGILState_Ensure();
-      acquired = true;
     }
-  }
-
-  GILScope(bool force) {
-    if (force) {
-      gstate = PyGILState_Ensure();
-      acquired = true;
-    }
-  }
 
   ~GILScope() {
-    if (acquired) PyGILState_Release(gstate);
+     PyGILState_Release(gstate);
   }
 };
 
 inline void python_object_finalize(SEXP object) {
+  if (is_py_finalized) return;
   GILScope gilscope;
   PyObject* pyObject = (PyObject*)R_ExternalPtrAddr(object);
   if (pyObject != NULL)
@@ -115,22 +198,6 @@ struct PythonException {
 };
 
 
-// This custom BEGIN_RCPP is effectively identical to upstream
-// except for the last line, which we use to ensure that the
-// GIL is acquired when calling into Python (and released otherwise).
-// Limitations of the macro preprocessor make it difficult to
-// do this in a more elegant way.
-
-#undef BEGIN_RCPP
-#define BEGIN_RCPP                           \
-  int rcpp_output_type = 0;                  \
-  int nprot = 0;                             \
-  (void)rcpp_output_type;                    \
-  SEXP rcpp_output_condition = R_NilValue;   \
-  (void)rcpp_output_condition;               \
-  static SEXP stop_sym = Rf_install("stop"); \
-  try {                                      \
-    GILScope gilscope;
 
 // This custom END_RCPP is effectively identical to upstream
 // except for the addition of one additional catch block, which

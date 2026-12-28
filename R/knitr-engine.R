@@ -121,6 +121,11 @@ eng_python <- function(options) {
   # a list of pending plots / outputs
   .engine_context$pending_plots <- stack()
 
+  # A nested knit must not send its implicit plots to the outer snippet.
+  previous_show <- .engine_context$show
+  .engine_context$show <- NULL
+  on.exit(.engine_context$show <- previous_show, add = TRUE)
+
   eng_python_initialize(options = options, envir = environment())
 
   # helper function for extracting range of code, dropping blank lines
@@ -197,6 +202,7 @@ eng_python <- function(options) {
 
   # Stash some options.
   is_hold <- identical(options$results, "hold")
+  echo_source <- !is_hold && !identical(options$echo, FALSE)
   is_include <- isTRUE(options$include)
   jupyter_compat <- isTRUE(options$jupyter_compat)
 
@@ -235,6 +241,43 @@ eng_python <- function(options) {
     }, add = TRUE)
   }
 
+  # Emit the pending source once, before the first result from this snippet.
+  emit <- function(value) {
+    if (echo_source && pending_source_index <= range[2]) {
+      src <- extract(code, c(pending_source_index, range[2]))
+      if (!identical(options$collapse, TRUE) && identical(options$strip.white, TRUE))
+        src <- sub("^\\n+", "", sub("\\n+$", "", src))
+      outputs$push(structure(list(src = src), class = "source"))
+      pending_source_index <<- range[2] + 1L
+    }
+    if (is_include)
+      outputs_target$push(value)
+  }
+
+  hook <- import("rpytools.output")$knitr_capture()
+  capture <- hook$`__enter__`()
+  on.exit(hook$`__exit__`(NULL, NULL, NULL), add = TRUE)
+
+  # A nested py_capture_output() owns its own stream. Only flush the
+  # snippet's capture when pyplot.show() displays a plot.
+  show <- function(value) {
+    before <- capture$collect_output()
+    if (nzchar(before))
+      emit(before)
+    emit(value)
+  }
+
+  capture_output <- function(expr) {
+    capture$`__enter__`()
+    .engine_context$show <- show
+    on.exit({
+      .engine_context$show <- NULL
+      capture$`__exit__`()
+    })
+    force(expr)
+    capture$collect_output()
+  }
+
   for (i in seq_along(ranges)) {
 
     # extract range
@@ -252,10 +295,27 @@ eng_python <- function(options) {
     compile_mode <- if (suppress) "exec" else "single"
 
     # run code and capture output
-    captured_stdout <- if (capture_errors)
-      tryCatch(py_compile_eval(snippet, compile_mode), error = identity)
+    captured_stdout <- if (capture_errors) {
+      tryCatch(
+        py_compile_eval(snippet, compile_mode, capture = capture_output),
+        error = function(e) {
+
+          # if the chunk option is error = FALSE (the default).
+          # we'll need to bail and not evaluate to the next python expression.
+          if (identical(options$error, FALSE))
+            had_error <- TRUE
+
+          # format the exception object
+          etype <- py_get_attr(e, "__class__")
+          traceback <- import("traceback")
+          paste0(traceback$format_exception_only(etype, e),
+                 collapse = "")
+        }
+      )
+
+    }
     else
-      py_compile_eval(snippet, compile_mode)
+      py_compile_eval(snippet, compile_mode, capture = capture_output)
 
     # handle matplotlib plots and other special output
     captured <- eng_python_autoprint(
@@ -268,58 +328,18 @@ eng_python <- function(options) {
     if (suppress)
       captured <- captured_stdout
 
-    # emit outputs if we have any
-    has_outputs <-
-      !.engine_context$pending_plots$empty() ||
-      !identical(captured, "")
+    if (!identical(captured, ""))
+      emit(captured)
+    for (plot in .engine_context$pending_plots$data())
+      emit(plot)
+    .engine_context$pending_plots$clear()
 
-    if (has_outputs) {
-
-      # append pending source to outputs (respecting 'echo' option)
-      if (!identical(options$echo, FALSE) && !is_hold) {
-        extracted <- extract(code, c(pending_source_index, range[2]))
-        if(!identical(options$collapse, TRUE) &&
-           identical(options$strip.white, TRUE)) {
-          extracted <- sub("^\\n+", "", sub("\\n+$", "", extracted))
-          # trimws(whitespace = ) requires R 3.6
-          # extracted <- trimws(extracted, whitespace = "[\n]")
-        }
-        output <- structure(list(src = extracted), class = "source")
-        outputs$push(output)
-      }
-
-      # append captured outputs (respecting 'include' option)
-      if (is_include) {
-        # append captured output
-        if (!identical(captured, ""))
-          outputs_target$push(captured)
-
-        # append captured images / figures
-        for (plot in .engine_context$pending_plots$data())
-          outputs_target$push(plot)
-        .engine_context$pending_plots$clear()
-      }
-
-      # update pending source range
-      pending_source_index <- range[2] + 1
-
-      # bail if we had an error with 'error=FALSE'
-      if (identical(options$error, FALSE) && inherits(captured, "error")) {
-        had_error <- TRUE
-        break
-      }
-
-    }
+    if (had_error && identical(options$error, FALSE))
+      break
   }
 
   # if we have leftover input, add that now
-  has_leftovers <-
-    !had_error &&
-    !identical(options$echo, FALSE) &&
-    !identical(options$results, "hold") &&
-    pending_source_index <= n
-
-  if (has_leftovers) {
+  if (!had_error && echo_source && pending_source_index <= n) {
     leftover <- extract(code, c(pending_source_index, n))
     output <- structure(list(src = leftover), class = "source")
     outputs$push(output)
@@ -394,7 +414,11 @@ eng_python_initialize <- function(options, envir) {
 
 }
 
-eng_python_knit_figure_path <- function(options, suffix = NULL) {
+eng_python_knit_include_graphics <-
+  function(options, suffix = NULL, write_figure = function(path) NULL) {
+
+  # ensure that both the figure file saving code, as well as
+  # knitr::include_graphics(), are run with the correct working directory.
 
   # we need to work in either base.dir or output.dir, depending
   # on which of the two has been requested by the user. (note
@@ -411,32 +435,36 @@ eng_python_knit_figure_path <- function(options, suffix = NULL) {
   # construct plot path
   plot_counter <- yoink("knitr", "plot_counter")
   number <- plot_counter()
-  path <- knitr::fig_path(
+  paths <- knitr::fig_path(
     suffix  = suffix %||% options$dev,
     options = options,
     number  = number
   )
 
-  # ensure parent path exists
-  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+  for (path in paths) {
+    # ensure parent path exists
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
 
-  # return path
-  path
+    # write figures
+    write_figure(path)
+  }
+
+  # include the first requested path
+  knitr::include_graphics(paths[1])
 
 }
 
 eng_python_matplotlib_show <- function(plt, options) {
 
-  # get figure path
-  path <- eng_python_knit_figure_path(options)
+  on.exit(plt$close())
 
-  # save the current figure
-  dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
-  plt$savefig(path, dpi = options$dpi)
-  plt$close()
-
-  # include the requested path
-  knitr::include_graphics(path)
+  # save figure file, return knitr::include_graphics() wrapped figure path
+  eng_python_knit_include_graphics(
+    options, write_figure = function(path) {
+      # save the current figure to all requested devices
+      plt$savefig(path, dpi = options$dpi)
+    }
+  )
 
 }
 
@@ -469,6 +497,44 @@ eng_python_initialize_hooks <- function(options, envir) {
 
 }
 
+eng_python_matplotlib_backend <- function() {
+
+  # allow override, just in case
+  envvars <- c("RETICULATE_MPLBACKEND", "MPLBACKEND")
+  for (envvar in envvars) {
+    override <- Sys.getenv(envvar, unset = NA)
+    if (!is.na(override))
+      return(override)
+  }
+
+  # if we're currently running testthat tests, force an 'agg' backend
+  testthat <- Sys.getenv("TESTTHAT", unset = NA)
+  if (identical(testthat, "true"))
+    return("agg")
+
+  # in RStudio Desktop, enforce a non-Qt matplotlib backend
+  #
+  # this is mainly important for older releases of RStudio which were built
+  # using Qt, since some conda installations might also bundle + use their own
+  # versions of Qt, and those Qt installations could be incompatible.
+  #
+  # newer versions of RStudio set the matplotlib backend to 'agg' more
+  # explicitly, so this branch could likely be removed in a future reticulate release
+  if (is_rstudio_desktop())
+    return("agg")
+
+  # prefer using the agg backend in non-interactive environments
+  # (matplotlib might prefer using the tkAgg backend, but we've seen
+  # issues when trying to use in some environments, e.g. Windows)
+  #
+  # https://github.com/rstudio/rstudio/issues/13840
+  if (!interactive())
+    return("agg")
+
+  # otherwise, use whatever backend was already configured
+  ""
+}
+
 eng_python_initialize_matplotlib <- function(options, envir) {
 
   # early exit if we already initialized
@@ -476,12 +542,8 @@ eng_python_initialize_matplotlib <- function(options, envir) {
   if (identical(.globals$matplotlib_initialized, TRUE))
     return(TRUE)
 
-  # attempt to enforce a non-Qt matplotlib backend. this is especially important
-  # with RStudio Desktop as attempting to use a Qt backend will cause issues due
-  # to mismatched Qt versions between RStudio and Anaconda environments, and
-  # will cause crashes when attempting to generate plots
-  testthat <- Sys.getenv("TESTTHAT", unset = NA)
-  if (is_rstudio_desktop() || identical(testthat, "true")) {
+  backend <- eng_python_matplotlib_backend()
+  if (nzchar(backend)) {
 
     matplotlib <- import("matplotlib", convert = TRUE)
 
@@ -490,13 +552,13 @@ eng_python_initialize_matplotlib <- function(options, envir) {
     # specific one when the backend is initialized later
     sys <- import("sys", convert = FALSE)
     if ("matplotlib.backends" %in% names(sys$modules)) {
-      matplotlib$pyplot$switch_backend("agg")
+      matplotlib$pyplot$switch_backend(backend)
     } else {
       version <- numeric_version(matplotlib$`__version__`)
       if (version < "3.3.0")
-        matplotlib$use("agg", warn = FALSE, force = TRUE)
+        matplotlib$use(backend, warn = FALSE, force = TRUE)
       else
-        matplotlib$use("agg", force = TRUE)
+        matplotlib$use(backend, force = TRUE)
     }
   }
 
@@ -506,6 +568,9 @@ eng_python_initialize_matplotlib <- function(options, envir) {
     return()
 
   plt <- import("matplotlib.pyplot", convert = FALSE)
+
+  # set up figure dimensions
+  plt$rc("figure", figsize = tuple(options$fig.width, options$fig.height))
 
   # override show implementation
   plt$show <- function(...) {
@@ -517,8 +582,9 @@ eng_python_initialize_matplotlib <- function(options, envir) {
     hook <- getOption("reticulate.engine.matplotlib.show", eng_python_matplotlib_show)
     graphic <- hook(plt, options)
 
-    # update set of pending plots
-    .engine_context$pending_plots$push(graphic)
+    # Plots shown implicitly at chunk end are queued after the source.
+    show <- .engine_context$show %||% .engine_context$pending_plots$push
+    show(graphic)
 
     # return None to ensure no printing of output here (just inclusion of
     # plot as a side effect)
@@ -564,7 +630,13 @@ eng_python_synchronize_before <- function(options) {
 eng_python_synchronize_after <- function() {}
 
 eng_python_wrap <- function(outputs, options) {
-  knitr::engine_output(options, out = outputs)
+  if (package_version(getNamespaceVersion("knitr")) < "1.53")
+    return(knitr::engine_output(options, out = outputs))
+
+  # knitr 1.53's engine_output() attaches chunk options even when sew()
+  # drops every result. Give empty output a type before adding the attribute.
+  output <- unlist(knitr::sew(outputs, options)) %||% character()
+  structure(output, chunk_opts = options)
 }
 
 eng_python_validate_options <- function(options) {
@@ -583,32 +655,6 @@ eng_python_validate_options <- function(options) {
   options
 }
 
-eng_python_is_matplotlib_output <- function(value) {
-
-  matplotlib_plot_types <- c("matplotlib.artist.Artist",
-                             "matplotlib.container.Container",
-                             "matplotlib.image.AxesImage",
-                             "matplotlib.image.BboxImage",
-                             "matplotlib.image.FigureImage",
-                             "matplotlib.image.NonUniformImage",
-                             "matplotlib.image.PcolorImage")
-
-  if (inherits(value, c("python.builtin.tuple", "python.builtin.list")) &&
-      length(value) > 0L) {
-
-    # some functions returned list-"boxed" images, like [<img>]
-    if (inherits(py_get_item(value, 0L), matplotlib_plot_types))
-      return(TRUE)
-
-    # plt.hist returns (<np.array>, <np.array>, <img>)
-    if(length(value) > 1L &&
-       inherits(py_get_item(value, length(value)-1L), matplotlib_plot_types))
-      return(TRUE)
-  }
-
-  inherits(value, matplotlib_plot_types)
-}
-
 eng_python_is_seaborn_output <- function(value) {
   inherits(value, "seaborn.axisgrid.Grid")
 }
@@ -622,7 +668,7 @@ eng_python_is_altair_chart <- function(value) {
   # support different API versions, assuming that the class name
   # otherwise remains compatible
   classes <- class(value)
-  pattern <- "^altair\\.vegalite\\.v[[:digit:]]+\\.api\\.Chart$"
+  pattern <- "^altair\\.vegalite\\.v[[:digit:]]+\\.api\\.(HConcat|VConcat|Concat|Layer|Repeat|Facet)?Chart$"
   any(grepl(pattern, classes))
 
 }
@@ -643,6 +689,24 @@ eng_python_altair_chart_id <- function(options, ids) {
 
 }
 
+eng_python_notebook_output <- function(kind, data) {
+  if (kind == "html")
+    return(knitr::raw_html(data))
+
+  # Keep Markdown blocks separate when knitr concatenates as-is output.
+  knitr::asis_output(paste0("\n\n", data, "\n\n"))
+}
+
+eng_python_autoprint_repr <- function(value, kind) {
+  repr <- import("rpytools.knitr")$notebook_repr(value, kind)
+  if (is.null(repr))
+    return(FALSE)
+
+  output <- eng_python_notebook_output(kind, repr[[2L]])
+  .engine_context$pending_plots$push(output)
+  TRUE
+}
+
 eng_python_autoprint <- function(captured, options) {
 
   # bail if no new value was produced by interpreter
@@ -657,24 +721,23 @@ eng_python_autoprint <- function(captured, options) {
       return(captured)
   }
 
-  # check if output format is html
-  isHtml <- knitr::is_html_output()
-
-  if (eng_python_is_matplotlib_output(value)) {
-    # We handle pending Matplotlib plots with fignums check later.
-
-    # Always suppress Matplotlib reprs
-    return("")
+  if (isTRUE(.globals$matplotlib_initialized) &&
+      import("rpytools.output")$is_matplotlib_output(value)) {
+    # Matplotlib reprs are suppressed by the display hook. Keep explicit prints.
+    return(captured)
 
   } else if (eng_python_is_seaborn_output(value)) {
 
     # get figure path
-    path <- eng_python_knit_figure_path(options)
-    value$savefig(path)
-    .engine_context$pending_plots$push(knitr::include_graphics(path))
+    included_path <- eng_python_knit_include_graphics(
+      options, write_figure = function(path) {
+      value$savefig(path)
+  })
+
+    .engine_context$pending_plots$push(included_path)
     return("")
 
-  } else if (inherits(value, "pandas.core.frame.DataFrame")) {
+  } else if (inherits(value, c("pandas.core.frame.DataFrame", "pandas.DataFrame"))) {
 
     # this comes from https://github.com/yihui/knitr/blob/7bc8b393e261c88f299bccc7eee40b4e952ebd57/R/output.R#L197
     isQuarto <- !is.null(knitr::opts_knit$get('quarto.version'))
@@ -695,41 +758,56 @@ eng_python_autoprint <- function(captured, options) {
     }
 
     return(captured)
-  } else if (isHtml && py_has_method(value, "_repr_html_")) {
+  }
 
-    py_capture_output({
-      data <- as_r_value(value$`_repr_html_`())
-    })
-    .engine_context$pending_plots$push(knitr::raw_html(data))
+  # Inline charts follow knitr's figure settings even when text is hidden.
+  isHtml <- knitr::is_html_output()
+  is_plotly <- eng_python_is_plotly_plot(value)
+  is_altair <- eng_python_is_altair_chart(value)
+  inline_chart <- isHtml && (is_plotly || is_altair)
+  display <- if (inline_chart) options$fig.show else options$results
+  hidden <- !isTRUE(options$include) || identical(display, "hide")
+
+  # Other formats may still need plot files for excluded chunks.
+  if (isHtml && hidden)
     return("")
 
-  } else if (eng_python_is_plotly_plot(value) &&
-             py_module_available("psutil") &&
-             py_module_available("kaleido")) {
+  if (isHtml && py_has_method(value, "_repr_html_")) {
 
-    path <- eng_python_knit_figure_path(options)
-    value$write_image(
-      file   = path,
-      width  = options$out.width.px,
-      height = options$out.height.px
+    py_capture_output(printed <- eng_python_autoprint_repr(value, "html"))
+    if (printed)
+      return("")
+
+  }
+
+  if (is_plotly && py_module_available("psutil") && py_module_available("kaleido")) {
+
+    included_path <- eng_python_knit_include_graphics(
+      options, write_figure = function(path) {
+        value$write_image(
+          file   = path,
+          width  = options$out.width.px,
+          height = options$out.height.px
+        )
+      }
     )
-    .engine_context$pending_plots$push(knitr::include_graphics(path))
+    .engine_context$pending_plots$push(included_path)
     return("")
 
-  } else if (eng_python_is_altair_chart(value)) {
+  } else if (is_altair) {
 
-    # set width if it's not already set
-    width <- value$width
-    if (inherits(width, "altair.utils.schemapi.UndefinedType")) {
-      width <- options$altair.fig.width %||% options$out.width.px %||% 810L
-      value <- value$properties(width = width)
+    # set width and height if it's not already set
+    # This only applies to Chart objects, compound charts like HConcatChart
+    # don't have a 'width' or 'height' property attribute.
+    # TODO: add support for propagating width/height options from knitr to
+    # altair compound charts
+    width <- py_get_attr(value, "width", TRUE)
+    if (!is.null(options$altair.fig.width)) {
+      value <- value$properties(width = options$altair.fig.width)
     }
-
-    # set height if it's not already set
-    height <- value$height
-    if (inherits(height, "altair.utils.schemapi.UndefinedType")) {
-      height <- options$altair.fig.height %||% options$out.height.px %||% 400L
-      value <- value$properties(height = height)
+    height <- py_get_attr(value, "height", TRUE)
+    if (!is.null(options$altair.fig.height)) {
+      value <- value$properties(height = options$altair.fig.height)
     }
 
     # set a unique id (used for div container for figure)
@@ -740,28 +818,46 @@ eng_python_autoprint <- function(captured, options) {
       data <- as_r_value(value$to_html(output_div = id))
       .engine_context$pending_plots$push(knitr::raw_html(data))
     } else {
-      path <- eng_python_knit_figure_path(options)
-      value$save(path)
-      .engine_context$pending_plots$push(knitr::include_graphics(path))
+
+      included_path <- eng_python_knit_include_graphics(
+        options, write_figure = function(path) {
+          value$save(path)
+        }
+      )
+      .engine_context$pending_plots$push(included_path)
     }
 
     return("")
 
+  } else if (hidden) {
+
+    return(captured)
+
   } else {
-    return(eng_python_generic_autoprint(captured, value))
+    return(eng_python_generic_autoprint(captured, value, isHtml))
   }
 }
 
-eng_python_generic_autoprint <- function(captured, value) {
+eng_python_generic_autoprint <- function(captured, value, isHtml = knitr::is_html_output()) {
   if (py_has_method(value, "_repr_markdown_")) {
 
-    data <- as_r_value(value$`_repr_markdown_`())
-    .engine_context$pending_plots$push(knitr::asis_output(data))
-    return("")
+    if (eng_python_autoprint_repr(value, "markdown"))
+      return("")
 
-  } else if (py_has_method(value, "to_html")) {
+    # If Markdown was declined, don't replace text with unsupported HTML.
+    # Leave the existing handling of to_html()-only objects below intact.
+    if (!isHtml)
+      return(captured)
 
-    data <- as_r_value(value$to_html())
+  }
+
+  if (py_has_method(value, "to_html")) {
+
+    to_html <- value$to_html
+    if (!import("rpytools.knitr")$can_call_without_args(to_html))
+      return(captured)
+
+    data <- as_r_value(to_html())
     .engine_context$pending_plots$push(knitr::raw_html(data))
     return("")
 

@@ -1,9 +1,9 @@
 Package: reticulate
 Type: Package
 Title: Interface to 'Python'
-Version: 1.31.0.9000
+Version: 1.48.0.9000
 Authors@R: c(
-  person("Tomasz", "Kalinowski", role = c("ctb", "cre"),
+  person("Tomasz", "Kalinowski", role = c("aut", "cre"),
          email = "tomasz@posit.co"),
   person("Kevin", "Ushey", role = c("aut"),
          email = "kevin@posit.co"),
@@ -26,12 +26,12 @@ Authors@R: c(
 Description: Interface to 'Python' modules, classes, and functions. When calling
     into 'Python', R data types are automatically converted to their equivalent 'Python'
     types. When values are returned from 'Python' to R they are converted back to R
-    types. Compatible with all versions of 'Python' >= 2.7.
+    types. Requires 'Python' 3 or newer.
 License: Apache License 2.0
 URL: https://rstudio.github.io/reticulate/,
     https://github.com/rstudio/reticulate
 BugReports: https://github.com/rstudio/reticulate/issues
-SystemRequirements: Python (>= 2.7.0)
+SystemRequirements: Python (>= 3.0.0)
 Encoding: UTF-8
 Depends:
     R (>= 3.5)
@@ -55,8 +55,10 @@ Suggests:
     cli,
     rmarkdown,
     pillar,
+    pkgload,
     testthat
 LinkingTo: Rcpp
-RoxygenNote: 7.2.3
 Roxygen: list(markdown = TRUE)
 VignetteBuilder: knitr
+Config/build/compilation-database: true
+Config/roxygen2/version: 8.0.0

@@ -9,16 +9,11 @@ vignette: >
 ---
 
 
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(eval = FALSE)
-```
-
-
 ## Overview
 
 The **reticulate** package provides an R interface to Python modules, classes, and functions. For example, this code imports the Python `os` module and calls some functions within it:
 
-```{r, eval=FALSE}
+```r
 library(reticulate)
 os <- import("os")
 os$listdir(".")
@@ -35,7 +30,7 @@ os$listdir(".")
 
 Functions and other data within Python modules and classes can be accessed via the `$` operator (analogous to the way you would interact with an R list, environment, or reference class).
 
-The **reticulate** package is compatible with all versions of Python >= 2.7. Integration with NumPy is optional and requires NumPy >= 1.6.
+The **reticulate** package requires Python 3 or newer. Integration with NumPy is optional and requires NumPy >= 1.6.
 
 ## Python Version
 
@@ -81,7 +76,7 @@ If a Python object of a custom class is returned then an R reference to that obj
 
 The `import()` function can be used to import any Python module. For example:
 
-```{r}
+```r
 difflib <- import("difflib")
 difflib$ndiff(foo, bar)
 
@@ -91,7 +86,7 @@ filecmp$cmp(dir1, dir2)
 
 The `import_main()` and `import_builtins()` functions give you access to the main module where code is executed by default and the collection of built in Python functions. For example:
 
-```{r}
+```r
 main <- import_main()
 
 builtins <- import_builtins()
@@ -111,7 +106,7 @@ def add(x, y):
 
 We source it using the `source_python()` function and then can call the `add()` function directly from R:
 
-```{r}
+```r
 source_python('add.py')
 add(5, 10)
 ```
@@ -123,7 +118,7 @@ add(5, 10)
 
 You can execute Python code within the main module using the `py_run_file` and `py_run_string` functions. You can then access any objects created using the `py` object exported by reticulate:
 
-```{r}
+```r
 library(reticulate)
 
 py_run_file("script.py")
@@ -138,7 +133,7 @@ py$x
 
 By default when Python objects are returned to R they are converted to their equivalent R types. However, if you'd rather make conversion from Python to R explicit and deal in native Python objects by default you can pass `convert = FALSE` to the `import` function. In this case Python to R conversion will be disabled for the module returned from `import`. For example:
 
-```{r}
+```r
 # import numpy and specify no automatic Python to R conversion
 np <- import("numpy", convert = FALSE)
 
@@ -188,6 +183,26 @@ dict(foo = "bar", index = 42L)
 
 This might be useful if you need to pass a dictionary that uses a more complex object (as opposed to a string) as its key.
 
+### Dates and datetimes
+
+Python lists of `datetime.date` objects convert to R `Date` vectors. Lists of
+`datetime.datetime` objects convert to `POSIXct` vectors if all the datetimes
+are naive or share a time zone and convert to the same R `tzone`. The same
+rules apply to NumPy object arrays, which keep their dimensions, and to
+pandas object columns.
+
+Reticulate compares time zones by their `zoneinfo` or `pytz` identifiers.
+This lets dates in `America/New_York` span a daylight-saving change. Without
+an identifier, the `tzinfo` objects must have the same type and compare equal
+in Python. Mixing representations such as `ZoneInfo("UTC")` and
+`datetime.timezone.utc` keeps the result as a list.
+
+`None`, `NaN`, `pandas.NA`, and `pandas.NaT` become `NA` in these vectors.
+On its own, `pandas.NaT` converts to a logical `NA`, just like `pandas.NA`.
+At least one non-missing value is needed to infer the type. For example,
+`[None, None]` still converts to `list(NULL, NULL)`. Mixing dates and datetimes
+or datetimes with different time zones also gives a list.
+
 ## Numeric Types and Indexes
 
 R and Python have different default numeric types. If you write `42` in R it is considered a floating point number whereas `42` in Python is considered an integer.
@@ -236,9 +251,68 @@ R data frames can be automatically converted to and from [Pandas](https://pandas
 | R      | Python                                    |
 | ------ | ----------------------------------------- |
 | Factor | Categorical Variable                      |
-| POSIXt | NumPy array with dtype = `datetime64[ns]` |
+| POSIXt | Pandas datetimes, with the R time zone if set |
 
-If the R data frame has row names, the generated Pandas DataFrame will be re-indexed using those row names (and vice versa). Special handling is also available for a `DatetimeIndex` associated with a Pandas DataFrame; however, because R only supports character vectors for row names they are converted to character first.
+When creating `POSIXt` columns in R, use an IANA time zone such as
+`America/New_York` or `Etc/GMT-3` (three hours ahead of UTC). For datetimes
+from Python, reticulate recognizes fixed-offset labels such as `UTC+03:00`
+on the return trip. R can interpret the sign of these labels in the opposite
+direction. A display abbreviation such as `EDT` may not identify a time zone.
+
+Columns normally use nanosecond precision. If any date falls outside the
+range of `datetime64[ns]`, the whole column uses microsecond precision.
+Zoned columns reserve one day at either end of that range so that both UTC
+and local time fit. Outside this narrower range, pandas receives an `object`
+column of Python datetimes. The pandas `.dt` accessor is unavailable for
+these columns. Unzoned `POSIXct` vectors converted directly to NumPy also
+use microseconds for dates outside the nanosecond range.
+
+Explicit row names in an R data frame become the index of the pandas DataFrame.
+When converting a pandas DataFrame to R, reticulate uses R's compact automatic
+row names for the default pandas index. For other indexes, reticulate uses
+character, numeric, or `POSIXct` labels as row names when possible. If any
+labels are missing or become duplicates when formatted as row names,
+reticulate silently keeps the automatic row names.
+
+The original pandas index is available in the `pandas.index` attribute.
+For example, this copies repeated string labels into an `id` column in the
+converted data frame `df`.
+
+```r
+index <- attr(df, "pandas.index")
+df$id <- as.character(py_to_r(index$values))
+```
+
+Pandas datetime columns convert to `POSIXct`, and timedelta columns convert to
+`difftime` in seconds. Missing temporal values become `NA`. These conversions
+also apply to standalone pandas Series.
+
+Pandas categoricals convert to R factors. For timestamp categories,
+`py_to_r()` uses the UTC offsets supplied by pandas. Before pandas 2.0.0,
+converting a `DatetimeIndex` with a `zoneinfo` or `dateutil` time zone to
+`dtype=object` could give both occurrences of a repeated hour the same
+offset when daylight saving time ends. This can produce an incorrect factor
+label or a duplicate-level error if both occurrences are present. On these
+versions, keep the original `DatetimeIndex` as the categories.
+
+Converting Arrow-backed dates, timestamps, and durations in pandas columns
+and standalone Series requires pandas 2.0 or later. Arrow `date32` and
+`date64` values convert to `Date`, timestamps to `POSIXct`, and durations
+to `difftime` in seconds.
+
+Sparse columns in data frames remain Python `SparseArray` objects.
+
+Pandas periods represent intervals with a frequency, such as a month or a
+quarter. They convert to list columns containing Python `Period` objects, with
+`NA` for missing periods, preserving the interval and its frequency. To use
+labels or dates in R, choose the representation in pandas before conversion:
+
+```r
+# x is a pandas Series with a period dtype
+py_to_r(x$astype("str"))                     # labels, such as "2020-01"
+py_to_r(x$dt$to_timestamp(how = "start"))     # interval starts
+py_to_r(x$dt$to_timestamp(how = "end"))       # interval ends
+```
 
 ### Using Pandas nullable data types
 
@@ -326,7 +400,7 @@ We can also use `py_to_r()` to convert the CSC matrix back to `Matrix::dgCMatrix
 
 The R `with` generic function can be used to interact with Python context manager objects (in Python you use the `with` keyword to do the same). For example:
 
-```{r}
+```r
 py <- import_builtins()
 with(py$open("output.txt", "w") %as% file, {
   file$write("Hello, there!")
@@ -339,19 +413,19 @@ This example opens a file and ensures that it is automatically closed at the end
 
 If a Python API returns an iterator or a generator, you can interact with it using the `iterate()` function. The `iterate()` function can be used to apply an R function to each item yielded by the iterator:
 
-```{r}
+```r
 iterate(iter, print)
 ```
 
 If you don't pass a function to `iterate` the results will be collected into an R vector:
 
-```{r}
+```r
 results <- iterate(iter)
 ```
 
 Note that the `Iterators` will be drained of their values by `iterate()`:
 
-```{r}
+```r
 a <- iterate(iter) # results are not empty
 b <- iterate(iter) # results are empty since items have already been drained
 ```
@@ -360,7 +434,7 @@ b <- iterate(iter) # results are empty since items have already been drained
 
 You can also iterate on an element-by-element basis using the `iter_next()` function. For example:
 
-```{r}
+```r
 while (TRUE) {
   item <- iter_next(iter)
   if (is.null(item))
@@ -370,7 +444,7 @@ while (TRUE) {
 
 By default `iter_next()` will return `NULL` when the iteration is complete but you can provide a custom `completed` value it will be returned instead. For example:
 
-```{r}
+```r
 while (TRUE) {
   item <- iter_next(iter, completed = NA)
   if (is.na(item))
@@ -387,7 +461,7 @@ Python [generators](https://wiki.python.org/moin/Generators) are functions that 
 
 In Python, generators produce values using the `yield` keyword. In R, values are simply returned from the function. One benefit of the `yield` keyword is that it enables successive iterations to use the state of previous iterations. In R, this can be done by returning a function that mutates its enclosing environment via the <<- operator. For example:
 
-```{r}
+```r
 # define a generator function
 sequence_generator <-function(start) {
   value <- start
@@ -403,7 +477,7 @@ iter <- py_iterator(sequence_generator(10))
 
 If you want to indicate the end of the iteration, return `NULL` from the function:
 
-```{r}
+```r
 sequence_generator <-function(start) {
   value <- start
   function() {

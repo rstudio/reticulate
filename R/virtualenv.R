@@ -5,11 +5,12 @@
 #'
 #' Virtual environments are by default located at `~/.virtualenvs` (accessed
 #' with the `virtualenv_root()` function). You can change the default location
-#' by defining the `WORKON_HOME` environment variable.
+#' by defining the `RETICULATE_VIRTUALENV_ROOT` or `WORKON_HOME` environment variables.
 #'
 #' Virtual environments are created from another "starter" or "seed" Python
 #' already installed on the system. Suitable Pythons installed on the system are
-#' found by `virtualenv_starter()`.
+#' found by `virtualenv_starter()`. On Windows, a Python built for a different
+#' architecture than R is not suitable, because R cannot load it.
 #'
 #' @param envname The name of, or path to, a Python virtual environment. If this
 #'   name contains any slashes, the name will be interpreted as a path; if the
@@ -111,6 +112,10 @@ virtualenv_create <- function(
   name <- if (is.null(envname)) path else envname
 
   # check and see if we already have a virtual environment
+  # Known issue: with `force = TRUE`, the existing environment is removed
+  # before the starter is checked, so an unsuitable starter leaves no
+  # environment behind. Checking first is not a simple reorder: on Windows,
+  # the starter search could then select the environment's own Python.
   if (virtualenv_exists(path)) {
     if(force) {
       virtualenv_remove(envname = envname, confirm = FALSE)
@@ -131,6 +136,7 @@ virtualenv_create <- function(
     python <- virtualenv_starter(version)
 
 
+  local_prefix_python_lib_to_ld_library_path(python)
   check_can_be_virtualenv_starter(python, version)
 
   module <- module %||% virtualenv_module(python)
@@ -333,6 +339,10 @@ virtualenv_list <- function() {
 #' @rdname virtualenv-tools
 #' @export
 virtualenv_root <- function() {
+  root <- Sys.getenv("RETICULATE_VIRTUALENV_ROOT", NA_character_)
+  if (!is.na(root))
+    return(root)
+
   Sys.getenv("WORKON_HOME", unset = "~/.virtualenvs")
 }
 
@@ -429,7 +439,7 @@ virtualenv_module <- function(python) {
         # `apt install python3` makes an importable venv module, but not one
         # capable of actually creating a venv unless python3-venv is installed.
         # if python3-venv is not installed, move on and maybe discover virtualenv.
-        if (!any(grepl("^python[0-9.]*-venv$", system("dpkg -l", intern = TRUE))))
+        if (!any(grepl("\\bpython[0-9.]*-venv\\b", system("dpkg -l", intern = TRUE))))
           next
       }
       return(module)
@@ -446,7 +456,7 @@ virtualenv_module <- function(python) {
     if (python_has_module(python, "easy_install")) {
       commands$push(paste("$", python, "-m easy_install --upgrade --user pip"))
     } else if (is_ubuntu() && dirname(python) == "/usr/bin") {
-      package <- if (py_version < 3) "python-pip" else "python3-pip"
+      package <- if (py_version < "3") "python-pip" else "python3-pip"
       commands$push(paste("$ sudo apt-get install", package))
     } else {
       commands$push("$ curl https://bootstrap.pypa.io/get-pip.py -o get-pip.py")
@@ -458,8 +468,8 @@ virtualenv_module <- function(python) {
   # then, recommend installation of virtualenv or venv with pip
   commands$push(paste("Install", modules[[1]], "with:"))
   if (is_ubuntu() && dirname(python) == "/usr/bin") {
-    package <- if (py_version < 3) "python-virtualenv" else "python3-venv"
-    commands$push(paste("$ sudo apt-get install", package))
+    packages <- if (py_version < "3") "python-virtualenv" else "python3-venv python3-pip python3-dev"
+    commands$push(paste("$ sudo apt-get install", packages))
   } else {
     commands$push(paste("$", python, "-m pip install --upgrade --user", module))
   }
@@ -499,17 +509,31 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
   if(!is.null(version) &&
      is_string(version) &&
      file.exists(version) &&
-     grepl("^python[0-9.]*(\\.exe)?$", basename(version)))
+     grepl("^python[0-9.]*(\\.exe)?$", basename(version))) {
+    if (python_is_free_threaded(version) || python_is_incompatible_arch(version))
+      return(NULL)
     return(version)
+  }
 
   starters <- data.frame(version = numeric_version(character()),
                          path = character(),
                          stringsAsFactors = FALSE)
 
   find_starters <- function(glob) {
-    # accept NULL, NA, and "" as a no-op
-    if(is.null(glob) || isTRUE(is.na(glob)) || isFALSE(nzchar(glob)))
+    # accept NULL, NA, "", and 0-length vectors as a no-op
+    glob <- as.character(unlist(glob, use.names = FALSE))
+    glob <- glob[!is.na(glob)]
+    glob <- glob[nzchar(glob)]
+    if (!length(glob))
       return(invisible(starters))
+
+    if (length(glob) > 1L) {
+      for (g in glob)
+        find_starters(g)
+      return(invisible(starters))
+    }
+
+    # `glob` must now be a string (non-empty, non-NA, length-1 character)
 
     # if not a glob,
     if (!grepl("*", glob, fixed = TRUE)) {
@@ -519,33 +543,54 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     # - nested directory of python installations (presumably nested by version and arch)
 
       suffix <- if (is_windows())
-        #e.g, /3.9.4/python.exe, /3.9.4/x64/python.exe
-        c("/*/python*.exe", "/*/*/python*.exe")
+        # <base_prefix>   /3.9.4/python.exe, /3.9.4/x64/python.exe
+        c("/python*.exe", "/*/python*.exe", "/*/*/python*.exe")
       else {
-        #/3.9.4/bin/python, /3.9.4/x64/bin/python
-        c("/*/bin/python*", "/*/*/bin/python*")
+        # <base_prefix>   /3.9.4/bin/python, /3.9.4/x64/bin/python
+        c("/bin/python*", "/*/bin/python*", "/*/*/bin/python*")
       }
-      glob <- paste0(normalizePath(glob, winslash = "/", mustWork = FALSE),
-                     suffix)
+
+      # retain the original value of `glob`, for the case it is a path
+      # to a python binary (and not a path to a directory of python installations).
+      append(glob) <-
+        paste0(normalizePath(glob, winslash = "/", mustWork = FALSE),
+               suffix)
     }
 
-    p <- unique(normalizePath(Sys.glob(glob), winslash = "/"))
+    p <- unique(normalizePath(Sys.glob(glob), winslash = "/", mustWork = FALSE))
     p <- p[grep("^python[0-9.]*(\\.exe)?$", basename(p))]
+    p <- p[utils::file_test("-x", p)]
+    p <- p[utils::file_test("-f", p)]
     v <- numeric_version(vapply(p, function(python_path)
       tryCatch({
+        env <- character()
+        if (is_linux()) {
+          libpath <- file.path(dirname(dirname(python_path)), "lib")
+          if (file.exists(libpath)) {
+            ldpath <- paste(libpath, Sys.getenv("LD_LIBRARY_PATH"), sep = ":")
+            env <- paste("LD_LIBRARY_PATH=", ldpath, sep = "")
+          }
+        }
         v <- suppressWarnings(system2(
           python_path, "-EV",
-          stdout = TRUE, stderr = TRUE))
+          stdout = TRUE, stderr = TRUE,
+          env = env))
         # v should be something like "Python 3.10.6"
         if ((attr(v, "status") %||% 0) ||
             length(v) != 1L ||
             !startsWith(v, "Python "))
           return(NA_character_)
+        v <- sub("\\+.*$", "", v)
         substr(v, 8L, 999L)
       }, error = function(e) NA_character_), ""), strict = FALSE)
     df <- data.frame(version = v, path = p,
                      row.names = NULL, stringsAsFactors = FALSE)
     df <- df[!is.na(df$version), ]
+    is_free_threaded <- vapply(df$path, python_is_free_threaded, logical(1))
+    df <- df[!is_free_threaded, ]
+    # R can only load a Python built for its own architecture.
+    is_incompatible <- vapply(df$path, python_is_incompatible_arch, logical(1))
+    df <- df[!is_incompatible, ]
     df <- df[order(df$version, decreasing = TRUE), ]
 
     df <- rbind(starters, df, stringsAsFactors = FALSE)
@@ -562,10 +607,12 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
 
   for (custom_loc in list(Sys.getenv("RETICULATE_VIRTUALENV_STARTER"),
                           getOption("reticulate.virtualenv.starter", ""))) {
-    # Accept user customization, a character vector (or ":" separated string) of
-    # file paths to python binaries. Paths can be globs, as they are passed on
-    # to Sys.glob()
-    lapply(unlist(strsplit(custom_loc, "[:;]")), find_starters)
+    # Accept user customization, a character vector (or a string separated by
+    # `.Platform$path.sep`, i.e. ";" on Windows and ":" elsewhere) of file paths
+    # to python binaries. Paths can be globs, as they are passed on to
+    # Sys.glob()
+    lapply(unlist(strsplit(custom_loc, .Platform$path.sep, fixed = TRUE)),
+           find_starters)
   }
 
   # Find pythons installed via `install_python()` or by directly using pyenv.
@@ -582,6 +629,17 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
        find_starters(file.path(pyenv_root, "versions/*/bin/python*"))
     }
   }
+
+  # try to discover orphaned pyenv installs by looking in the default install location
+  # (i.e., pyenv deleted, but python remains)
+  if (is_windows()) {
+    default_pyenv_root <- file.path(user_data_dir("r-reticulate"), "pyenv", "pyenv-win")
+    find_starters(file.path(default_pyenv_root, "versions/*/python*.exe"))
+  } else {
+    default_pyenv_root <- "~/.pyenv"
+    find_starters(file.path(default_pyenv_root, "versions/*/bin/python*"))
+  }
+
 
   # official python.org installer for macOS default location
   # "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11"
@@ -619,6 +677,32 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
   if(!is.na(tool_cache_dir <- Sys.getenv("RUNNER_TOOL_CACHE", NA)))
     find_starters(paste0(tool_cache_dir, "/Python"))
 
+  # If user pointed reticulate at a python via RETICULATE_PYTHON, use_python(),
+  # or similar, include that python in the list of starters found. Note that
+  # find_starters() / normalizePath() will follow the link of python binary in a
+  # venv to resolve the starter used.
+  find_starters(Sys.getenv("RETICULATE_PYTHON"))
+  find_starters(Sys.getenv("RETICULATE_PYTHON_ENV"))
+  # During initialization, py_exe() would restart discovery when uv asks
+  # for system interpreters to put on PATH.
+  if (!isTRUE(getOption("reticulate.python.initializing")))
+    suppressWarnings(tryCatch(find_starters(py_exe()), error = identity))
+  find_starters(python_on_path("python3"))
+  find_starters(python_on_path("python"))
+
+  # If the user has installed uv, we can use its managed Python interpreters.
+  # We skip reticulate-managed uv installs because reticulate deletes their Pythons when it clears its cache.
+  uv <- uv_binary(bootstrap_install = FALSE)
+  is_user_uv <-
+    !is.null(uv) && !isTRUE(attr(uv, "reticulate-managed", TRUE))
+  if (is_user_uv) {
+    find_starters(suppressWarnings(uv_exec(c(
+      "python dir --managed-python",
+      "--color never --offline --no-config --no-progress"),
+      stdout = TRUE, stderr = FALSE, uv = uv
+    )))
+  }
+
   # if specific version requested, filter for that.
   if (!is.null(version)) {
     for (check in as_version_constraint_checkers(version)) {
@@ -626,6 +710,11 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
       starters <- starters[satisfies_constraint, ]
     }
     rownames(starters) <- NULL
+  }
+
+  if (is_windows()) {
+    # Windows App Store Python should never be used.
+    starters <- starters[!is_windows_app_store_python(starters$path), ]
   }
 
   if (all)
@@ -647,21 +736,32 @@ as_version_constraint_checkers <- function(version) {
   version <- unlist(strsplit(version, ",", fixed = TRUE))
 
   # given string like ">=3.8", match two groups, on ">=" and "3.8"
-  pattern <- "^([><=!]{0,2})\\s*([0-9.]*)"
+  pattern <- "^([><=!]{0,2})\\s*([0-9.a-zA-Z*]*)"
 
   op <- sub(pattern, "\\1",  version)
   op[op == ""] <- "=="
 
-  ver <- sub(pattern, "\\2",  version)
-  ver <- numeric_version(ver)
+  ver_string <- sub(pattern, "\\2",  version)
 
-  .mapply(function(op, ver) {
-    op <- get(op, mode = "function")
+  ver_string <- sub('\\.\\*$', '', ver_string)
+
+  ver <- numeric_version(ver_string, strict = FALSE)
+
+  .mapply(function(op, ver, ver_string, version) {
+    op <- as.symbol(op)
     force(ver)
-
+    force(ver_string)
+    force(version)
     # return a "checker" function that takes a vector of versions and returns
     # a logical vector of if the version satisfies the constraint.
-    function(x) {
+    rlang::zap_srcref(eval(bquote(function(x) {
+      op <- try(.(op), silent = TRUE)
+      if (inherits(op, "try-error")) {
+        stop("Version `", version, "` is not valid.")
+      }
+      ver <- .(ver)
+      if (is.na(ver))
+        return(.(ver_string) %in% as.character(x))
       x <- numeric_version(x)
       # if the constraint version is missing minor or patch level, set
       # to 0, so we can match on all, equivalent to pip style syntax like '3.8.*'
@@ -671,8 +771,8 @@ as_version_constraint_checkers <- function(version) {
           x[, lvl] <- 0L
         }
       op(x, ver)
-    }
-  }, list(op, ver), NULL)
+    })))
+  }, list(op, ver, ver_string, version), NULL)
 }
 
 
@@ -683,6 +783,9 @@ check_can_be_virtualenv_starter <- function(python, version) {
 
 can_be_virtualenv_starter <- function(python) {
   if (is.null(python) || !file.exists(python))
+    return(FALSE)
+
+  if (python_is_free_threaded(python))
     return(FALSE)
 
   # get version
@@ -696,16 +799,17 @@ can_be_virtualenv_starter <- function(python) {
 
   py2_modules <- c("pip", "virtualenv")
   py3_modules <- c("pip", "venv")
-  modules <- ifelse(version < 3, py2_modules, py3_modules)
+  modules <- ifelse(version < "3", py2_modules, py3_modules)
 
   # ensure these modules are available
   if (!python_has_modules(python, modules))
     return(FALSE)
 
-  # check if python was built with `--enable-shared`, to make sure
-  # we don't bootstrap a venv that reticulate can't bind to
+  # check if python was built with `--enable-shared` and for this R's
+  # architecture, to make sure we don't bootstrap a venv that reticulate
+  # can't bind to
   config <- python_config(python, modules)
-  if (is.null(config$libpython))
+  if (is.null(config$libpython) || is_incompatible_arch(config))
     return(FALSE)
 
   TRUE
@@ -742,7 +846,7 @@ stop_no_virtualenv_starter <- function(version = NULL, python = NULL) {
       file.exists(python) &&
       !python_has_modules(python, c("pip", "venv"))) {
     if (is_ubuntu())
-      w("- sudo apt install python3-venv")
+      w("- sudo apt install python3-venv python3-pip python3-dev")
     else if (is_fedora())
       w("- sudo dnf install python3-pip")
     else

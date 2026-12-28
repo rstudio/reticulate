@@ -137,14 +137,19 @@ call_r_function <- function(fn, args, named_args) {
 
     raise_py_exception = function(e) {
       list(NULL, e)
+    },
+
+    abort = function(cnd = NULL, ...) {
+      if (!inherits(cnd, "condition"))
+        cnd <- simpleError("R evaluation aborted")
+
+      list(NULL, cnd)
     }
   ) # end withRestarts()
 }
 
 
-as_r_value <- function(x)
-  if(inherits(x, "python.builtin.object")) py_to_r(x) else x
-
+as_r_value <- function(x) py_to_r(x)
 
 #' @export
 r_to_py.error <- function(x, convert = FALSE) {
@@ -164,23 +169,18 @@ r_to_py.error <- function(x, convert = FALSE) {
   e
 }
 
-#' @export
-conditionCall.python.builtin.BaseException <- function(c) {
-  as_r_value(py_get_attr(c, "call", TRUE))
-}
-
-#' @export
-conditionMessage.python.builtin.BaseException <- function(c) {
-  conditionMessage_from_py_exception(c)
-}
-
 
 #' @export
 `$.python.builtin.BaseException` <- function(x, name) {
-  if(identical(name, "call"))
-    return(conditionCall(x))
-  if(identical(name, "message"))
-    return(conditionMessage(x))
+  if(identical(name, "call")) {
+    out <- if(typeof(x) == "list") unclass(x)[["call"]]
+    return(out %||% as_r_value(py_get_attr(x, "call", TRUE)))
+  }
+
+  if(identical(name, "message")) {
+    out <- if(typeof(x) == "list") unclass(x)[["message"]]
+    return(out %||% conditionMessage_from_py_exception(x))
+  }
 
   py_maybe_convert(py_get_attr(x, name, TRUE), py_has_convert(x))
 }
@@ -238,31 +238,43 @@ yoink <- function(package, symbol) {
   do.call(":::", list(package, symbol))
 }
 
-defer <- function(expr, envir = parent.frame()) {
-  call <- substitute(
-    evalq(expr, envir = envir),
-    list(expr = substitute(expr), envir = parent.frame())
-  )
-  do.call(base::on.exit, list(substitute(call), add = TRUE), envir = envir)
+defer <- function(expr, envir = parent.frame(), priority = c("first", "last")) {
+  thunk <- as.call(list(function() expr))
+  after <- priority == "last"
+  do.call(base::on.exit, list(thunk, TRUE, after), envir = envir)
 }
 
 #' @importFrom utils head
 disable_conversion_scope <- function(object) {
+  # Though this is not part of the exported API, there are external packages
+  # that reach in with ::: to use this function. (e.g., {zellkonverter} on
+  # Bioconductor). Take care that symbols like `py_set_convert` and `object`
+  # don't need to be in the on.exit() expression search path.
 
-  if (!inherits(object, "python.builtin.object"))
+  if (!is_py_object(object) || !py_get_convert(object))
     return(FALSE)
 
-  envir <- as.environment(object)
-  if (exists("convert", envir = envir, inherits = FALSE)) {
-    convert <- get("convert", envir = envir)
-    assign("convert", FALSE, envir = envir)
-    defer(assign("convert", convert, envir = envir), envir = parent.frame())
-  }
+  envir <- parent.frame()
+  cl <- as.call(c(py_set_convert, object, TRUE))
+
+  py_set_convert(object, FALSE)
+  do.call(on.exit, list(cl, add = TRUE), envir = envir)
 
   TRUE
 }
 
-py_compile_eval <- function(code, compile_mode = "single", capture = TRUE) {
+local_conversion_scope <- function(object, value, envir = parent.frame()) {
+  if(py_get_convert(object) == value)
+    return()
+
+  py_set_convert(object, value)
+  cl <- call("py_set_convert", object, !value)
+  do.call(on.exit, list(cl, add = TRUE), envir = envir)
+}
+
+
+
+py_compile_eval <- function(code, compile_mode = "single", capture = py_capture_output) {
 
   builtins <- import_builtins(convert = TRUE)
   sys <- import("sys", convert = TRUE)
@@ -290,8 +302,8 @@ py_compile_eval <- function(code, compile_mode = "single", capture = TRUE) {
   # compile and eval the code -- use 'single' to auto-print statements
   # as they are evaluated, or 'exec' to avoid auto-print
   compiled <- builtins$compile(code, '<string>', compile_mode)
-  if (capture) {
-    output <- py_capture_output(builtins$eval(compiled, globals, locals))
+  if (!isFALSE(capture)) {
+    output <- capture(builtins$eval(compiled, globals, locals))
   } else {
     builtins$eval(compiled, globals, locals)
     output <- NULL
@@ -623,7 +635,7 @@ debuglog <- function(fmt, ...) {
   cat(msg, file = "/tmp/reticulate.log", sep = "\n", append = TRUE)
 }
 
-system2t <- function(command, args, ...) {
+system2t <- function(command, args = character(), ...) {
   # system2, with a trace
   # mimic bash's set -x usage of a "+" prefix for now
   # maybe someday take a dep on {cli} and make it prettier
@@ -639,8 +651,137 @@ maybe_shQuote <- function(x) {
 }
 
 
-rm_all_reticulate_state <- function() {
-  unlink(rappdirs::user_data_dir("r-reticulate", NULL), recursive = TRUE, force = TRUE)
-  unlink(rappdirs::user_data_dir("r-miniconda", NULL), recursive = TRUE, force = TRUE)
-  unlink(rappdirs::user_data_dir("r-miniconda-arm64", NULL), recursive = TRUE, force = TRUE)
+rm_all_reticulate_state <- function(external = FALSE) {
+
+  rm_rf <- function(...)
+    try(unlink(path.expand(c(...)), recursive = TRUE, force = TRUE))
+
+  if (external) {
+    if (!is.null(uv <- uv_binary(FALSE))) {
+      system2(uv, c("cache", "clean"))
+      withr::with_envvar(c("NO_COLOR"="1"), {
+        rm_rf(system2(uv, c("python", "dir"), stdout = TRUE))
+        rm_rf(system2(uv, c("tool", "dir"), stdout = TRUE))
+      })
+    }
+
+    if (nzchar(Sys.which("pip3")))
+      system2("pip3", c("cache", "purge"))
+  }
+
+  rm_rf(user_data_dir("r-reticulate", NULL))
+  rm_rf(user_data_dir("r-miniconda", NULL))
+  rm_rf(user_data_dir("r-miniconda-arm64", NULL))
+  rm_rf(rappdirs::user_cache_dir("r-reticulate", NULL))
+  rm_rf(miniconda_path_default())
+  rm_rf(virtualenv_path("r-reticulate"))
+  for (venv in virtualenv_list()) {
+    if (startsWith(venv, "r-"))
+      rm_rf(virtualenv_path(venv))
+  }
+  rm_rf(reticulate_cache_dir())
+  rm_rf(tools::R_user_dir("reticulate", "cache"))
+  rm_rf(tools::R_user_dir("reticulate", "data"))
+  rm_rf(tools::R_user_dir("reticulate", "config"))
+  invisible()
+}
+
+
+reticulate_cache_dir <- function(...) {
+  root <- if (getRversion() > "4.0") {
+    tools::R_user_dir("reticulate", "cache")
+  } else {
+    path.expand(rappdirs::user_cache_dir("r-reticulate", NULL))
+  }
+
+  normalizePath(file.path(root, ...), mustWork = FALSE)
+}
+
+
+reticulate_data_dir <- function(...) {
+  root <- if (getRversion() > "4.0") {
+    tools::R_user_dir("reticulate", "data")
+  } else {
+    path.expand(user_data_dir("r-reticulate", NULL))
+  }
+
+  normalizePath(file.path(root, ...), mustWork = FALSE)
+}
+
+user_data_dir <- function(...) {
+  expand_env_vars(rappdirs::user_data_dir(...))
+}
+
+expand_env_vars <- function(x) {
+  # We need to expand some env vars here, until
+  # Rstudio server is patched.
+  # https://github.com/rstudio/rstudio-pro/issues/2968
+  # The core issue is RStudio Server shell expands some env vars, but
+  # doesn't propogate those expanded env vars to the user R sessions
+  # e.g., https://docs.posit.co/ide/server-pro/1.4.1722-1/server-management.html#setting-environment-variables
+  # suggests adminst set XDG_DATA_HOME=/mnt/storage/$USER
+  # that is correctly expanded by rstudio server here:
+  # https://github.com/rstudio/rstudio/blob/55c42e8d9c0df19a6566000f550a0fa6dc519899/src/cpp/core/system/Xdg.cpp#L160-L178
+  # but then not propogated to the user R session.
+  # https://github.com/rstudio/reticulate/issues/1513
+
+  if(!grepl("$", x, fixed = TRUE))
+    return(x)
+  delayedAssign("info", Sys.info())
+  delayedAssign("HOME", Sys.getenv("HOME") %""% path.expand("~"))
+  delayedAssign("USER", Sys.getenv("USER") %""% info[["user"]])
+  delayedAssign("HOSTNAME", Sys.getenv("HOSTNAME") %""% info[["nodename"]])
+  for (name in c("HOME", "USER", "HOSTNAME")) {
+    if (grepl(name, x, fixed = TRUE)) {
+      x <- gsub(sprintf("$%s", name), get(name), x, fixed = TRUE)
+      x <- gsub(sprintf("${%s}", name), get(name), x, fixed = TRUE)
+    }
+  }
+  x
+}
+
+`%""%` <- function(x, y) if(identical(x, "")) y else x
+
+is_package_loading <- function(calls = sys.calls()) {
+  for (call in calls) {
+    if (length(call) < 2L)
+      next
+
+    hook <- call[[2L]]
+    if (is.symbol(hook))
+      hook <- as.character(hook)
+
+    match <-
+      identical(call[[1L]], as.name("runHook")) &&
+      is.character(hook) &&
+      hook %in% c(".onLoad", ".onAttach")
+
+    if (match)
+      return(TRUE)
+  }
+
+  FALSE
+}
+
+warning_or_startup_message <- function(..., call. = TRUE) {
+  msg <- .makeMessage(...)
+  if (is_package_loading()) {
+    packageStartupMessage(msg)
+  } else {
+    warning(msg, call. = call.)
+  }
+}
+
+# paste collapse and
+pc_and <-  function (..., sep = "")  {
+  x <- paste(..., sep = sep, collapse = NULL)
+  lx <- length(x)
+  if (lx == 0L)
+    ""
+  else if (lx == 1L)
+    x
+  else if (lx == 2L)
+    paste0(x, collapse = " and ")
+  else
+    paste0(paste0(x[-lx], collapse = ", "), ", and ", x[lx])
 }

@@ -50,6 +50,11 @@ install_miniconda <- function(path = miniconda_path(),
   url <- miniconda_installer_url()
   installer <- miniconda_installer_download(url)
 
+  if (force) {
+    # miniconda installer '-u' (update) flag frequently does not work, errors.
+    miniconda_uninstall(path)
+  }
+
   # run the installer
   miniconda_installer_run(installer, update, path)
 
@@ -118,7 +123,16 @@ install_miniconda_preflight <- function(path, force) {
     )
 
     stopf(fmt, pretty_path(path))
+  }
 
+  if (length(list.files(path))) {
+    fmt <- paste(
+      "Directory %s is not empty.",
+      "- Existing files will be permanently deleted during installation.",
+      sep = "\n"
+    )
+
+    stopf(fmt, pretty_path(path))
   }
 
   # ok to proceed
@@ -132,26 +146,17 @@ miniconda_installer_url <- function(version = "3") {
   if (!is.null(url))
     return(url)
 
-  # TODO: miniconda does not yet have arm64 binaries for macOS,
-  # so we'll just use miniforge instead
-  info <- as.list(Sys.info())
-  if (info$sysname == "Darwin" && info$machine == "arm64") {
-    base <- "https://github.com/conda-forge/miniforge/releases/latest/download"
-    name <- "Miniforge3-MacOSX-arm64.sh"
-    return(file.path(base, name))
-  }
-
-  base <- "https://repo.anaconda.com/miniconda"
+  base <- "https://github.com/conda-forge/miniforge/releases/latest/download"
 
   info <- as.list(Sys.info())
   arch <- miniconda_installer_arch(info)
   version <- as.character(version)
   name <- if (is_windows())
-    sprintf("Miniconda%s-latest-Windows-%s.exe", version, arch)
+    sprintf("Miniforge%s-Windows-%s.exe", version, arch)
   else if (is_osx())
-    sprintf("Miniconda%s-latest-MacOSX-%s.sh", version, arch)
+    sprintf("Miniforge%s-MacOSX-%s.sh", version, arch)
   else if (is_linux())
-    sprintf("Miniconda%s-latest-Linux-%s.sh", version, arch)
+    sprintf("Miniforge%s-Linux-%s.sh", version, arch)
   else
     stopf("unsupported platform %s", shQuote(Sys.info()[["sysname"]]))
 
@@ -239,14 +244,14 @@ miniconda_installer_run <- function(installer, update, path) {
   }
   if (is_windows()) {
     installer <- normalizePath(installer)
-    status <- system2(installer, args)
+    status <- system2t(installer, args)
   }
   if (is_unix()) {
     ##check for bash
     bash_path <- Sys.which("bash")
     if (bash_path[1] == "")
       stopf("The miniconda installer requires bash.")
-    status <- system2(bash_path[1], c(installer, args))
+    status <- system2t(bash_path[1], c(installer, args))
   }
   if (status != 0)
     stopf("miniconda installation failed [exit code %i]", status)
@@ -283,7 +288,7 @@ miniconda_path_default <- function() {
   }
 
   # otherwise, use rappdirs default
-  root <- normalizePath(rappdirs::user_data_dir(), winslash = "/", mustWork = FALSE)
+  root <- normalizePath(user_data_dir(), winslash = "/", mustWork = FALSE)
   file.path(root, "r-miniconda")
 
 }
@@ -313,84 +318,6 @@ miniconda_envpath <- function(env = NULL, path = miniconda_path()) {
   file.path(path, "envs", env)
 }
 
-miniconda_meta_path <- function() {
-  root <- rappdirs::user_data_dir("r-reticulate")
-  file.path(root, "miniconda.json")
-}
-
-miniconda_meta_read <- function() {
-
-  path <- miniconda_meta_path()
-  if (!file.exists(path))
-    return(list())
-
-  json <- tryCatch(
-    jsonlite::read_json(path),
-    error = warning
-  )
-
-  if (is.list(json))
-    return(json)
-
-  list()
-
-}
-
-miniconda_meta_write <- function(data) {
-  path <- miniconda_meta_path()
-  dir.create(dirname(path), recursive = TRUE)
-  json <- jsonlite::toJSON(data, auto_unbox = TRUE, pretty = TRUE)
-  writeLines(json, con = path)
-}
-
-miniconda_installable <- function() {
-  meta <- miniconda_meta_read()
-  !identical(meta$DisableInstallationPrompt, TRUE)
-}
-
-miniconda_install_prompt <- function() {
-
-  if (!is_interactive())
-    return(FALSE)
-
-  text <- paste(
-    "No non-system installation of Python could be found.",
-    "Would you like to download and install Miniconda?",
-    "Miniconda is an open source environment management system for Python.",
-    "See https://docs.conda.io/en/latest/miniconda.html for more details.",
-    "",
-    sep = "\n"
-  )
-
-  message(text)
-
-  response <- readline("Would you like to install Miniconda? [Y/n]: ")
-  repeat {
-
-    ch <- tolower(substring(response, 1, 1))
-
-    if (ch == "y" || ch == "") {
-      install_miniconda()
-      return(TRUE)
-    }
-
-    if (ch == "n") {
-
-      meta <- miniconda_meta_read()
-      meta$DisableInstallationPrompt <- TRUE
-      miniconda_meta_write(meta)
-
-      message("Installation aborted.")
-      return(FALSE)
-
-    }
-
-    response <- readline("Please answer yes or no: ")
-
-  }
-
-}
-
 # the default environment path to use for miniconda
 miniconda_python_envpath <- function() {
 
@@ -403,19 +330,9 @@ miniconda_python_envpath <- function() {
 
 # the version of python to use in the environment
 miniconda_python_version <- function() {
-  Sys.getenv("RETICULATE_MINICONDA_PYTHON_VERSION", unset = "3.9")
+  Sys.getenv("RETICULATE_MINICONDA_PYTHON_VERSION", unset = "3.12")
 }
 
 miniconda_python_package <- function() {
   paste("python", miniconda_python_version(), sep = "=")
-}
-
-miniconda_enabled <- function() {
-
-  enabled <- Sys.getenv("RETICULATE_MINICONDA_ENABLED", unset = "TRUE")
-  if (tolower(enabled) %in% c("false", "0"))
-    return(FALSE)
-
-  miniconda_installable()
-
 }

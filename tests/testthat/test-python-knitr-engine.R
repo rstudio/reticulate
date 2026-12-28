@@ -1,5 +1,86 @@
 context("knitr")
 
+test_that("Altair concatenations have unique containers within and across chunks", {
+
+  skip_on_cran()
+  skip_if_not_installed("rmarkdown")
+  skip_if_not(py_module_available("altair"))
+
+  dir <- withr::local_tempdir()
+  input <- file.path(dir, "altair-concat.Rmd")
+  file.copy(test_path("resources", "altair-concat.Rmd"), input)
+  output <- rmarkdown::render(input, quiet = TRUE)
+
+  html <- paste(readLines(output), collapse = "\n")
+  pattern <- '<div id="[^"]+-altair-viz(-[0-9]+)?"></div>'
+  containers <- regmatches(html, gregexpr(pattern, html))[[1L]]
+  expect_length(containers, 3L)
+  expect_length(unique(containers), 3L)
+  expect_no_match(html, "hidden chart text")
+
+})
+
+test_that("Python loops interleave printed text and explicit Matplotlib plots", {
+  skip_on_cran()
+  skip_if_not_installed("knitr")
+  skip_if_not(py_module_available("matplotlib"))
+  dir <- withr::local_tempdir()
+  withr::local_dir(dir)
+
+  for (results in c("markup", "hold")) {
+    out <- knitr::knit(text = c(
+      sprintf("```{python, echo=FALSE, results='%s'}", results),
+      "import matplotlib.pyplot as plt",
+      "for i in [1, 2]:",
+      "    print('before', i)",
+      "    plt.plot([0, i])",
+      "    plt.show()",
+      "    print('after', i)",
+      "```"
+    ), quiet = TRUE)
+
+    markers <- gregexpr("before [12]|after [12]|\\.png|Line2D", out)
+    expect_identical(regmatches(out, markers)[[1L]],
+                     c("before 1", ".png", "after 1", "before 2", ".png", "after 2"))
+  }
+})
+
+test_that("Nested Python captures and chunks keep their own output", {
+  skip_on_cran()
+  skip_if_not_installed("knitr")
+  skip_if_not(py_module_available("matplotlib"))
+  dir <- withr::local_tempdir()
+  withr::local_dir(dir)
+
+  nested_show <- function() {
+    py_capture_output(py_run_string("print('private'); plt.show()"))
+  }
+  nested_knit <- function() {
+    knitr::knit(text = c(
+      "```{python hidden, include=FALSE}",
+      "lines = plt.plot([0, 1])",
+      "```",
+      "```{python visible, echo=FALSE}",
+      "plt.plot([1, 2])",
+      "```"
+    ), quiet = TRUE)
+  }
+  out <- knitr::knit(text = c(
+    "```{python, echo=FALSE}",
+    "import matplotlib.pyplot as plt",
+    "plt.plot([0, 1])",
+    "print('public'); nested_text = r.nested_show()",
+    "nested_output = r.nested_knit()",
+    "```"
+  ), quiet = TRUE, envir = environment())
+
+  expect_identical(py$nested_text, "private\n")
+  expect_match(py$nested_output, "visible-[0-9]+\\.png")
+  expect_no_match(py$nested_output, "hidden|Line2D")
+  markers <- gregexpr("public|private|\\.png", out)
+  expect_identical(regmatches(out, markers)[[1L]], c("public", ".png"))
+})
+
 test_that("An R Markdown document can be rendered using reticulate", {
 
   skip_on_cran()
@@ -27,6 +108,28 @@ test_that("An R Markdown document can be rendered using reticulate", {
 
 
 
+test_that("Figures saved in correct place with custom root.dir", {
+
+  skip_on_cran()
+  skip_if_not_installed("rmarkdown")
+  skip_if(py_version() < "3.8") # end_lineno attr added in 3.8
+
+  rmd_filepath <- normalizePath(file.path(test_path("resources"),
+                                          "test-custom-root-dir.Rmd"))
+
+  dir.create(dir <- tempfile("reticulate-knitr-test-dir"))
+  owd <- setwd(dir)
+
+  file.copy(rmd_filepath, ".")
+  output <- knitr::knit("test-custom-root-dir.Rmd", quiet = TRUE)
+
+  expect_true(file.exists(output), "test-custom-root-dir.Rmd rendered successfully")
+
+  setwd(owd)
+
+})
+
+
 test_that("In Rmd chunks, comments and output attach to code correctly", {
 
   skip_on_cran()
@@ -44,6 +147,123 @@ test_that("In Rmd chunks, comments and output attach to code correctly", {
 
 })
 
+
+test_that("Python notebook representations can decline a format or supply metadata", {
+  skip_if_not_installed("knitr")
+  skip_if_not_installed("rmarkdown")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'html')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class Note:",
+    "    def __init__(self, html=None, markdown=None):",
+    "        self.html, self.markdown = html, markdown",
+    "    def _repr_html_(self): return self.html",
+    "    def _repr_markdown_(self): return self.markdown",
+    "    def __repr__(self): return 'plain text'",
+    "Note(('<b>HTML</b>', {'metadata': 1}), 'unused')",
+    "Note(markdown=('## One', {'metadata': 2}))",
+    "Note(markdown='## Two')",
+    "Note()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_match(out, "<b>HTML</b>", fixed = TRUE)
+  expect_match(out, "## One\n\n+## Two")
+  expect_match(out, "plain text", fixed = TRUE)
+  expect_no_match(out, "metadata|unused")
+})
+
+test_that("Hidden Python results run the code without formatting the value", {
+  skip_if_not_installed("knitr")
+
+  for (target in c("html", "latex")) {
+    out <- knitr::knit(text = c(
+      "```{r, include=FALSE}",
+      sprintf("knitr::opts_knit$set(rmarkdown.pandoc.to = '%s')", target),
+      "```",
+      "```{python, include=FALSE}",
+      "calls = []",
+      "class Report:",
+      "    def __init__(self, name): calls.append(name)",
+      "    def _repr_html_(self): calls.append('html')",
+      "    def _repr_markdown_(self): calls.append('markdown')",
+      "    def to_html(self): calls.append('export')",
+      "Report('first')",
+      "```",
+      "```{python, echo=FALSE, results='hide'}",
+      "Report('second')",
+      "```",
+      "```{python, echo=FALSE, results='asis'}",
+      "print(' '.join(calls))",
+      "```"
+    ), quiet = TRUE)
+
+    expect_identical(trimws(out), "first second")
+  }
+})
+
+test_that("Python HTML export skips methods that require arguments", {
+  skip_if_not_installed("knitr")
+  skip_if_not_installed("rmarkdown")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'html')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class FileReport:",
+    "    def _repr_html_(self): return None",
+    "    def to_html(self, path): pass",
+    "    def __repr__(self): return 'plain report'",
+    "from os import PathLike",
+    "class InlineReport(FileReport):",
+    "    def to_html(self, path: PathLike = None): return '<b>inline report</b>'",
+    # Python 3.14 defers evaluating annotations until they are requested.
+    "del PathLike",
+    "FileReport()",
+    "InlineReport()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_match(out, "plain report", fixed = TRUE)
+  expect_match(out, "<b>inline report</b>", fixed = TRUE)
+})
+
+test_that("Declining Markdown in LaTeX output preserves the Python text", {
+  skip_if_not_installed("knitr")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'latex')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class PlainNote:",
+    "    def _repr_markdown_(self): return None",
+    "    def to_html(self): return '<p>HTML</p>'",
+    "    def __repr__(self): return 'plain text'",
+    "PlainNote()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_identical(trimws(out), "plain text")
+})
+
+test_that("Python chunks with no visible output knit silently", {
+  skip_if_not_installed("knitr")
+
+  out <- knitr::knit(text = c(
+    "```{python, echo=FALSE}",
+    "x = 1",
+    "```",
+    "```{python, echo=FALSE, results='hide'}",
+    "print(x)",
+    "```"
+  ), quiet = TRUE)
+  expect_identical(trimws(out), "")
+})
 
 test_that("knitr 'warning=FALSE' option", {
 
@@ -64,7 +284,7 @@ test_that("knitr 'warning=FALSE' option", {
 
 })
 
-test_that("Output streams are remaped when kniting", {
+test_that("Output streams are remapped when kniting", {
 
   skip_on_cran()
   skip_if_not_installed("rmarkdown")
@@ -77,7 +297,7 @@ test_that("Output streams are remaped when kniting", {
   rendered <- test_path("resources", "knitr-print.md")
   expect_snapshot_file(rendered)
 
-  # if remaping is set by default we have no way to check that the options
+  # if remapping is set by default we have no way to check that the options
   # is correctly reset
   skip_if(!is.na(Sys.getenv("RETICULATE_REMAP_OUTPUT_STREAMS", unset = NA)))
 

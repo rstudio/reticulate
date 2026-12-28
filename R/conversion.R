@@ -15,7 +15,10 @@ r_to_py <- function(x, convert = FALSE) {
 #' @rdname r-py-conversion
 #' @export
 py_to_r <- function(x) {
-  ensure_python_initialized()
+  if(!is_py_object(x <- py_to_r_cpp(x))) # simple obj
+    return(x)
+  # Note, the new `x` here (with convert=TRUE) won't be visible to S3 methods
+  # UseMethod() doesn't allow modifying the original call args
   UseMethod("py_to_r")
 }
 
@@ -27,58 +30,8 @@ r_to_py.default <- function(x, convert = FALSE) {
 
 #' @export
 py_to_r.default <- function(x) {
-  if (!inherits(x, "python.builtin.object"))
-    stop("Object to convert is not a Python object")
-
-  # get the default wrapper
-  x <- py_ref_to_r(x)
-
-  # allow customization of the wrapper
-  wrapper <- py_to_r_wrapper(x)
-  attributes(wrapper) <- attributes(x)
-
-  # return the wrapper
-  wrapper
+  py_to_r_cpp(x)
 }
-
-
-
-#' @export
-r_to_py.list <- function(x, convert = FALSE) {
-  converted <- lapply(x, r_to_py, convert = convert)
-  r_to_py_impl(converted, convert = convert)
-}
-
-#' @export
-py_to_r.python.builtin.list <- function(x) {
-
-  # NOTE: we don't disable conversion in this context
-  # as we want to ensure sub-objects inherit convert-ability
-  # see e.g. https://github.com/rstudio/keras/issues/732
-
-  # give internal code a chance to perform efficient
-  # conversion of e.g. numeric vectors and the like
-  converted <- py_ref_to_r(x)
-
-  # if we received an R list, assume that we may need
-  # to recursively convert elements
-  if (is.list(converted)) {
-    converted <- lapply(converted, function(object) {
-      if (inherits(object, "python.builtin.object"))
-        py_to_r(object)
-      else
-        object
-    })
-  }
-
-  converted
-}
-
-#' @export
-py_to_r.python.builtin.tuple <- py_to_r.python.builtin.list
-
-#' @export
-py_to_r.python.builtin.dict <- py_to_r.python.builtin.list
 
 #' R wrapper for Python objects
 #'
@@ -110,86 +63,83 @@ r_to_py.factor <- function(x, convert = FALSE) {
 
 
 
-#' @export
-py_to_r.numpy.ndarray <- function(x) {
-  disable_conversion_scope(x)
-
-  # handle numpy datetime64 objects. fortunately, as per the
-  # numpy documentation:
-  #
-  #    Datetimes are always stored based on POSIX time
-  #
-  # although some work is required to handle the different
-  # subtypes of datetime64 (since the units since epoch can
-  # be configurable)
-  #
-  # TODO: Python (by default) displays times using UTC time;
-  # to reflect that behavior we also us 'tz = "UTC"', but we
-  # might consider just using the default (local timezone)
-  np <- import("numpy", convert = TRUE)
-  if (np$issubdtype(x$dtype, np$datetime64)) {
-    vector <- py_to_r(x$astype("datetime64[ns]")$astype("float64"))
-    return(as.POSIXct(vector / 1E9, origin = "1970-01-01", tz = "UTC"))
-  }
-
-  # no special handler found; delegate to next method
-  NextMethod()
-
+posix_tzone <- function(x) {
+  tz <- attr(x, "tzone", TRUE)
+  # POSIXlt may have three entries. An empty first entry means local time.
+  if (length(tz))
+    tz[[1L]] %""% NULL
 }
 
-
+# Resolve named zones the same way for standalone vectors and data frames.
+# Older pandas versions interpret string names using pytz, whose transition
+# tables can end in 2037 even when zoneinfo knows later DST rules.
+python_timezone <- function(tz) {
+  if (is.null(tz))
+    return(NULL)
+  if (grepl("^UTC[+-]", tz)) {
+    # Round-trip labels from Python's datetime.timezone, e.g. UTC+03:00.
+    time <- import("datetime", convert = FALSE)$time
+    return(time$fromisoformat(paste0("00:00:00", substring(tz, 4L)))$tzinfo)
+  }
+  if (py_version() >= "3.9")
+    import("zoneinfo", convert = FALSE)$ZoneInfo(tz)
+  else
+    import("pytz", convert = FALSE)$timezone(tz)
+}
 
 #' @export
 r_to_py.POSIXt <- function(x, convert = FALSE) {
+  tz <- posix_tzone(x)
+  seconds <- as.double(x)
 
-  # we prefer datetime64 for efficiency
-  if (py_module_available("numpy"))
-    return(np_array(as.numeric(x) * 1E9, dtype = "datetime64[ns]"))
+  # NumPy datetime64 has no time zone.
+  if (is.null(tz) && py_module_available("numpy"))
+    return(numpy_datetime64(seconds) %||% numpy_datetime64(seconds, microseconds = TRUE))
 
-  datetime <- import("datetime", convert = FALSE)
-  datetime$datetime$fromtimestamp(as.double(x))
+  python_datetimes(seconds, python_timezone(tz))
 }
+
+python_datetimes <- function(x, tz, scalar = length(x) == 1L) {
+  fromtimestamp <- import("datetime", convert = FALSE)$datetime$fromtimestamp
+  datetime <- function(time) {
+    if (is.na(time)) py_none() else fromtimestamp(time, tz = tz)
+  }
+  if (scalar)
+    datetime(x)
+  else
+    r_to_py_impl(lapply(x, datetime), convert = FALSE)
+}
+
 
 #' @export
 py_to_r.datetime.datetime <- function(x) {
-  if (py_version() >= 3L) {
-    tz <- NULL
-    if (!is.null(x$tzinfo)) {
+  tz <- NULL
+  if (!is.null(x$tzinfo)) {
 
-      # in Python 3.9, there is a new zoneinfo.ZoneInfo class that
-      # accepts Olsonnames, similar to R's tz= semantics.
-      # Try to find the user supplied value in that case.
-      # Note that accessing `ZoneInfo.tzname()` is lossy. Eg.
-      # doing `ZoneInfo("America/New_York").tzname()` returns "EDT", which is
-      # not in R's OlsonNames() database, and also not stable wrt DST status.
-      if (inherits(x$tzinfo, "zoneinfo.ZoneInfo"))
-        tryCatch(tz <- as_r_value(x$tzinfo$key), error = identity)
+    # in Python 3.9, there is a new zoneinfo.ZoneInfo class that
+    # accepts Olsonnames, similar to R's tz= semantics.
+    # Try to find the user supplied value in that case.
+    # Note that accessing `ZoneInfo.tzname()` is lossy. Eg.
+    # doing `ZoneInfo("America/New_York").tzname()` returns "EDT", which is
+    # not in R's OlsonNames() database, and also not stable wrt DST status.
 
-      if (is.null(tz))
-        tryCatch(tz <- as_r_value(x$tzname()), error = identity)
-    }
+    # pytz.zone, round-trips better
+    if(is.null(tz))
+      tz <- as_r_value(py_get_attr(x$tzinfo, "zone", TRUE))
 
-    # TODO: if tzname() raised NotImplemented,
-    #   - restore last user facing python exception,
-    #   - have a fallback trying to construct a tz string w/ utcoffset().
-    return(.POSIXct(as_r_value(x$timestamp()), tz = tz))
+    # zoneinfo.ZoneInfo(), roundtrip lossy (standardized), but in py stdlib
+    if (is.null(tz))
+      tz <- as_r_value(py_get_attr(x$tzinfo, "key", TRUE))
+
+    # common to pytz.timezone, ZoneInfo, other subclasses
+    if (is.null(tz))
+      tryCatch(tz <- as_r_value(x$tzname()), error = identity)
   }
 
-  # old python2 compat code.
-  # mangles tzinfo attribute: https://github.com/rstudio/reticulate/issues/1265
-  disable_conversion_scope(x)
-
-  # convert to POSIX time
-  time <- import("time", convert = TRUE)
-  posix <- time$mktime(x$timetuple())
-
-  # include microseconds as well
-  ms <- as_r_value(x$microsecond)
-  posix <- posix + as.numeric(ms) * 1E-6
-
-  # TODO: handle non-UTC timezones?
-  as.POSIXct(posix, origin = "1970-01-01", tz = "UTC")
-
+  # TODO: if tzname() raised NotImplemented,
+  #   - restore last user facing python exception,
+  #   - have a fallback trying to construct a tz string w/ utcoffset().
+  .POSIXct(as_r_value(x$timestamp()), tz = tz)
 }
 
 
@@ -201,19 +151,19 @@ r_to_py.Date <- function(x, convert = FALSE) {
 
 #' @export
 py_to_r.datetime.date <- function(x) {
-  disable_conversion_scope(x)
-  iso <- py_to_r(x$isoformat())
-  as.Date(iso)
+  iso <- as_r_value(x$isoformat())
+  as.Date.character(iso)
 }
 
 
 #' @export
 py_to_r.collections.OrderedDict <- function(x) {
-  disable_conversion_scope(x)
-
   keys <- py_dict_get_keys(x)
+  py_set_convert(keys, FALSE)
+
+  local_conversion_scope(x, TRUE)
   result <- lapply(seq_len(length(keys)) - 1L, function(i) {
-    py_to_r(py_dict_get_item(x, keys[i]))
+    py_dict_get_item(x, keys[i])
   })
 
   names(result) <- py_dict_get_keys_as_str(x)
@@ -221,22 +171,51 @@ py_to_r.collections.OrderedDict <- function(x) {
 }
 
 
+pandas_range_index_classes <- c("pandas.core.indexes.range.RangeIndex",
+                                "pandas.indexes.range.RangeIndex",
+                                "pandas.RangeIndex")
+
+pandas_index_names <- function(index) {
+  if (inherits(index, pandas_range_index_classes)) {
+    n <- py_len(index)
+    if (!n)
+      return(character())
+
+    # Both operations use ALTREP here. `:` stores a compact integer sequence
+    # and `as.character()` defers formatting its labels. Let Python format
+    # labels outside R's non-missing integer range, including -2^31.
+    first <- as_r_value(index[[0L]])
+    last <- as_r_value(index[[-1L]])
+    if (is.integer(first) && is.integer(last) &&
+        isTRUE(abs(as.double(last) - first) == n - 1L))
+      return(as.character(first:last))
+  }
+
+  bt <- import("builtins")
+  as.character(bt$list(index$map(bt$str)))
+}
+
 #' @export
 py_to_r.pandas.core.series.Series <- function(x) {
-  disable_conversion_scope(x)
-  values <- py_to_r(x$values)
-  index <- py_to_r(x$index)
-  names(values) <- index$format()
+  local_conversion_scope(x, FALSE)
+  values <- py_convert_pandas_series(x)
+  # Dispatch here so R can attach the index to a fresh result without
+  # copying it, e.g. for ArrowStringArray.
+  if (is_py_object(values))
+    values <- py_to_r(values)
+  names(values) <- pandas_index_names(py_to_r(x$index))
   values
 }
 
 #' @export
+py_to_r.pandas.Series <- py_to_r.pandas.core.series.Series
+
+#' @export
 py_to_r.pandas.core.categorical.Categorical <- function(x) {
-  disable_conversion_scope(x)
-  values <- py_to_r(x$get_values())
-  levels <- py_to_r(x$categories$values)
-  ordered <- py_to_r(x$dtype$ordered)
-  factor(values, levels = levels, ordered = ordered)
+  local_conversion_scope(x, FALSE)
+  # Use the same codes and levels as a categorical DataFrame column.
+  pd <- import("pandas", convert = FALSE)
+  py_convert_pandas_series(pd$Series(x))
 }
 
 #' @export
@@ -244,14 +223,78 @@ py_to_r.pandas.core.arrays.categorical.Categorical <-
   py_to_r.pandas.core.categorical.Categorical
 
 #' @export
+py_to_r.pandas.Categorical <- py_to_r.pandas.core.categorical.Categorical
+
+# Skip scalar conversion only when no custom py_to_r method takes precedence.
+pandas_can_format_categories <- function(classes) {
+  temporal <- c("datetime.date", "pandas.Period", "pandas._libs.tslibs.period.Period")
+  if (!any(classes %in% temporal))
+    return(FALSE)
+
+  for (cls in classes) {
+    method <- utils::getS3method("py_to_r", cls, optional = TRUE)
+    if (!is.null(method))
+      return(identical(method, py_to_r.datetime.date) ||
+             identical(method, py_to_r.datetime.datetime))
+  }
+  TRUE # Periods normally have no py_to_r method.
+}
+
+# Keep labels supplied by custom methods. Use the original index for Python
+# objects and built-in timestamps, whose offsets and subseconds R can lose.
+pandas_category_labels <- function(index, values) {
+  labels <- function(x) py_to_r(x$astype("str")$to_numpy())
+  if (is.null(values) || is_py_object(values))
+    return(labels(index))
+  if (inherits(values, "POSIXct"))
+    values <- as.list(values)
+  if (is.object(values))
+    return(as.character(values))
+
+  use_index <- function(i) {
+    value <- values[[i]]
+    if (!inherits(value, "POSIXct"))
+      return(is_py_object(value))
+    classes <- class(index$values[[i - 1L]])
+    "numpy.datetime64" %in% classes || pandas_can_format_categories(classes)
+  }
+  positions <- which(vapply(values, is.object, logical(1)))
+  from_index <- positions[vapply(positions, use_index, logical(1))]
+  if (length(from_index))
+    values[from_index] <- labels(index$take(as.list(from_index - 1L)))
+  # as.character(list(...)) would drop the classes of individual labels.
+  values[positions] <- lapply(values[positions], as.character)
+  as.character(values)
+}
+
+#' @export
+py_to_r.pandas.arrays.NumpyExtensionArray <- function(x) {
+  py_to_r(x$to_numpy())
+}
+
+#' @export
+py_to_r.pandas.core.arrays.string_arrow.ArrowStringArray <- function(x) {
+  py_convert_arrow_strings(x)
+}
+
+#' @export
+py_to_r.pandas.arrays.ArrowStringArray <-
+  py_to_r.pandas.core.arrays.string_arrow.ArrowStringArray
+
+#' @export
 py_to_r.pandas._libs.missing.NAType <- function(x) {
-  disable_conversion_scope(x)
   NA
 }
 
 #' @export
 py_to_r.pandas._libs.missing.C_NAType <- function(x) {
-  disable_conversion_scope(x)
+  NA
+}
+
+# NaT is a datetime subclass whose timestamp() raises. The public NaTType
+# moved in pandas 3.1, but its _NaT base class has the same name.
+#' @export
+py_to_r.pandas._libs.tslibs.nattype._NaT <- function(x) {
   NA
 }
 
@@ -268,6 +311,9 @@ summary.pandas.core.series.Series <- function(object, ...) {
 }
 
 #' @export
+summary.pandas.Series <- summary.pandas.core.series.Series
+
+#' @export
 length.pandas.core.series.Series <- function(x) {
   if (py_is_null_xptr(x) || !py_available())
     0L
@@ -277,9 +323,15 @@ length.pandas.core.series.Series <- function(x) {
 }
 
 #' @export
+length.pandas.Series <- length.pandas.core.series.Series
+
+#' @export
 dim.pandas.core.series.Series <- function(x) {
   NULL
 }
+
+#' @export
+dim.pandas.Series <- dim.pandas.core.series.Series
 
 #' @export
 r_to_py.data.frame <- function(x, convert = FALSE) {
@@ -293,87 +345,84 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
   # manually convert each column to associated Python vector type
   columns <- r_convert_dataframe(x, convert = convert)
 
-  # generate DataFrame from dictionary
-  pdf <- pd$DataFrame$from_dict(columns)
+  datetimes <- attr(columns, "object_datetimes")
+  if (length(datetimes))
+    align_object_datetimes(pd, columns, names(x), datetimes)
+
+  # preserve column order without reindexing and copying the completed frame
+  pdf <- pd$DataFrame(columns, columns = as.list(names(x)))
 
   # copy over row names if they exist
   rni <- .row_names_info(x, type = 0L)
-  if (is.character(rni)) {
+  if (.row_names_info(x, type = 1L) > 0L) {
+    if (length(rni) == 2L && is.na(rni[[1L]]))
+      rni <- seq_len(rni[[2L]])
     if (length(rni) == 1)
       rni <- as.list(rni)
     pdf$index <- rni
   }
 
-  # re-order based on original columns
-  if (length(x) > 1)
-    pdf <- pdf$reindex(columns = names(x))
-
   pdf
 
 }
 
+align_object_datetimes <- function(pd, columns, names, positions) {
+  # Before pandas 2.1, an object Index can be coerced back to nanoseconds
+  # and overflow on conversion to UTC. All versions reject mixing an Index
+  # with a dict because the row order is ambiguous.
+  values <- lapply(names, function(name) py_get_item(columns, name))
+  if (!any(vapply(values, inherits, logical(1), "python.builtin.dict")) &&
+      numeric_version(clean_version(as_r_value(pd$`__version__`))) >= "2.1")
+    return()
+
+  # Use the labels of any existing Series so our own Series doesn't add rows.
+  series <- vapply(values, inherits, logical(1),
+                   c("pandas.Series", "pandas.core.series.Series"))
+  index <- if (any(series))
+    pd$DataFrame(columns, columns = as.list(names[series]), copy = FALSE)$index
+
+  # The dict holds only the last column with each name.
+  replaced <- duplicated(names, fromLast = TRUE)
+  for (i in positions[!replaced[positions]]) {
+    value <- pd$Series(values[[i]], index = index, dtype = "object")
+    py_set_item(columns, names[i], value)
+  }
+}
+
 #' @export
 py_to_r.datatable.Frame <- function(x) {
-  disable_conversion_scope(x)
-
   # TODO: it would be nice to avoid the extra conversion to pandas
   py_to_r(x$to_pandas())
 }
 
 #' @export
 py_to_r.pandas.core.frame.DataFrame <- function(x) {
-  disable_conversion_scope(x)
+  local_conversion_scope(x, FALSE)
 
   np <- import("numpy", convert = TRUE)
-  pandas <- import("pandas", convert = TRUE)
 
-  # extract numpy arrays associated with each column
-  columns <- x$columns$values
+  df <- lapply(py_convert_pandas_df(x), function(col) {
+    if (identical(length(dim(col)), 1L))
+      dim(col) <- NULL
+    col
+  })
 
-  # delegate to c++
-  converted <- py_convert_pandas_df(x)
-  names(converted) <- py_to_r(x$columns$format())
-
-  # clean up converted objects
-  for (i in seq_along(converted)) {
-    column <- names(converted)[[i]]
-
-    # drop 1D dimensions
-    if (identical(dim(converted[[i]]), length(converted[[i]]))) {
-      dim(converted[[i]]) <- NULL
-    }
-  }
-
-  df <- converted
+  names(df) <- pandas_index_names(x$columns)
+  attr(df, "row.names") <- c(NA_integer_, py_to_r(-x$shape[[0L]]))
   class(df) <- "data.frame"
-  attr(df, "row.names") <- c(NA_integer_, -nrow(x))
 
-  # attempt to copy over index, and set as rownames when appropriate
-  #
-  # TODO: should we tag the R data.frame with the original Python index
-  # object in case users need it?
-  #
-  # TODO: Pandas allows for a large variety of index formats; we should
-  # try to explicitly whitelist a small family which we can represent
-  # effectively in R
+  # Keep the original index even when it can't be used as R row names.
   index <- x$index
-
-  # tag the returned object with the Python index, in case
-  # the user needs to explicitly access / munge the index
-  # for some need
   attr(df, "pandas.index") <- index
 
   if (inherits(index, c("pandas.core.indexes.base.Index",
-                        "pandas.indexes.base.Index"))) {
+                        "pandas.indexes.base.Index",
+                        "pandas.Index"
+                      ))) {
 
-    if (inherits(index, c("pandas.core.indexes.range.RangeIndex",
-                          "pandas.indexes.range.RangeIndex")) &&
-        np$issubdtype(index$dtype, np$number))
-    {
-      # check for a range index from 0 -> n. in such a case, we don't need
-      # to copy or translate the index. note that we need to translate from
-      # Python's 0-based indexing to R's one-based indexing.
-      #
+    is_range <- inherits(index, pandas_range_index_classes) &&
+      np$issubdtype(index$dtype, np$number)
+    if (is_range) {
       # NOTE: `_start` and friends were deprecated with Pandas 0.25.0,
       # with non-private versions preferred for access instead
       if (reticulate::py_has_attr(index, "start"))
@@ -389,41 +438,32 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
         step  <- py_to_r(index[["_step"]])
       }
 
-      if (start != 0 || stop != nrow(df) || step != 1) {
-        values <- tryCatch(py_to_r(index$values), error = identity)
-        if (is.numeric(values)) {
-          rownames(df) <- values + 1
-        }
-      }
+      # Keep R's compact automatic row names without materializing the index.
+      if (start == 0L && stop == nrow(df) && step == 1L)
+        return(df)
     }
 
-    else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
-                               "pandas.tseries.index.DatetimeIndex"))) {
-
-      converted <- tryCatch(py_to_r(index$values), error = identity)
-
+    converted <- tryCatch(py_to_r(index$values), error = identity)
+    if (is_range && is.numeric(converted)) {
+      # Preserve the existing one-based adjustment for nondefault ranges.
+      converted <- converted + 1
+    } else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",
+                                 "pandas.tseries.index.DatetimeIndex",
+                                 "pandas.DatetimeIndex"))) {
       tz <- index[["tz"]]
-      if (inherits(tz, "pytz.tzinfo.BaseTzInfo") ||
-          inherits(tz, "pytz.UTC"))
-      {
+      if (inherits(tz, c("pytz.tzinfo.BaseTzInfo", "pytz.UTC"))) {
         zone <- tryCatch(py_to_r(tz$zone), error = function(e) NULL)
         if (!is.null(zone) && zone %in% OlsonNames())
           attr(converted, "tzone") <- zone
       }
-
-      rownames(df) <- converted
     }
 
-    else {
-      converted <- tryCatch(py_to_r(index$values), error = identity)
-      if (is.character(converted) || is.numeric(converted)) {
-        if (any(duplicated(converted))) {
-          warning("index contains duplicated values: row names not set")
-        } else {
-          rownames(df) <- converted
-        }
-      }
-
+    if (is.character(converted) || is.numeric(converted) ||
+        inherits(converted, "POSIXct")) {
+      # Check for missing values before formatting turns NaN into "NaN".
+      # make.names = NA uses automatic row names if formatted labels collide.
+      if (!anyNA(converted))
+        .rowNamesDF(df, make.names = NA) <- converted
     }
   }
 
@@ -432,7 +472,13 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
 }
 
 #' @export
+py_to_r.pandas.DataFrame <- py_to_r.pandas.core.frame.DataFrame
+
+#' @export
 summary.pandas.core.frame.DataFrame <- summary.pandas.core.series.Series
+
+#' @export
+summary.pandas.DataFrame <- summary.pandas.core.frame.DataFrame
 
 #' @export
 length.pandas.core.frame.DataFrame <- function(x) {
@@ -444,12 +490,19 @@ length.pandas.core.frame.DataFrame <- function(x) {
 }
 
 #' @export
+length.pandas.DataFrame <- length.pandas.core.frame.DataFrame
+
+#' @export
 dim.pandas.core.frame.DataFrame <- function(x) {
   if (py_is_null_xptr(x) || !py_available())
     NULL
   else
     py_object_shape(x)
 }
+
+#' @export
+dim.pandas.DataFrame <- dim.pandas.core.frame.DataFrame
+
 
 # Scipy sparse matrices
 #' @importFrom Matrix Matrix
@@ -517,6 +570,7 @@ r_to_py.dgCMatrix <- function(x, convert = FALSE) {
 py_to_r.scipy.sparse.csc.csc_matrix <- function(x) {
   disable_conversion_scope(x)
 
+  x <- x$sorted_indices()
   new(
     "dgCMatrix",
     i = as.integer(as_r_value(x$indices)),
@@ -616,19 +670,52 @@ py_to_r.scipy.sparse.coo.coo_matrix <- function(x) {
 
 
 
-r_convert_dataframe_column <- function(column, convert) {
+r_convert_dataframe_column <- function(column, columns, i) {
 
   pd <- import("pandas", convert = FALSE)
   if (is.factor(column)) {
-    pd$Categorical(as.list(as.character(column)),
-                   categories = as.list(levels(column)),
-                   ordered = inherits(column, "ordered"))
+    # Both representations store category codes; pandas uses -1 for missing.
+    codes <- as.integer(column) - 1L
+    codes[is.na(codes)] <- -1L
+    categorical <- pd$Categorical$from_codes(
+      np_array(codes),
+      categories = as.list(levels(column)),
+      ordered = inherits(column, "ordered")
+    )
+    # Older pandas keeps the categorical's potentially read-only code buffer
+    # when constructing a DataFrame. pandas 1.3 and newer already copy it.
+    if (numeric_version(clean_version(as_r_value(pd$`__version__`))) < "1.3")
+      categorical <- categorical$copy()
+    categorical
   } else if (is.numeric(column) || is.character(column)) {
     np_array(column)
   } else if (inherits(column, "POSIXt")) {
-    np_array(as.numeric(column) * 1E9, dtype = "datetime64[ns]")
+    tz <- posix_tzone(column)
+    seconds <- as.numeric(column)
+    values <- numpy_datetime64(seconds, zoned = !is.null(tz))
+    if (is.null(values)) {
+      if (!is.null(tz)) {
+        times <- python_datetimes(seconds, python_timezone(tz), scalar = FALSE)
+        # An Index keeps values positional. A Series would align by label.
+        attr(columns, "object_datetimes") <- c(attr(columns, "object_datetimes"), i)
+        return(pd$Index(times, dtype = "object"))
+      }
+      # list() keeps NumPy scalars. tolist() would create naive Python
+      # datetimes whose timestamp() interprets these UTC counts as local.
+      us <- numpy_datetime64(seconds, microseconds = TRUE)
+      return(import_builtins(convert = FALSE)$list(us))
+    }
+
+    if (is.null(tz))
+      values
+    else
+      pd$DatetimeIndex(values, tz = "UTC")$tz_convert(python_timezone(tz))
   } else {
-    r_to_py(column)
+    value <- r_to_py(column)
+    # pandas can't infer the row count from scalars alone.
+    if (length(column) == 1L && as_r_value(pd$api$types$is_scalar(value)))
+      value <- r_to_py(list(value))
+    value
   }
 
 }
@@ -654,3 +741,9 @@ dim.scipy.sparse._base._spbase <- dim.scipy.sparse.base.spmatrix
 length.scipy.sparse._base._spbase <- length.scipy.sparse.base.spmatrix
 #' @export
 py_to_r.scipy.sparse._matrix.spmatrix <- py_to_r.scipy.sparse.base.spmatrix
+
+#' @export
+as.data.frame.polars.dataframe.frame.DataFrame <-
+function(x, row.names = NULL, optional = FALSE, ...) {
+  py_set_convert(x$to_pandas, TRUE)()
+}

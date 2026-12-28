@@ -30,7 +30,7 @@ freely, subject to the following restrictions:
 #ifndef _TINYTHREAD_H_
 #define _TINYTHREAD_H_
 
-extern "C" void Rf_error(const char* fmt, ...);
+#include <R_ext/Error.h>  // for Rf_error()
 
 /// @file
 /// @mainpage TinyThread++ API Reference
@@ -83,6 +83,9 @@ extern "C" void Rf_error(const char* fmt, ...);
   #ifdef __UNDEF_LEAN_AND_MEAN
     #undef WIN32_LEAN_AND_MEAN
     #undef __UNDEF_LEAN_AND_MEAN
+  #endif
+  #ifdef __aarch64__
+    #include <signal.h>
   #endif
 #else
   #include <pthread.h>
@@ -873,7 +876,7 @@ inline void * thread::wrapper_function(void * aArg)
   {
     // Uncaught exceptions will terminate the application (default behavior
     // according to C++11)
-    Rf_error("[reticulate] Internal error: exception in %s\n", __func__);
+    (Rf_error)("[reticulate] Internal error: exception in %s\n", __func__);
   }
 
   // The thread is no longer executing
@@ -920,7 +923,7 @@ inline thread::thread(void (*aFunction)(void *), void * aArg)
 inline thread::~thread()
 {
   if (joinable())
-    Rf_error("[reticulate] Internal error: destructor called on joinable thread.\n");
+    (Rf_error)("[reticulate] Internal error: destructor called on joinable thread.\n");
 }
 
 inline void thread::join()

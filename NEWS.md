@@ -1,37 +1,762 @@
 # reticulate (development version)
 
-- reticulate now exports a `chooseOpsMethod()` method, allowing for Ops dispatch 
-  to more specialized Ops methods defined for Python objects.
+- Attribute access is much faster now. Reading scalar Python attributes
+  with `$` or `[[` took about 70% less time in local benchmarks. The default
+  `$`, `[[`, and `[` methods for Python objects and `$` for modules now skip a
+  temporary R wrapper when converting scalars, lists, and NumPy arrays.
+  Python can release these values without waiting for R's garbage collector.
+  These methods also find `py_to_r()` methods defined in the caller's
+  environment.
+
+- For Python objects with `__getitem__`, the default `[[` and `[` methods now
+  try item lookup first for string keys. They read the corresponding
+  attribute only if item lookup fails, evaluating a fallback property once
+  instead of twice.
+
+- Converting a Python exception to an R condition no longer leaks a
+  reference to its `call` attribute.
+
+- `r_to_py()` can reuse Python strings for repeated values in character
+  vectors, arrays and data frame columns, reducing conversion time and
+  memory use.
+
+- `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
+  marked as UTF-8. Previously, a single invalid string could crash R.
+
+- Automatic conversion of a Python function's return value now finds
+  `py_to_r()` methods defined in the caller's environment.
+
+- Calling Python functions from R uses fewer allocations. Python parameters
+  named `callable` or `list2` now work, and `return()` in an argument exits
+  the calling R function before the Python call runs.
+
+- `conda_create()` now respects `python_version` when installing packages
+  such as `python-dateutil` (@greglum, #1981).
+
+- `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
+  buffers, avoiding an intermediate array of Python strings. It also
+  avoids copying references for Python-backed pandas strings and aligned,
+  column-major NumPy object arrays containing only strings and missing
+  values. Both paths support the default `str` dtype in pandas 3.
+
+- `py_to_r()` now converts nullable pandas integer, floating-point, and
+  Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
+  the R vector once, even when large integers require doubles.
+
+- Automatic conversion of Python function results now skips a temporary R
+  wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
+  short calls and lets Python release large results without waiting for R's
+  garbage collector.
+
+- Calling a Python function or reading a Python property from R now preserves
+  the random seed restored by `withr::with_seed()` in an R callback.
+
+- Python chunks with no visible output no longer fail with
+  `attempt to set an attribute on NULL` in knitr 1.53.
+
+- In Python chunks, knitr now preserves the order of printed text and
+  Matplotlib plots displayed with `plt.show()` inside a loop.
+
+- When a Python object's `_repr_html_()` or `_repr_markdown_()` returns `None`,
+  knitr now tries the next available representation. For `(data, metadata)`
+  pairs, it displays only the data. Consecutive Markdown displays now form
+  separate blocks. Hidden results skip notebook formatting and HTML export.
+  Inline Altair and Plotly charts follow `fig.show` independently of `results`.
+  The `to_html()` fallback now checks that the method can be called without
+  arguments.
+
+- `py_to_r()` now uses a compact R sequence for pandas Series names and
+  DataFrame column names when the index is a contiguous `RangeIndex` and
+  its labels fit in R integers. This avoids formatting each label in Python.
+
+- `py_to_r()` now converts Python lists and NumPy object arrays of dates to
+  `Date` vectors and datetimes with a common time zone to `POSIXct` vectors.
+  Missing values become `NA`. This also applies to pandas object columns.
+  A single `pandas.NaT` now converts to `NA` instead of raising an error.
+
+- `r_to_py()` converts missing zoned datetimes to `None` and preserves explicit
+  time zones in pandas data frames. When converting `POSIXct` to NumPy or
+  pandas, it preserves exact microseconds where representable and uses
+  microsecond precision for dates outside the range of `datetime64[ns]`.
+
+- Pandas categoricals and categorical Series now use their category codes
+  when converting to R factors, preserving observations with datetime levels.
+  Timestamp labels use the UTC offsets supplied by pandas. Before pandas
+  2.0.0, converting a `DatetimeIndex` to `dtype=object` could give both
+  occurrences of a repeated hour the same offset with `zoneinfo` or
+  `dateutil` time zones.
+
+- `r_to_py()` now converts missing dates to `None`, so data frames with an `NA`
+  in a `Date` column can be converted. Data frames with one row and only `Date`
+  columns can also be converted now. Previously, both were errors
+  (@greglum, #460, #1967).
+
+- `py_to_r()` now converts a pandas `Series` with a nullable data type, such as
+  `Int64` or `boolean`. Nullable integer Series and data frame columns now
+  convert to doubles if any value falls outside R's non-missing integer range
+  (@greglum, #1968).
+
+- `py_to_r()` now reports an error when converting NumPy strings with embedded
+  NULs to R character arrays. Previously, it truncated them at the first NUL.
+
+- `py_to_r()` avoids an intermediate copy when converting Python strings,
+  lists of strings, dictionary keys, and NumPy string arrays to R.
+  `py_list_attributes()` now fills the R character vector directly.
+
+- `py_to_r()` now reads NumPy `bytes_` scalars in the native encoding,
+  fixing a crash when converting them on their own or in lists and object
+  arrays.
+
+- `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
+  of `str` that define their own `__str__()` method. For string subclasses,
+  `as.character()` still returns the underlying value.
+
+- R callbacks with `convert = FALSE` now propagate Python errors raised
+  while converting keyword names. Previously, these errors could crash R.
+  With `convert = TRUE`, Python can now catch errors caused by embedded NULs
+  in string arguments.
+
+- `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
+  temporary array when the memory layout or data type needs to change.
+
+- reticulate now warns when the selected Python virtual environment does not
+  satisfy `py_require(python_version = )` (@greglum, #1867).
+
+# reticulate 1.48.0
+
+## Python versions and environments
+
+- reticulate now requires Python 3 or newer. Selecting a Python 2 interpreter
+  reports an error before initialization (#1232).
+
+- If `RETICULATE_PYTHON` points to an interpreter that exists but fails to run,
+  reticulate now reports an error. Previously, it selected a different Python
+  (#1958).
+
+- Native R on Windows ARM64 can now use ARM64 Python. Discovery finds ARM64
+  installations in the Windows registry and on `PATH`, even when an x64
+  `python.exe` comes first. Managed environments created by `py_require()`
+  also use ARM64 Python when x64 Python is installed (#1958).
+
+- Virtual environments now use their base Python installation to find the
+  standard library. This fixes a startup warning with Python 3.15 (#1960).
+
+- On Windows, `virtualenv_starter()` and `virtualenv_create()` now reject a
+  Python interpreter built for a different architecture than R (#1958).
+
+- `virtualenv_starter()` now respects absolute paths supplied through
+  `RETICULATE_VIRTUALENV_STARTER` or the `reticulate.virtualenv.starter`
+  option on Windows. Previously, it split paths like `C:/Python312/python.exe`
+  at the drive letter. Separate multiple paths with `.Platform$path.sep`
+  (`;` on Windows and `:` elsewhere) (@kbenoit, #1941).
+
+## Conversion
+
+- Python integers outside the 32-bit signed range now convert to R doubles
+  instead of being truncated. Lists of integers that include such values
+  convert to double vectors. Integers too large for a double raise an error
+  (#1647, #1835, #1956).
+
+- On Windows, NumPy arrays and scalars with the 32-bit signed C `long` dtype now
+  convert to R integers. This keeps integer vectors and data frame columns
+  from becoming doubles after a round trip through NumPy or pandas (#1959).
+
+- `as.array()` and `as.matrix()` now report a conversion error when a NumPy
+  array cannot be converted to R. This prevents infinite recursion in
+  `as.vector()` and `as.double()` (#1923, #1963).
+
+- `iterate()` preserves an empty, non-scalar, or classed first result when
+  simplifying the collected values (#1950).
+
+- `py_to_r()` converts pandas datetime columns in bulk and preserves
+  sub-microsecond precision when `POSIXct` can represent it (#1962).
+
+- `py_to_r()` converts pandas timedelta columns to `difftime` and preserves
+  pandas periods as Python objects in list columns. With pandas 2.0 or later,
+  Arrow-backed dates convert to `Date`, timestamps to `POSIXct`, and durations
+  to `difftime` in both columns and standalone Series. Missing temporal values
+  become `NA`. Unrelated conversion errors are reported (#1955).
+
+- `py_to_r()` preserves NumPy dates outside the nanosecond range, including
+  dates in the year 2500 (#1955).
+
+- `py_to_r()` now uses automatic R row names without warning when pandas
+  index labels are missing or would produce duplicate row names. The
+  original index remains available in the `pandas.index` attribute (#1955).
+
+- `py_to_r()` uses less temporary memory when converting compatible NumPy
+  arrays (#1946).
+
+- `r_to_py()` converts factor columns to pandas directly from their integer
+  codes, reducing conversion time and temporary allocations (#1948).
+
+- `r_to_py()` avoids a redundant copy of data frame columns when pandas
+  copy-on-write is disabled (#1947).
+
+- Native conversion uses fewer temporary buffers for NumPy integer arrays,
+  pandas categorical and datetime columns, dictionaries, and R callbacks
+  (#1950).
+
+- Fixed a reference-counting error that could crash Python 3.11 and earlier
+  after repeated data frame conversions with
+  `options(reticulate.pandas_use_nullable_dtypes = TRUE)` (#1952).
+
+## Errors and callbacks
+
+- Python errors raised while converting arguments to an R function now
+  reach the calling Python code, where they can be handled by `except`
+  and `finally` blocks (#1957).
+
+- R callbacks invoked by Python background threads now return interrupts and
+  `SystemExit` to the requesting thread. Callback scheduling no longer blocks
+  Python from draining a full pending-call queue, and event polling retries
+  when its queue submission fails (#1954).
+
+- Python dictionary insertion errors are reported at the failing operation.
+  Converting a dictionary whose key raises an error in `__str__()` now reports
+  the Python error instead of crashing (#1950).
+
+- Long Python exception messages are now truncated correctly, even when the
+  first two lines exceed `getOption("warning.length")`. Previously, a
+  `SyntaxError` on a long line could produce a `basic_string::substr` error
+  that obscured the Python message (@simonbeyer1, #1929).
+
+- Fixed a hang (Linux) or crash (macOS) when another Python error was
+  formatted while reticulate was still formatting the first Python error of
+  the session, for example when RStudio listed Python objects in the
+  Environment pane as the Python REPL started (#1935, #1936).
+
+## Output and compatibility
+
+- Completion help now closes the parentheses around empty and large sequence
+  defaults in Python function signatures (#1945).
+
+- The Python knitr engine now recognizes Altair `ConcatChart` objects and
+  gives each HTML output a unique container ID. This prevents charts from
+  replacing earlier outputs in R Markdown and Quarto documents
+  (@joelostblom, #1938).
+
+- `py_capture_output()` restores redirected Python logging handlers to their
+  original streams, so subsequent logging no longer writes to a previous
+  capture buffer. Explicit handler stream changes made during capture are
+  preserved (#1953).
+
+- Fixed `KeyError: '__annotations__'` when starting a reticulate Python console
+  in Positron with Python 3.14 (#1930).
+
+- Compatibility updates for changes to S4 in R 4.7 (@jaganmn, #1939).
+
+# reticulate 1.47.0
+
+## Python requirements and environments
+
+- `py_require()` now applies late package additions atomically. Failed
+  package-originated additions warn without changing the declared requirements.
+  Its printed summary now shows successful requirement requests in chronological
+  order, including their source and action.
+
+- `py_require()` and `uv_run_tool()` now accept `Date` and `POSIXt` objects for
+  `exclude_newer`.
+
+- `py_require()` now updates `sys.executable` and an already-loaded
+  `multiprocessing` launcher after a live activation, so child Python processes
+  can import newly added packages.
+
+- `RETICULATE_MAX_CACHE_AGE_DAYS` can now configure the maximum age, in days,
+  of reticulate's managed `uv` cache before it is cleared (#1905).
+
+- Managed `uv` bootstrapping now works on Windows when R inherits a PowerShell 7
+  `PSModulePath`, such as from GitHub Actions `pwsh` steps.
+
+- Pipenv interpreter discovery now uses a located Pipfile even when `here`
+  cannot resolve a project root (#1909).
+
+- Reticulate now treats projects with a `pyproject.toml` but no `[tool.poetry]`
+  section, such as uv or PEP 621 projects, as non-Poetry projects (#1900).
+
+- Reticulate now retains an expired managed `uv` cache when it cannot download
+  the installer needed to replace it (#1876).
+
+## Conversion
+
+- `py_to_r()` now converts pandas data frames and series containing Arrow-backed
+  string columns (#1910).
+
+- `r_to_py()` now preserves explicit integer row names as the index when
+  converting an R data frame to a pandas data frame (#1924).
+
+## Other improvements and fixes
+
+- Child processes created by `os.fork()` now use Python's original output
+  streams when output remapping is enabled.
+
+- Python calls to R now convert base R's built-in `abort` restart to a Python
+  exception instead of jumping to R's top level.
+
+- Reticulate now builds with Clang 21 without a spurious `-Wnonnull` compiler
+  warning (#1917).
+
+## Documentation
+
+- The `py_require()` documentation now explains how `R_USER_CACHE_DIR` configures
+  the location of reticulate's managed `uv` cache (#1899).
+
+# reticulate 1.46.0
+
+- Internal updates to avoid `R_NamespaceRegistry` and `R_UnboundValue` in
+  compiled code on R-devel (4.6) (#1894).
+
+- Internal updates to remove `Rf_findVar*` calls in compiled code on R-devel (4.6)
+  (#1892).
+
+- Internal updates for Rcpp compatibility around `Rf_error` handling (#1887).
+
+- Fixed `py_list_packages()` for `uv`-managed environments. (#1890, #1891)
+
+# reticulate 1.45.0
+
+## New features
+
+- Positron now supports F1 help for reticulate Python objects (#1866).
+
+- Reticulate now supports pandas 3.0 (#1874, #1875).
+
+- `py_require()` now allows `action = "add"` for already-required packages
+  after Python initialization, while still erroring on true version conflicts
+  (@JBGruber, #1872, #1878).
+
+- `py_to_r()` now converts direct pandas categorical objects (for example,
+  `pd$Categorical(...)`) for pandas 2.x and 3.x (#1883).
+
+## Minor improvements and fixes
+
+- Positron now handles reticulate-backed UI actions, such as restarting or
+  creating a new session, more reliably (#1869, #1871).
+
+- Reticulate now avoids spurious `Error: ignoring SIGPIPE signal` messages on
+  Unix when embedded Python writes to a closed pipe (#1868).
+
+- Reticulate no longer triggers a CRAN NOTE on R-devel (4.6) for relative
+  vignette URLs (#1882).
+
+- `virtualenv_starter()` now excludes free-threaded CPython builds,
+  which are not supported by reticulate (#1883).
+
+# reticulate 1.44.1
+
+- The default Python version in `install_python()`
+  and `conda_create()` is now 3.12 (#1862).
+
+- Fix error in `virtualenv_create()`/`virtualenv_starter()` (#1861).
+
+- Fix display of Python variables in the Positron Variables Pane (#1859).
+
+# reticulate 1.44.0
+
+- Reticulate now clears its cache automatically every 120 days. Configure the interval
+  in `.Rprofile` with: `options(reticulate.max_cache_age = as.difftime(30, units = "days"))`.
+
+- `install_miniconda()` now installs miniforge instead of miniconda (#1800, #1820).
+
+- New helpers for reading and writing requirements files,
+ `py_write_requirements()` and `py_read_requirements()` (#1846).
+
+- Adds support for requesting Python versions with a wildcard pattern `x.x.*` such as `==3.12.*` in `virtualenv_starter()`, `py_require()`, and related functions (#1825)
+
+- Restored compatability with `uv` versions >= 0.8.0 (#1818).
+
+- `virtualenv_starter()` now discovers Python installations managed by
+  external `uv` installations (#1849).
+
+- `py_require()` now gives a better message when a user erroneously declares
+   a module from the Python standard library as a required package (@lazappi, #1788)
+
+- Positron's reticulate integration will now be automatically enabled when
+  the reticulate package is loaded in Positron (#1822).
+
+- `with()` now forwards errors to Python context manager exit handlers
+  (e.g., so database transactions can roll back cleanly) (#1840, #1841)
+
+- Fixed `!!` in string literals being wrongly expanded to a `%system` magic in
+  `repl_python()`. Added support for assigning `%system` command output to multiple
+  variables via unpacking (#1844).
+
+- reticulate now warns when `py_require()`d packages are not found in the selected
+  Python virtual environment. This behavior can be disabled by setting the environment variable `RETICULATE_CHECK_REQUIRED_PACKAGES=0` (#1850).
+
+# reticulate 1.43.0
+
+- Fixed usage of micromamba and mamba, next-generation conda environment management tools.
+  reticulate now prefers to use micromamba, mamba, then conda when managing environments (@gdevenyi, #1771).
+
+- Added `str()`, `dim()`, and `t()` S3 methods for NumPy Arrays.
+
+- Fixed a segfault observed on R session exit (#1785, #1786).
+
+- Added check in `install_miniconda()` if existing files will be overwritten. (#1794, #1796)
+
+- Fixed error in `install_python()` under R 4.5 when the requested Python
+  version has a `":latest"` suffix, as it does by default. (#1792, #1797)
+
+- Fixed error in `get_python_conda_info()` when conda not found through `conda-meta/history`
+  and `NULL` is passed to `normalizePath` (#1184)
+
+- Hotfix to pin `uv` version resolved by reticulate to `<0.8.0`. (#1812)
+
+- Python discovery by `uv` is much faster now. The internal utility `uv_python_list()`
+  searches only for managed python environments by default. Users can request discovery of
+  system pythons by setting `UV_PYTHON_PREFERENCE`. Also, `uv_python_list()` will now discover
+  pyenv pythons and python binaries installed by `install_python()` if a system python is requested. (#1810)
+
+# reticulate 1.42.0
+
+- Fixed an issue in RStudio on Windows where interrupts were
+  ignored while Python code was executing (#1753).
+
+- Updates for Positron to fix issues with `repl_python()` and Variables Pane (#1755).
+
+- Fixed an issue where `[` received Python objects as slice arguments.
+  e.g., `x[start:end]` when `start` or `end` were Python objects (#1731).
+
+- The `[` method will now translate symbol `..` to a
+  Python Ellipsis `...`. (#1763)
+
+- The `[` method can now accept index values greater than 2^31 (#1769)
+
+- Reticulate-managed `uv` can now resolve system-installed Pythons,
+  supporting platforms where pre-built binaries are unavailable, such as
+  musl-based Alpine Linux (#1751, #1752).
+
+- `uv_run_tool()` gains an `exclude_newer` argument (#1748).
+
+- `py_register_load_hook()` is now exported to enable usage
+  described in the "Using reticulate in an R package vignette" (#1754).
+  https://rstudio.github.io/reticulate/articles/package.html
+
+- Internal changes to support R-devel (4.5) and R API updates (#1747, #1774).
+
+- Internal fixes to prevent reticulate-managed `uv` from writing outside
+  reticulates cache directory (#1745).
+
+- Fixed an issue with pointing reticulate at a pyenv shim python (#1758)
+
+# reticulate 1.41.0
+
+- New `py_require()` function for declaring Python requirements for
+  the current R session. For details, see updated vignettes and help:
+
+  - Installing Python Packages: https://rstudio.github.io/reticulate/dev/articles/python_packages.html
+  - Using reticulate in an R Package: https://rstudio.github.io/reticulate/dev/articles/package.html
+  - `py_require()` help: https://rstudio.github.io/reticulate/dev/reference/py_require.html
+
+- New `uv_run_tool()` function for running command line tools distributed via Python packages.
+
+- Raw R arrays and NumPy arrays with dtype "V1" ("void8") now convert between each other.
+  Use `r_to_py(as.array(x))` to efficiently convert raw vectors to NumPy arrays, and
+  `py_to_r(array$view("V1"))` to efficiently convert NumPy arrays to raw vectors. (#1734)
+
+- Fixed an issue with using Python 3.12 on Linux (#1712, #1714).
+
+- Fixed an issue where `virtualenv_starter()` would not discover a
+  custom built Python (#1704).
+
+# reticulate 1.40.0
+
+- The S3 classes for some (rarely encountered) Python objects have changed.
+  Only Python objects with non-standard `__module__` values are affected.
+  If a Python object’s parent class’s `__module__` attribute does not resolve to a string,
+  reticulate:
+    - Attempts to resolve it from the class's class, if it's a metaclass.
+    - If no string can be resolved, reticulate no longer implicitly prepends
+      'python.builtin.' as the class prefix, instead it uses just the `__name__`.
+  (See #1686 for more context)
+
+- Added support for Python 3.13. Note that Python 3.13 removed support
+  for `classmethod` descriptors, which may affect the S3 class of
+  some Python objects that use metaclass properties to resolve a class’s
+  `__module__` or `__name__` attribute. (#1686, #1698)
+
+- `py_is_null_xptr()` and `[[` now load delayed modules (#1688).
+
+- Fixed error when attempting to use a python venv created with `uv` (#1678)
+
+- Resolved an issue where `py_discover_config()` attempted to detect
+  Windows App Store Python installations. These are now excluded from
+  discovery by both `py_discover_config()` and `virtualenv_starter()` (#1656, #1673).
+
+- Fixed an error when converting an empty NumPy char array to R (#1662).
+
+- Fixed an error when using reticulate with radian (#1668, #1670).
+
+- Fixed a segfault encountered when running the Python session finalizer (#1663, #1664).
+
+- Resolved a segfault in RStudio when rapidly switching between
+  R and Python chunks in a Quarto document (#1665).
+
+- Improved behavior when the conda binary used to create an environment
+  cannot be resolved (contributed by @tl-hbk, #1654, #1659).
+
+- Added Positron support for the Variables Pane and `repl_python()`
+  (#1692, #1641, #1648, #1658, #1681, #1687).
+
+# reticulate 1.39.0
+
+- Python background threads can now run in parallel with the R session (#1641).
+
+- `py_main_thread_func()` is deprecated; every R function can now safely be
+  called from background Python threads (#1648).
+
+- Calls from Python threads into R now notify the main thread using R's native
+  event loop, ensuring that these calls are handled even when the main thread
+  is engaged in non-Python tasks (#1648).
+
+- The knitr engine now avoids overwriting Altair's default chart dimensions with
+  the values of `ut.width.px` and `ut.height.px`. Use `altair.fig.height`,
+  `altair.fig.width`, or Altair's `width` and `height` parameters to adjust
+  chart dimensions (contributed by @joelostblom, #1646).
+
+- New `as.character()` method for `python.builtin.str` with support for handling
+  embedded NULs in strings (#1653).
+
+- New `as.raw()` method for `python.builtin.bytes` (#1649, #1652).
+
+- `as.character()` method for `python.builtin.bytes` gains a `nul` argument,
+  allowing for convenient handling of embedded NULs in the string (#1652).
+
+- Reticulate now uses the `RETICULATE_VIRTUALENV_ROOT` environment variable when
+  determining where to resolve virtual environments (#1657).
+
+- `conda_run2()` is now exported (contributed by @dramanica, #1637).
+
+- The Python session is now finalized when the R session exits (#1648).
+
+- Internal updates for NumPy 2.1 (#1651).
+
+- Fixed error when importing a module named `config` (#1628).
+
+- Fixes for CRAN check failures on macOS-oldrel (#1645).
+
+- Fixed an error where opening a Python subprocess in Positron on Windows
+  resulted in "OSError: [WinError 6] The handle is invalid."
+  (#1658, posit-dev/positron#4457).
+
+# reticulate 1.38.0
+
+- Python Exceptions converted to R conditions are now R lists instead
+  of R environments, for compatability with {rlang} and {purrr}.
+  (tidyverse/purrr#1104, r-lib/rlang#1664, #1617)
+
+- Internal updates for NumPy 2.0 (#1621)
+
+- Added support for converting NumPy StringDType arrays to R character arrays. (#1623)
+
+- Internal updates for compliance with R's upcoming formalized C API. (#1625)
+
+- Fixed an issue where attempting to convert a NumPy array with a non-simple
+  dtype to R would signal an error. (#1613, fixed in #1614).
+
+# reticulate 1.37.0
+
+- Interrupting Python no longer leads to segfaults.
+  (#1601, fixed in #1602)
+
+- Print method for Python callables now includes the callable’s signature.
+  (#1605, #1607)
+
+- Reticulate now installs successfully on Windows ARM64.
+  (#1609, contributed by @andrjohns)
+
+- `virtualenv_starter()` no longer warns when encountering broken symlinks.
+  (#1598)
+
+- Fixed an issue where configuration for reticulate `conda_*` functions to use
+  the executable `mamba` instead of `conda` was ignored.
+  (#1608, contributed by @AlexandreGuinaudeau)
+
+# reticulate 1.36.1
+
+- Fix issue where `py_to_r()` method for Pandas DataFrames would error
+  if `py_to_r()` S3 methods were defined for Pandas subtypes,
+  (as done by {anndata}) (#1591).
+
+- "Python Dependencies" vignette edits (@salim-b, #1586)
+
+- Added an option for extra command-line arguments in
+  `conda_create()` and `conda_install()` (#1585).
+
+- Fixed issue where `conda_install()` would ignore user-specified
+  channels during Python installation (#1594).
+
+# reticulate 1.36.0
+
+- Internal refactoring and optimizations now give a faster experience,
+  especially for workflows that frequently access Python objects from R.
+  For example, simple attribute access like `sys$path` is ~2.5x times faster, and
+  a sample workload of `py_to_r(np_array(1:3) + np_array(1:3))` benchmarks
+  ~3.5x faster when compared to the previous CRAN release.
+
+- Fixed issue where callable python objects created with `convert = FALSE` would not be
+  wrapped in an R function (#1522).
+
+- Fixed issue where `py_to_r()` S3 methods would not be called on arguments supplied to
+  R functions being called from Python (#1522).
+
+- `install_python()` will now build optimized versions of Python on macOS and Linux (#1567)
+
+- Default Python version installed by `install_python()` is now 3.10 (was 3.9) (#1574).
+
+- Output of `reticulate::py_last_error()` now includes a hint, showing how to access
+  the full R call stack (#1572).
+
+- Fixed an issue where nested `py_capture_output()` calls result in a lost reference
+  to the original `sys.stdout` and `sys.stderr`, resulting in no further visible output
+  from Python, and eventually, a segfault. (#1564)
+
+- Fixed issues reported by rchk, as requested by CRAN (#1581).
+
+- `py_to_r(x)` now returns `x` unmodified if `x` is not a Python object,
+  instead of signaling an error.
+
+- New `as.data.frame()` method exported for Python Polars DataFrames (#1568)
+
+- Fixed an issue where printing a delayed module (`import("foo", delay_load = TRUE)`)
+  would output `<pointer: 0x0>`.
+
+- `py_validate_xptr()` will now attempt to resolve delayed modules before
+  signaling an error (#1561).
+
+- R packages can now express multiple preferred Python environments to
+  search for and use if they exist, by supplying a character vector to `import()`:
+  `import("foo", delay_load = list(environment = c("r-foo", "r-bar")))` (#1559)
+
+- Reticulate will no longer warn about ignored `use_python(,required = FALSE)` calls (#1562).
+
+- `reticulate` now prefers using the agg matplotlib backend when the R session
+  is non-interactive. The backend can also be overridden via the `MPLBACKEND` or
+  `RETICULATE_MPLBACKEND` environment variables when necessary (#1556).
+
+- `attr(x, "tzone")` attributes are (better) preserved when converting POSIXt to Python.
+  POSIXt types with a non-empty `tzone` attr convert to a `datetime.datetime`,
+  otherwise they convert to NumPy `datetime64[ns]` arrays.
+
+- Fixed an issue where calling `py_set_item()` on a subclassed dict would
+  not invoke a custom `__setitem__` method.
+
+- `py_del_attr(x, name)` now returns `x` invisibly
+
+- `source_python()` no longer exports the `r` symbol to the R global environment.
+  (the "R Interface Object" that is used by Python code get a reference to the
+  R `globalenv()`)
+
+- Fixed hang encountered (sometimes) when attempting to call `iterate()`
+  on an exhausted `py_iterator()` object multiple times (#1539).
+
+- `iterate(simplify=TRUE)` rewritten in C for speed improvements (#1539).
+
+- Update for Pandas 2.2 deprecation of `Index.format()` (#1537, #1538).
+
+- Updates for CRAN R-devel (R 4.4) (#1554).
+
+- Fixed an issue where `py_discover_config()` would discover `python` (v2) on the PATH
+  in preference of `python3` on the PATH. (#1547)
+
+- Fixed an issue where reticulate would error when using conda environments created
+  with the (new) `conda env create` command. (#1535, #1543)
+
+- Fixed an issue where reticulate would error when using a conda environment
+  where the original conda binary that was used to create the environment
+  is no longer available (#1555)
+
+- Fixed an issue where a user would be unable to accept the prompt to create
+  the default "r-reticulate" venv (#1557).
+
+- `is_py_object()` is now exported (#1573).
+
+# reticulate 1.35.0
+
+- Subclassed Python list and dict objects are no longer automatically converted
+  to R vectors. Additionally, the S3 R `class` attribute for Python objects is
+  now constructed using the Python `type(object)` directly, rather than from the
+  `object.__class__` attribute. See #1531 for details and context.
+
+- R external pointers (EXTPTRSXP objects) now round-trip through
+  `py_to_r(r_to_py(x))` successfully.
+  (reported in #1511, fixed in #1519, contributed by @llaniewski).
+
+- Fixed issue where `virtualenv_create()` would error on Ubuntu 22.04 when
+  using the system python as a base. (#1495, fixed in #1496).
+
+- Fixed issue where `csc_matrix` objects with unsorted indices could not be
+  converted to a dgCMatrix. (related to #727, fixed in #1524, contributed by @rcannood).
+
+- Added support for partially unexpanded variables like `$USER` in
+  `XDG_DATA_HOME` and similar (#1513, #1514)
+
+## Knitr Python Engine Changes:
+
+- The knitr python engine now formats captured python exceptions to include the
+  exception type and any exception notes when chunk options
+  `error = TRUE` is set (reported in #1520, fixed in #1527).
+
+- Fixed an issue where the knitr python engine would fail to include
+  figures from python chunks if a custom `root.dir` chunk option was set.
+  (reported in #1526, fixed in #1529)
+
+- knitr engine gains the ability to save chunk figures in multiple files/formats
+  (Contributed by @Rumengol in #1507)
+
+- Fixed an issue where matplotlib figures generated in the initial chunk
+  where matplotlib was first imported would be the wrong size
+  (reported in #1523, fixed in #1530)
+
+- Fixed an issue where the knitr engine would not correctly display altair
+  compound charts if more than one were present in a document (#1500, #1532).
+
+# reticulate 1.34.0
+
+# reticulate 1.33.0
+
+- Fixed issue where `asyncio`, (and modules that use `asyncio`), would error on
+  Windows when running under RStudio (#1478, #1479).
+
+- Added compatability with Python 3.12.
+
+- `condaenv_exists()` is now exported.
+
+# reticulate 1.32.0
 
 - reticulate now supports casting R data.frames to Pandas data.frames using nullable
-  data types allowing users to preserve NA's from R atomic vectors. This feature is
+  data types, allowing users to preserve NA's from R atomic vectors. This feature is
   opt-in and can be enabled by setting the R option `reticulate.pandas_use_nullable_dtypes`
   to `TRUE`. (#1439)
-  
-- `py_discover_config()` will now warn instead of error upon encountering a 
+
+- reticulate now exports a `chooseOpsMethod()` method, allowing for Ops dispatch
+  to more specialized Ops methods defined for Python objects.
+
+- `py_discover_config()` will now warn instead of error upon encountering a
   broken Python installation. (#1441, #1459)
-  
-- Fixed issue where Python would raise exception "OSError: [WinError 6] The handle is invalid" 
+
+- Fixed issue where Python would raise exception "OSError: [WinError 6] The handle is invalid"
   when opening a subprocess while running in Rstudio on Windows. (#1448, #518)
-  
-- Fixed issue where the multiprocessing Python module would crash or hang when spawning a 
+
+- Fixed issue where the multiprocessing Python module would crash or hang when spawning a
   `Process()` on Windows. (#1430, #1346, fixed in #1461)
-  
-- Fixed issue where `virtualenv_create()` would fail to discover a 'virtualenv' module 
-  in the system Python installation on Ubuntu. Reticulate will no longer discover 
+
+- Fixed issue where `virtualenv_create()` would fail to discover a 'virtualenv' module
+  in the system Python installation on Ubuntu. Reticulate will no longer discover
   and attempt to use the `venv` module stub present on Ubuntu systems
-  where the `python3-venv` apt package has not been installed. 
+  where the `python3-venv` apt package has not been installed.
   (mlverse/pysparklyr#11, #1437, #1455)
-  
-- Fixed issue where the user was prompted to create an 'r-reticulate' venv 
+
+- Fixed issue where the user was prompted to create an 'r-reticulate' venv
   in the RStudio IDE before reticulate was requested to initialize Python. (#1450, #1456)
-  
-- Improved error message when reticulate attempts to initialize a virtual environment 
+
+- Improved error message when reticulate attempts to initialize a virtual environment
   after the Python installation it was created from is no longer available. (#1149, #1457)
-  
+
 - Improved error message on Fedora when attempting to create a virtual environment
   from the system python before running `dnf install python3-pip`.
-  
+
 - Fixed issue where `install_python()` on macOS in the RStudio IDE would fail to discover
   and use brew for Python build dependencies.
 
@@ -44,17 +769,17 @@
 - reticulate will no longer prompt users to install miniconda. Instead,
   reticulate will now prompt users to create a default `r-reticulate` venv.
 
-- The search that reticulate conducts to select which Python installation to load 
+- The search that reticulate conducts to select which Python installation to load
   has changed. See the updated Python "Order of Discover" in the "versions" vignette.
   `vignette("versions", package = "reticulate")`.
-  
-- Updated recommendations in the "python_dependencies" vignette for how R packages 
-  can approach Python dependency management. 
+
+- Updated recommendations in the "python_dependencies" vignette for how R packages
+  can approach Python dependency management.
   `vignette("python_dependencies", package = "reticulate")`
-  
+
 - New function `virtualenv_starter()`, which can be used to find a suitable
-  python binary for creating a virtual environmnent. This is now the default
-  method for finding the python binary when calling 
+  python binary for creating a virtual environment. This is now the default
+  method for finding the python binary when calling
   `virtualenv_create(version = <version>)`.
 
 - `virtualenv_create()` and `virtualenv_install()` gain a `requirements` argument,
@@ -65,7 +790,7 @@
 - `virtualenv_install()` gains a `python_version` argument, allowing users to customize
   which python version is used when bootstrapping a new virtual environment.
 
-- Fixed an issue where the list of available python versions used by 
+- Fixed an issue where the list of available python versions used by
   `install_python()` would be out-of-date.
 
 - `install_python()` now gives a better error message if git is not installed.
@@ -74,23 +799,23 @@
    build dependencies, substantially speeding up python build times.
 
 - New function `conda_search()`, contributed by @mkoohafkan in PR #1364.
-  
+
 ## Language
-  
-- New `[` and `[<-` methods that invoke Python `__getitem__`, `__setitem__` and 
-  `__delitem__`. The R generics `[` and `[<-` now accept python-style slice 
+
+- New `[` and `[<-` methods that invoke Python `__getitem__`, `__setitem__` and
+  `__delitem__`. The R generics `[` and `[<-` now accept python-style slice
   syntax like `x[1:2:3]`. See examples in `?py_get_item`.
-  
+
 - `py_iterator()` gains a `prefetch` argument, primarily to avoid deadlocks
   where the main thread is blocked, waiting for the iterator, which is waiting
   to run on the main thread, as encountered in TensorFlow/Keras. (#1405).
-  
-- String columns from Pandas data frames containing `None`, `pd.NA` or `np.nan` 
-  are now simplified into character vectors and missing values replaced by `NA` 
+
+- String columns from Pandas data frames containing `None`, `pd.NA` or `np.nan`
+  are now simplified into character vectors and missing values replaced by `NA`
   (#1428).
 
-- Converting from Pandas data frames containing columns with Pandas nullable 
-  data types are now correctly converted into R data.frames preserving the 
+- Converting from Pandas data frames containing columns with Pandas nullable
+  data types are now correctly converted into R data.frames preserving the
   missing values (#1427).
 
 ## Knitr
@@ -98,8 +823,8 @@
 - The knitr engine gains a `jupyter_compat` option, enabling
   reticulate to better match the behavior of Jupyter. When this chunk
   option is set to `TRUE`, only the return value from the last
-  expression in a chunk is auto-printed. (#1391, #1394, contributed by
-  @matthew-brett)
+  expression in a chunk is auto-printed.
+  (#1391, #1394, contributed by @matthew-brett)
 
 - The knitr engine now more reliably detects and displays matplotlib
   pending plots, without the need for a matplotlib artist object to be
@@ -116,18 +841,18 @@
 - Fixed an issue where the reticulate knitr engine would not capture output
   printed from python. (PR #1412, fixing #1378, #331)
 
-## Miscellanous 
+## Miscellanous
 
-- Reticulate now periodically flushes python `stdout` and `stderr` buffers even 
+- Reticulate now periodically flushes python `stdout` and `stderr` buffers even
   while the main thread is blocked executing Python code. Streaming output
-  from a long-running Python function call will now appear in the R console 
-  while the Python function is still executing. (Previously, output might not 
-  appear until the Python function had finished and control of the main thread 
+  from a long-running Python function call will now appear in the R console
+  while the Python function is still executing. (Previously, output might not
+  appear until the Python function had finished and control of the main thread
   had returned to R).
 
 - Updated sparse matrix conversion routines for compatibility with
   scipy 1.11.0.
-  
+
 - Fixed an issue where a py capsule finalizer could access the R API from
   a background thread. (#1406)
 

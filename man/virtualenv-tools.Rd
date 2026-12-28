@@ -128,9 +128,10 @@ R functions for managing Python \href{https://virtualenv.pypa.io/en/stable/}{vir
 \details{
 Virtual environments are by default located at \verb{~/.virtualenvs} (accessed
 with the \code{virtualenv_root()} function). You can change the default location
-by defining the \code{WORKON_HOME} environment variable.
+by defining the \code{RETICULATE_VIRTUALENV_ROOT} or \code{WORKON_HOME} environment variables.
 
 Virtual environments are created from another "starter" or "seed" Python
 already installed on the system. Suitable Pythons installed on the system are
-found by \code{virtualenv_starter()}.
+found by \code{virtualenv_starter()}. On Windows, a Python built for a different
+architecture than R is not suitable, because R cannot load it.
 }

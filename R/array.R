@@ -29,7 +29,6 @@ np_array <- function(data, dtype = NULL, order = "C") {
     data <- if (isobj) {
       r_to_py(data, convert = FALSE)
     } else {
-      ensure_python_initialized()
       r_to_py_impl(data, convert = FALSE)
     }
   }
@@ -52,6 +51,31 @@ length.numpy.ndarray <- function(x) {
   else
     as_r_value(x$size)
 }
+
+
+#' @export
+dim.numpy.ndarray <- function(x) {
+  if (py_is_null_xptr(x) || !py_available())
+    return(NULL)
+  as.integer(py_to_r(py_get_attr(x, "shape")))
+}
+
+#' @export
+t.numpy.ndarray <- function(x) {
+  if (py_is_null_xptr(x) || !py_available())
+    return(NULL)
+  py_get_attr(x, "T")
+}
+
+#' @exportS3Method utils::str
+str.numpy.ndarray <- function(object, ..., nest.lev = 0) {
+  shape <- paste0(collapse = ",", as.integer(py_to_r(py_get_attr(object, "shape"))))
+  dtype <- as.character(py_to_r(py_get_attr(py_get_attr(object, "dtype"), "name")))
+  cat(sep = "",
+      if (nest.lev > 0) " ",
+      sprintf("<numpy.ndarray shape(%s), dtype=%s>\n", shape, dtype))
+}
+
 
 #' Reshape an Array
 #'
@@ -90,11 +114,7 @@ length.numpy.ndarray <- function(x) {
 #' }
 #' @export
 array_reshape <- function(x, dim, order = c("C", "F")) {
-  np <- import("numpy", convert = FALSE)
   order <- match.arg(order)
-  reshaped <- np$reshape(x, as.integer(dim), order)
-  if (!inherits(x, "python.builtin.object"))
-    reshaped <- py_to_r(reshaped)
-  reshaped
+  np <- import("numpy", convert = !is_py_object(x))
+  np$reshape(x, as.integer(dim), order = order)
 }
-

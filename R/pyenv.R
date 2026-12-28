@@ -1,6 +1,6 @@
 
 pyenv_root <- function() {
-  root <- rappdirs::user_data_dir("r-reticulate")
+  root <- user_data_dir("r-reticulate")
   dir.create(root, showWarnings = FALSE, recursive = TRUE)
   norm <- normalizePath(root, winslash = "/", mustWork = TRUE)
   file.path(norm, "pyenv")
@@ -18,8 +18,10 @@ pyenv_resolve_latest_patch <- function(version, installed = TRUE, pyenv = pyenv_
 
   available <- pyenv_list(pyenv, installed)
   available <- available[startsWith(available, version)]
-  out <- as.character(max(numeric_version(available, strict = FALSE),
-                          na.rm = TRUE))
+  available <- numeric_version(available, strict = FALSE)
+  available <- available[!is.na(available)]
+  out <- max(available)
+  out <- as.character(out)
 
   if (!length(out))
     stop(
@@ -149,13 +151,21 @@ pyenv_find_impl <- function(install = TRUE) {
 
 }
 
-pyenv_install <- function(version, force, pyenv = NULL) {
+pyenv_install <- function(version, force, pyenv = NULL, optimized = TRUE) {
 
   pyenv <- canonical_path(pyenv %||% pyenv_find())
   stopifnot(file.exists(pyenv))
 
-  # set options
-  withr::local_envvar(PYTHON_CONFIGURE_OPTS = "--enable-shared")
+  if (optimized) {
+    withr::local_envvar(
+      PYTHON_CONFIGURE_OPTS = "--enable-shared --enable-optimizations --with-lto",
+      PYTHON_CFLAGS = "-march=native -mtune=native"
+    )
+  } else {
+    withr::local_envvar(
+      PYTHON_CONFIGURE_OPTS = "--enable-shared"
+    )
+  }
 
   if(is_macos() &&
      Sys.which("brew") == "" &&

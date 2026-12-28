@@ -14,6 +14,7 @@
 \alias{conda_update}
 \alias{conda_python}
 \alias{conda_search}
+\alias{condaenv_exists}
 \title{Conda Tools}
 \usage{
 conda_list(conda = "auto")
@@ -26,7 +27,8 @@ conda_create(
   channel = character(),
   environment = NULL,
   conda = "auto",
-  python_version = miniconda_python_version()
+  python_version = miniconda_python_version(),
+  additional_create_args = character()
 )
 
 conda_clone(envname, ..., clone = "base", conda = "auto")
@@ -51,6 +53,8 @@ conda_install(
   pip_ignore_installed = FALSE,
   conda = "auto",
   python_version = NULL,
+  additional_create_args = character(),
+  additional_install_args = character(),
   ...
 )
 
@@ -71,6 +75,8 @@ conda_search(
   conda = "auto",
   ...
 )
+
+condaenv_exists(envname = NULL, conda = "auto")
 }
 \arguments{
 \item{conda}{The path to a \code{conda} executable. Use \code{"auto"} to allow
@@ -103,6 +109,9 @@ and other arguments will be ignored.}
 you'd like to change the version of Python associated with a particular
 conda environment.}
 
+\item{additional_create_args}{An optional character vector of additional
+arguments to use in the call to \verb{conda create}.}
+
 \item{clone}{The name of the conda environment to be cloned.}
 
 \item{file}{The path where the conda environment definition will be written.}
@@ -122,6 +131,9 @@ can be installed even if they are downgrades. The \code{FALSE} option is useful
 for situations where you don't want a pip install to attempt an overwrite of
 a conda binary package (e.g. SciPy on Windows which is very difficult to
 install via pip due to compilation requirements).}
+
+\item{additional_install_args}{An optional character vector of additional
+arguments to use in the call to \verb{conda install}.}
 
 \item{all}{Boolean; report all instances of Python found?}
 
@@ -168,10 +180,13 @@ The following locations are searched, in order:
 To force \code{reticulate} to use a particular \code{conda} binary, we recommend
 setting:
 
-\if{html}{\out{<div class="sourceCode">}}\preformatted{options(reticulate.conda_binary = "/path/to/conda")
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{options(reticulate.conda_binary = "/path/to/conda")
 }\if{html}{\out{</div>}}
 
 This can be useful if your conda installation lives in a location that
 \code{reticulate} is unable to automatically discover.
 }
 
+\seealso{
+\code{\link[=conda_run2]{conda_run2()}}
+}

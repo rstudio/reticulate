@@ -1,10 +1,5 @@
 remap_output_streams <- function() {
-  # force remapping of output streams (required with Windows + Python 2
-  # as otherwise output from Python is lost)
-  force <- is_windows() && !is_python3()
-  remap <- Sys.getenv("RETICULATE_REMAP_OUTPUT_STREAMS", unset = NA)
-  if (!is.na(remap))
-    force <- identical(remap, "1")
+  force <- identical(Sys.getenv("RETICULATE_REMAP_OUTPUT_STREAMS"), "1")
 
   # if stdout is NULL in Python we want to force remapping too.
   if (!force) {
@@ -20,6 +15,15 @@ remap_output_streams <- function() {
 set_output_streams <- function(tty) {
   stream_context <- output_stream_context(tty)
   stream_context$`__enter__`()
+
+  os <- import("os")
+  # The first context owns the original streams restored after a fork.
+  # Native extensions that bypass CPython's fork hooks are unsupported.
+  if (py_has_attr(os, "register_at_fork") &&
+      !isTRUE(.globals$output_stream_fork_hook_registered)) {
+    os$register_at_fork(after_in_child = stream_context$`__exit__`)
+    .globals$output_stream_fork_hook_registered <- TRUE
+  }
 }
 
 set_knitr_python_stdout_hook <- function() {

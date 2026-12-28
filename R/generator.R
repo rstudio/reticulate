@@ -55,7 +55,7 @@
 #'
 #' @section Threading:
 #'
-#' Some Python APIs use generators to parallellize operations by calling the
+#' Some Python APIs use generators to parallelized operations by calling the
 #' generator on a background thread and then consuming its results on
 #' the foreground thread. The `py_iterator()` function creates threadsafe
 #' iterators by ensuring that the R function is always called on the main
@@ -80,12 +80,14 @@ py_iterator <- function(fn, completed = NULL, prefetch = 0L) {
       fn(),
       python.builtin.StopIteration = function(e) completed,
       error = function(e) {
-        warning("Error occurred in generator: ", e$message)
+        warning("Error occurred in generator: ", conditionMessage(e))
         completed
       }
     )
-    if (identical(val, completed))
-      stop(py_eval("StopIteration()"))
+    if (identical(val, completed)) {
+      bt <- import("builtins", convert = FALSE)
+      signalCondition(bt$StopIteration())
+    }
     val
   }
 
@@ -93,4 +95,3 @@ py_iterator <- function(fn, completed = NULL, prefetch = 0L) {
   tools <- import("rpytools")
   tools$generator$RGenerator(wrapped_fn, as.integer(prefetch))
 }
-

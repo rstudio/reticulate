@@ -2370,13 +2370,13 @@ static SEXP py_get_formals(PyObject* callable)
       throw PythonException(py_fetch_error());
 
     if (param_default.get() != inspect_Parameter_empty) {
-      // Python supplies omitted arguments. Keep text and callable defaults
-      // (including factories like list) usable from R, but don't walk data
-      // containers or decode their byte strings just to display formals().
+      // Python supplies omitted arguments. Don't decode bytes or traverse
+      // containers for formals(). Scalars and factories can be iterable too.
       PyObject* value = param_default.get();
-      bool convert = PyUnicode_Check(value) || PyCallable_Check(value) ||
-        !py_has_attr(value, "__iter__");
-      arg_default = py_to_r(value, convert);
+      bool defer = PyBytes_Check(value) ||
+        (r_scalar_type(value) == NILSXP && !PyCallable_Check(value) &&
+         py_has_attr(value, "__iter__"));
+      arg_default = py_to_r(value, !defer);
     }
 
     GrowList(r_args, name_sym, arg_default); // protects arg_default

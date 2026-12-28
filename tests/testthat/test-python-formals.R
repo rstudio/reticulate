@@ -41,19 +41,19 @@ test_that("Python signatures convert scalar defaults without decoding byte strin
   skip_if_no_numpy()
   f <- py_run_string("
 import numpy as np
+import re
 from datetime import date
 from enum import Enum
-from http import HTTPStatus
 class Rate(Enum):
     HALF = 0.5
 def f(x=np.bytes_(b'\\xe9'), n=np.int64(1), d=date(2024, 1, 2),
-      status=HTTPStatus.OK, rate=Rate.HALF, make=list):
+      flags=re.IGNORECASE, rate=Rate.HALF, make=list):
     return x
 ", local = TRUE, convert = FALSE)$f
   defaults <- formals(f)
   expect_identical(defaults$n, 1)
   expect_identical(defaults$d, as.Date("2024-01-02"))
-  expect_identical(defaults$status, 200L)
+  expect_identical(defaults$flags, 2L)
   expect_identical(defaults$rate$value, 0.5)
   expect_identical(defaults$make(), list())
   expect_identical(py_to_r(f(42L)), 42L)

@@ -125,6 +125,7 @@ void initialize_type_objects() {
   PyExc_KeyboardInterrupt = PyObject_GetAttrString(builtins, "KeyboardInterrupt"); // new ref
   PyExc_RuntimeError = PyObject_GetAttrString(builtins, "RuntimeError"); // new ref
   PyExc_AttributeError = PyObject_GetAttrString(builtins, "AttributeError"); // new ref
+  PyExc_UnicodeDecodeError = PyObject_GetAttrString(builtins, "UnicodeDecodeError"); // new ref
 
   if (PyErr_Occurred()) { error:
      // Should never happen. If you see this please report a bug.
@@ -295,6 +296,7 @@ bool LibPython::loadSymbols(int python_minor_ver, std::string* pError)
   LOAD_PYTHON_SYMBOL(Py_SetPythonHome)
   LOAD_PYTHON_SYMBOL(PySys_SetArgv)
   LOAD_PYTHON_SYMBOL(PyBytes_AsStringAndSize)
+  LOAD_PYTHON_SYMBOL(PyUnicode_DecodeUTF8)
   LOAD_PYTHON_SYMBOL(PyUnicode_FromString)
   LOAD_PYTHON_SYMBOL(Py_CompileStringExFlags)
   LOAD_PYTHON_SYMBOL(PyCapsule_New)

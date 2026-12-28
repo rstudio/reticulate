@@ -58,6 +58,16 @@ test_that("R callbacks receive positional and keyword arguments with either conv
   }
 })
 
+test_that("R callbacks reject keyword names that R cannot represent", {
+  skip_if_no_python()
+  invoke <- py_eval("lambda f: f(**{chr(0x1f40d): 1, '<U+0001F40D>': 2})")
+  withr::local_locale(c(LC_CTYPE = "C"))
+  for (convert in c(TRUE, FALSE)) {
+    callback <- r_to_py(function(...) NULL, convert = convert)
+    expect_error(invoke(callback), "keyword.*native encoding")
+  }
+})
+
 test_that("R callbacks propagate errors converting keyword names and release the traceback", {
   skip_if_no_python()
   invoke <- py_run_string("
@@ -97,5 +107,40 @@ def invoke(f):
         return str(exc)
 ", local = TRUE)$invoke
   expect_match(invoke(function(x) x), "Embedded NUL")
+})
+
+test_that("Python can catch callback conversion errors and release the arguments", {
+  skip_if_no_numpy()
+  invoke <- py_run_string("
+def invoke(f, collect):
+    from collections import OrderedDict
+    from sys import getrefcount
+    import numpy as np
+
+    error = ValueError()
+    error.call = np.bytes_(b'\\xe9')
+    messages, refs = [], []
+    for arg in (lambda x=chr(0): x, error, OrderedDict([(error.call, 1)])):
+        before = getrefcount(arg)
+        try:
+            f(arg)
+        except RuntimeError as exc:
+            messages.append(str(exc))
+        finally:
+            collect()
+            refs.append(getrefcount(arg) - before)
+    return dict(messages=messages, refs=refs)
+", local = TRUE)$invoke
+  result <- invoke(function(x) NULL, function() {
+    gc()
+    NULL
+  })
+  expect_match(result$messages[1], "Embedded NUL")
+  expect_match(result$messages[2:3], "Invalid UTF-8", all = TRUE)
+  expect_identical(result$refs, c(0L, 0L, 0L))
+
+  make <- py_eval("lambda: object()")
+  py_to_r.python.builtin.object <- function(x) 42L
+  expect_identical(make(), 42L)
 })
 

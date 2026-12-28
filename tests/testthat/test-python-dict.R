@@ -106,7 +106,7 @@ test_that("Dictionary conversion preserves names and a snapshot of entries", {
   named <- py_eval("{'\\u00fc\\U0001f40d': 1, 2: 3}")
   expect_identical(named,
                    setNames(list(1L, 3L), c("\u00fc\U0001f40d", "2")))
-  expect_identical(Encoding(names(named)), c("unknown", "unknown"))
+  expect_identical(Encoding(names(named)), c("UTF-8", "unknown"))
   expect_identical(py_eval("{'a\\x00b': 1}"), list(a = 1L))
 
   main <- py_run_string("
@@ -138,15 +138,53 @@ mapping = {BadKey(): 1}
   expect_identical(py_eval("1 + 1"), 2L)
 })
 
-test_that("names() preserves native NumPy bytes and Unicode dictionary keys", {
+test_that("NumPy byte strings use UTF-8 as dictionary keys", {
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)
-  native <- enc2native("\u00e9")
-  d <- py_dict(list(np$bytes_(charToRaw(native)), "u\u00e9"), list(1L, 2L))
+  key <- np$bytes_(charToRaw("\u00e9"))
+  d <- py_dict(list(key, "u\u00e9"), list(1L, 2L))
   keys <- names(d)
-  expect_setequal(keys, c(native, "u\u00e9"))
-  expect_identical(Encoding(keys[keys == native]), "unknown")
-  expect_identical(Encoding(keys[keys == "u\u00e9"]), "UTF-8")
+  expect_setequal(keys, c("\u00e9", "u\u00e9"))
+  expect_identical(Encoding(keys), c("UTF-8", "UTF-8"))
+  expect_identical(Encoding(names(py_to_r(d))), c("UTF-8", "UTF-8"))
+
+  bad <- py_dict(list(np$bytes_(as.raw(0xe9))), list(1L))
+  expect_error(py_to_r(bad), "UTF-8")
+  expect_error(names(bad), "UTF-8")
+})
+
+test_that("r_to_py() releases dictionary values on a byte-marked name", {
+  skip_if_no_python()
+  x <- py_eval("object()", convert = FALSE)
+  refs <- import("sys")$getrefcount
+  key <- "\u00e9"
+  Encoding(key) <- "bytes"
+  before <- refs(x)
+  expect_error(r_to_py(setNames(list(x, x), c("a", key))), "bytes")
+  expect_identical(refs(x), before)
+})
+
+test_that("r_to_py() respects R's encoding of dictionary keys", {
+  skip_if_no_python()
+  withr::local_locale(c(LC_CTYPE = "C"))
+  # R reads Latin-1 byte 0x80 as a euro sign on builds with CP1252.
+  keys <- c("\u00e9", "\u00e9", rawToChar(as.raw(0x80)))
+  Encoding(keys) <- c("UTF-8", "latin1", "latin1")
+  values <- list(1L, 2L, 3L)
+  x <- r_to_py(setNames(values, keys))
+  expect_identical(py_to_r(x), setNames(values, enc2utf8(keys)))
+})
+
+test_that("Python dictionaries and calls reject undecodable names", {
+  skip_if_no_python()
+  withr::local_locale(c(LC_CTYPE = "C"))
+  key <- rawToChar(as.raw(0xe9))
+  skip_if_not(is.na(iconv(key, to = "UTF-8")))
+  x <- setNames(list(1L, 2L), c(key, "<e9>"))
+  expect_error(r_to_py(x), "UTF-8")
+  echo <- py_eval("lambda **kwargs: kwargs")
+  splice <- function() echo(!!!x)
+  expect_error(splice(), "UTF-8")
 })
 
 test_that("py_to_r(dict) converts recursively, #1221", {

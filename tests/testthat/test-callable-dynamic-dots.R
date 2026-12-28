@@ -22,3 +22,12 @@ test_that("callables support dynamic-dots", {
   # trailing commas are ignored
   expect_identical(fn(1, 2, ), fn(1, 2))
 })
+
+test_that("splicing a Python dictionary preserves UTF-8 keyword names", {
+  skip_if_no_python()
+  echo <- py_eval("lambda **kwargs: kwargs")
+  withr::local_locale(c(LC_CTYPE = "C"))
+  kwargs <- py_eval("{chr(0xe9): 1}")
+  result <- echo(!!!kwargs)
+  expect_identical(result, kwargs)
+})

@@ -8,8 +8,16 @@ test_that("Python scripts can be sourced from local file", {
 
 test_that("Python scripts can be sourced from a URL", {
   skip_if_no_python()
-  # skip_if_offline() ## needs {curl}
-  source_python('https://raw.githubusercontent.com/rstudio/reticulate/main/tests/testthat/script.py')
+  script_url <- "https://example.invalid/script.py"
+  testthat::local_mocked_bindings(
+    download.file = function(url, destfile, ...) {
+      expect_identical(url, script_url)
+      stopifnot(file.copy(test_path("script.py"), destfile))
+      0L
+    },
+    .package = "utils"
+  )
+  source_python(script_url)
   expect_equal(add(2, 4), 6)
 })
 

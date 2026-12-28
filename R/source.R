@@ -33,7 +33,7 @@ source_python <- function(file, envir = parent.frame(), convert = TRUE) {
 
   # copy objects from the main python module into the specified R environment
   if (!is.null(envir)) {
-    names <- py_dict_get_keys_as_str(main_dict, mark_utf8 = TRUE)
+    names <- py_dict_get_keys_as_str(main_dict)
     names <- names[!startsWith(names, '_')]
     names <- names[-match("r", names)] # don't export "R interface object"
 

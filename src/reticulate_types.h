@@ -39,13 +39,15 @@ public:
   }
 
   explicit PyObjectRef(PyObject* object, bool convert, bool simple = true) {
-    // this steals a reference to 'object'.
-    // (i.e., we call Py_DecRef on it eventually, from the xtptr finalizer)
-    SEXP xptr = PROTECT(R_MakeExternalPtr((void*) object, R_NilValue, R_NilValue));
+    // A Python caller can catch a conversion error before control returns
+    // to R. Balance the protection stack even if a wrapper throws.
+    Rcpp::Shelter<SEXP> shelter;
+
+    // The external pointer takes ownership of the Python reference.
+    SEXP xptr = shelter(R_MakeExternalPtr((void*) object, R_NilValue, R_NilValue));
     R_RegisterCFinalizer(xptr, python_object_finalize);
 
-
-    SEXP refenv = PROTECT(new_refenv());
+    SEXP refenv = shelter(new_refenv());
     Rf_defineVar(sym_pyobj, xptr, refenv);
     Rf_defineVar(sym_convert, Rf_ScalarLogical(convert), refenv);
     bool callable = PyCallable_Check(object);
@@ -55,17 +57,12 @@ public:
     Rf_setAttrib(refenv, R_ClassSymbol, py_class_names(object, exception));
 
     if (callable) {
-      SEXP r_fn = PROTECT(py_callable_as_function(refenv, object));
-      r_fn = PROTECT(py_to_r_wrapper(r_fn));
-      this->set__(r_fn); // PROTECT()
-      UNPROTECT(4);
+      SEXP r_fn = shelter(py_callable_as_function(refenv, object));
+      this->set__(shelter(py_to_r_wrapper(r_fn)));
     } else if (exception) {
-      SEXP r_cond = PROTECT(py_exception_as_condition(object, refenv));
-      this->set__(r_cond);
-      UNPROTECT(3);
+      this->set__(shelter(py_exception_as_condition(object, refenv)));
     } else {
       this->set__(refenv);
-      UNPROTECT(2);
     }
 
   }

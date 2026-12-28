@@ -37,6 +37,33 @@ test_that("Python signatures convert properly", {
 
 })
 
+test_that("Python signatures convert scalar defaults without decoding byte strings", {
+  skip_if_no_numpy()
+  f <- py_run_string("
+import numpy as np
+import re
+from datetime import date
+from enum import Enum
+class Rate(Enum):
+    HALF = 0.5
+def f(x=np.bytes_(b'\\xe9'), n=np.int64(1), d=date(2024, 1, 2),
+      flags=re.IGNORECASE, rate=Rate.HALF, make=list):
+    return x
+", local = TRUE, convert = FALSE)$f
+  defaults <- formals(f)
+  expect_identical(defaults$n, 1)
+  expect_identical(defaults$d, as.Date("2024-01-02"))
+  expect_identical(defaults$flags, 2L)
+  expect_identical(defaults$rate$value, 0.5)
+  expect_identical(defaults$make(), list())
+  expect_identical(py_to_r(f(42L)), 42L)
+  expect_identical(as.raw(f()), as.raw(0xe9))
+
+  g <- py_eval("lambda x: lambda y=[x]: y")(f())
+  expect_identical(g(42L), 42L)
+  expect_error(g(), "Invalid UTF-8")
+})
+
 test_that("Errors from e.g. builtins are not propagated", {
 
   skip_if(py_version() < "3.3")

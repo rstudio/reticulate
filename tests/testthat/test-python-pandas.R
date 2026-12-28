@@ -1167,3 +1167,14 @@ test_that("pandas from records convert successfully", {
   attr(df, "pandas.index") <- NULL
   expect_equal(df, data.frame(n = 1:2))
 })
+
+test_that("fractional keys select the matching pandas label", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  s <- pd$Series(c("zero", "half", "one"), index = c(0, 0.5, 1))
+
+  expect_identical(py_to_r(s$loc[0.5]), "half")
+  expect_identical(py_to_r(s$loc[[0.5]]), "half")
+  expect_identical(py_to_r(s$loc[1]), "one")
+  expect_identical(py_to_r(s$loc[c(0.5, 1)]$tolist()), c("half", "one"))
+})

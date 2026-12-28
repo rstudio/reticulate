@@ -52,6 +52,50 @@ x = Example()
   expect_error(x[["missing"]], class = "python.builtin.KeyError")
 })
 
+test_that("brackets preserve the value of numeric keys", {
+  skip_if_no_python()
+  x <- py_run_string("
+class Echo:
+    def __getitem__(self, key):
+        return repr(key)
+x = Echo()
+", local = TRUE)$x
+
+  expect_key <- function(key, expected) {
+    expect_no_warning(actual <- c(x[key], x[[key]]))
+    expect_identical(actual, c(expected, expected))
+  }
+
+  # whole numbers become Python integers
+  expect_key(2L, "2")
+  expect_key(2, "2")
+  expect_key(0, "0")
+  expect_key(-0.0, "0")
+  expect_key(-1, "-1")
+  expect_key(c(0L, 2L), "[0, 2]")
+  expect_key(c(1, 2), "[1, 2]")
+  expect_key(.Machine$integer.max, "2147483647")
+  expect_key(2^31, "2147483648")
+  expect_key(-1e10, "-10000000000")
+
+  # other doubles are unchanged
+  expect_key(0.5, "0.5")
+  expect_key(-1.5, "-1.5")
+  expect_key(c(1, 1.5), "[1.0, 1.5]")
+  expect_key(NA_real_, "nan")
+  expect_key(NaN, "nan")
+  expect_key(Inf, "inf")
+  expect_key(-Inf, "-inf")
+  expect_key(c(1, NA), "[1.0, nan]")
+  expect_key(c(1e10, 2e10), "[10000000000.0, 20000000000.0]")
+  expect_key(numeric(), "[]")
+
+  # tuples and slices
+  expect_identical(x[0, 0.5], "(0, 0.5)")
+  expect_identical(x[, 1], "(slice(None, None, None), 1)")
+  expect_identical(x[0:2], "slice(0, 2, None)")
+})
+
 test_that("indexing a Python class binds its item getter once", {
   skip_if_no_python()
   cls <- py_run_string("

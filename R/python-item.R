@@ -72,9 +72,7 @@
 #' @export
 `[.python.builtin.object` <- function(x, ...) {
   caller <- parent.frame()
-  key <- dots_to__getitem__key(..., .envir = caller)
-  if (is.numeric(key))
-    key <- as.integer(key)
+  key <- as_item_key(dots_to__getitem__key(..., .envir = caller))
   py_get_attr_or_item(x, key, FALSE, caller)
 }
 
@@ -158,6 +156,23 @@ is_colon_call <- function(x)
 is_missing <- function(x) identical(x, quote(expr =))
 
 parse1 <- function (text)  parse(text = text, keep.source = FALSE)[[1L]]
+
+# Convert whole numbers to Python integers. Leave other doubles alone because
+# as.integer() truncates fractions and returns NA for values out of range.
+as_item_key <- function(key) {
+  if (!is.double(key) || is.object(key))
+    return(if (is.numeric(key)) as.integer(key) else key)
+
+  if (length(key) == 0L || !all(is.finite(key)) || !all(key == trunc(key)))
+    return(key)
+
+  if (all(abs(key) <= .Machine$integer.max))
+    as.integer(key)
+  else if (length(key) == 1L)
+    py_int(key)
+  else
+    key
+}
 
 py_int <- function(x) {
   py_get_attr(import("builtins", convert = FALSE), "int")(x)

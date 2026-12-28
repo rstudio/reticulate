@@ -22,7 +22,7 @@
 
 - `r_to_py()` now converts data frames with one-column matrix columns, such as
   those created by `df$z <- scale(df$x)`. Previously, pandas rejected them
-  (@greglum).
+  (@greglum, #1985).
 
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.

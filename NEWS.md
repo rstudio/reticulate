@@ -8,15 +8,15 @@
   These methods also find `py_to_r()` methods defined in the caller's
   environment.
 
-- For Python objects with `__getitem__`, the default `[[` and `[` methods now
-  try item lookup first for string keys. They read the corresponding
-  attribute only if item lookup fails, evaluating a fallback property once
-  instead of twice.
-
 - The default `[` and `[[` methods for Python objects no longer truncate
   fractional numeric keys. For example, `series$loc[0.5]` now looks up `0.5`
   instead of `0`. Whole numbers are still passed as Python integers, and `[[`
   now also accepts whole-number scalars outside R's integer range (@greglum, #1989).
+
+- For Python objects with `__getitem__`, the default `[[` and `[` methods now
+  try item lookup first for string keys. They read the corresponding
+  attribute only if item lookup fails, evaluating a fallback property once
+  instead of twice.
 
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.

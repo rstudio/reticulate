@@ -52,6 +52,21 @@ x = Example()
   expect_error(x[["missing"]], class = "python.builtin.KeyError")
 })
 
+test_that("indexing a Python class binds its item getter once", {
+  skip_if_no_python()
+  cls <- py_run_string("
+class Meta(type):
+    @property
+    def __getitem__(cls):
+        cls.calls += 1
+        return lambda key: cls.calls
+class Example(metaclass=Meta):
+    calls = 0
+", local = TRUE)$Example
+
+  expect_identical(cls[["key"]], 1L)
+})
+
 test_that("brackets preserve the value of numeric keys", {
   skip_if_no_python()
   x <- py_run_string("
@@ -94,21 +109,6 @@ x = Echo()
   expect_identical(x[0, 0.5], "(0, 0.5)")
   expect_identical(x[, 1], "(slice(None, None, None), 1)")
   expect_identical(x[0:2], "slice(0, 2, None)")
-})
-
-test_that("indexing a Python class binds its item getter once", {
-  skip_if_no_python()
-  cls <- py_run_string("
-class Meta(type):
-    @property
-    def __getitem__(cls):
-        cls.calls += 1
-        return lambda key: cls.calls
-class Example(metaclass=Meta):
-    calls = 0
-", local = TRUE)$Example
-
-  expect_identical(cls[["key"]], 1L)
 })
 
 test_that("py_list_attributes() marks non-ASCII names as UTF-8", {

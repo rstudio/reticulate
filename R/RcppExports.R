@@ -235,12 +235,8 @@ py_ref_to_r <- function(x) {
     .Call(`_reticulate_py_ref_to_r`, x)
 }
 
-py_call_impl <- function(x, args = NULL, keywords = NULL) {
-    .Call(`_reticulate_py_call_impl`, x, args, keywords)
-}
-
-py_call_as_r <- function(x, args, keywords) {
-    .Call(`_reticulate_py_call_as_r`, x, args, keywords)
+py_call_impl <- function(x, args) {
+    .Call(`_reticulate_py_call_impl`, x, args)
 }
 
 py_dict_impl <- function(keys, items, convert) {

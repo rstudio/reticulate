@@ -163,7 +163,7 @@ as_item_key <- function(key) {
   if (!is.double(key) || is.object(key))
     return(if (is.numeric(key)) as.integer(key) else key)
 
-  if (length(key) == 0L || !all(is.finite(key)) || !all(key == trunc(key)))
+  if (!all(is.finite(key)) || !all(key == trunc(key)))
     return(key)
 
   if (all(abs(key) <= .Machine$integer.max))

@@ -217,8 +217,11 @@ test_that("Python HTML export skips methods that require arguments", {
     "    def _repr_html_(self): return None",
     "    def to_html(self, path): pass",
     "    def __repr__(self): return 'plain report'",
+    "from os import PathLike",
     "class InlineReport(FileReport):",
-    "    def to_html(self, path=None): return '<b>inline report</b>'",
+    "    def to_html(self, path: PathLike = None): return '<b>inline report</b>'",
+    # Python 3.14 defers evaluating annotations until they are requested.
+    "del PathLike",
     "FileReport()",
     "InlineReport()",
     "```"

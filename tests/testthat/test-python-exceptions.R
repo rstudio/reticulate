@@ -1,5 +1,17 @@
 context("exceptions")
 
+test_that("wrapping an exception releases its call attribute", {
+  skip_if_no_python()
+  err <- tryCatch(py_eval("1 / 0"), error = identity)
+  call <- py_get_attr(err, "call")
+  refcount <- import("sys")$getrefcount
+  echo <- py_eval("lambda x: x")
+
+  before <- refcount(call)
+  result <- echo(err)
+  expect_identical(refcount(call), before)
+  expect_identical(conditionCall(result), conditionCall(err))
+})
 
 test_that("py_last_error() returns R strings", {
   skip_if_no_python()

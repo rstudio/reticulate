@@ -689,6 +689,24 @@ eng_python_altair_chart_id <- function(options, ids) {
 
 }
 
+eng_python_notebook_output <- function(kind, data) {
+  if (kind == "html")
+    return(knitr::raw_html(data))
+
+  # Keep Markdown blocks separate when knitr concatenates as-is output.
+  knitr::asis_output(paste0("\n\n", data, "\n\n"))
+}
+
+eng_python_autoprint_repr <- function(value, kind) {
+  repr <- import("rpytools.knitr")$notebook_repr(value, kind)
+  if (is.null(repr))
+    return(FALSE)
+
+  output <- eng_python_notebook_output(kind, repr[[2L]])
+  .engine_context$pending_plots$push(output)
+  TRUE
+}
+
 eng_python_autoprint <- function(captured, options) {
 
   # bail if no new value was produced by interpreter
@@ -702,9 +720,6 @@ eng_python_autoprint <- function(captured, options) {
     if (identical(contents, "__reticulate_placeholder__"))
       return(captured)
   }
-
-  # check if output format is html
-  isHtml <- knitr::is_html_output()
 
   if (isTRUE(.globals$matplotlib_initialized) &&
       import("rpytools.output")$is_matplotlib_output(value)) {
@@ -726,17 +741,29 @@ eng_python_autoprint <- function(captured, options) {
 
     return(captured)
 
-  } else if (isHtml && py_has_method(value, "_repr_html_")) {
+  }
 
-    py_capture_output({
-      data <- as_r_value(value$`_repr_html_`())
-    })
-    .engine_context$pending_plots$push(knitr::raw_html(data))
+  # Inline charts follow knitr's figure settings even when text is hidden.
+  isHtml <- knitr::is_html_output()
+  is_plotly <- eng_python_is_plotly_plot(value)
+  is_altair <- eng_python_is_altair_chart(value)
+  inline_chart <- isHtml && (is_plotly || is_altair)
+  display <- if (inline_chart) options$fig.show else options$results
+  hidden <- !isTRUE(options$include) || identical(display, "hide")
+
+  # Other formats may still need plot files for excluded chunks.
+  if (isHtml && hidden)
     return("")
 
-  } else if (eng_python_is_plotly_plot(value) &&
-             py_module_available("psutil") &&
-             py_module_available("kaleido")) {
+  if (isHtml && py_has_method(value, "_repr_html_")) {
+
+    py_capture_output(printed <- eng_python_autoprint_repr(value, "html"))
+    if (printed)
+      return("")
+
+  }
+
+  if (is_plotly && py_module_available("psutil") && py_module_available("kaleido")) {
 
     included_path <- eng_python_knit_include_graphics(
       options, write_figure = function(path) {
@@ -750,7 +777,7 @@ eng_python_autoprint <- function(captured, options) {
     .engine_context$pending_plots$push(included_path)
     return("")
 
-  } else if (eng_python_is_altair_chart(value)) {
+  } else if (is_altair) {
 
     # set width and height if it's not already set
     # This only applies to Chart objects, compound charts like HConcatChart
@@ -785,15 +812,29 @@ eng_python_autoprint <- function(captured, options) {
 
     return("")
 
+  } else if (hidden) {
+
+    return(captured)
+
   } else if (py_has_method(value, "_repr_markdown_")) {
 
-    data <- as_r_value(value$`_repr_markdown_`())
-    .engine_context$pending_plots$push(knitr::asis_output(data))
-    return("")
+    if (eng_python_autoprint_repr(value, "markdown"))
+      return("")
 
-  } else if (py_has_method(value, "to_html")) {
+    # If Markdown was declined, don't replace text with unsupported HTML.
+    # Leave the existing handling of to_html()-only objects below intact.
+    if (!isHtml)
+      return(captured)
 
-    data <- as_r_value(value$to_html())
+  }
+
+  if (py_has_method(value, "to_html")) {
+
+    to_html <- value$to_html
+    if (!import("rpytools.knitr")$can_call_without_args(to_html))
+      return(captured)
+
+    data <- as_r_value(to_html())
     .engine_context$pending_plots$push(knitr::raw_html(data))
     return("")
 

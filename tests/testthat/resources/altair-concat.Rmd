@@ -26,6 +26,11 @@ concatenated
 concatenated
 ```
 
-```{python second}
+```{python second, echo=FALSE, results='hide'}
+print("hidden chart text")
+concatenated
+```
+
+```{python hidden, results='hide', fig.show='hide'}
 concatenated
 ```

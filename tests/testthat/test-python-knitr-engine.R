@@ -16,6 +16,7 @@ test_that("Altair concatenations have unique containers within and across chunks
   containers <- regmatches(html, gregexpr(pattern, html))[[1L]]
   expect_length(containers, 3L)
   expect_length(unique(containers), 3L)
+  expect_no_match(html, "hidden chart text")
 
 })
 
@@ -146,6 +147,109 @@ test_that("In Rmd chunks, comments and output attach to code correctly", {
 
 })
 
+
+test_that("Python notebook representations can decline a format or supply metadata", {
+  skip_if_not_installed("knitr")
+  skip_if_not_installed("rmarkdown")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'html')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class Note:",
+    "    def __init__(self, html=None, markdown=None):",
+    "        self.html, self.markdown = html, markdown",
+    "    def _repr_html_(self): return self.html",
+    "    def _repr_markdown_(self): return self.markdown",
+    "    def __repr__(self): return 'plain text'",
+    "Note(('<b>HTML</b>', {'metadata': 1}), 'unused')",
+    "Note(markdown=('## One', {'metadata': 2}))",
+    "Note(markdown='## Two')",
+    "Note()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_match(out, "<b>HTML</b>", fixed = TRUE)
+  expect_match(out, "## One\n\n+## Two")
+  expect_match(out, "plain text", fixed = TRUE)
+  expect_no_match(out, "metadata|unused")
+})
+
+test_that("Hidden Python results run the code without formatting the value", {
+  skip_if_not_installed("knitr")
+
+  for (target in c("html", "latex")) {
+    out <- knitr::knit(text = c(
+      "```{r, include=FALSE}",
+      sprintf("knitr::opts_knit$set(rmarkdown.pandoc.to = '%s')", target),
+      "```",
+      "```{python, include=FALSE}",
+      "calls = []",
+      "class Report:",
+      "    def __init__(self, name): calls.append(name)",
+      "    def _repr_html_(self): calls.append('html')",
+      "    def _repr_markdown_(self): calls.append('markdown')",
+      "    def to_html(self): calls.append('export')",
+      "Report('first')",
+      "```",
+      "```{python, echo=FALSE, results='hide'}",
+      "Report('second')",
+      "```",
+      "```{python, echo=FALSE, results='asis'}",
+      "print(' '.join(calls))",
+      "```"
+    ), quiet = TRUE)
+
+    expect_identical(trimws(out), "first second")
+  }
+})
+
+test_that("Python HTML export skips methods that require arguments", {
+  skip_if_not_installed("knitr")
+  skip_if_not_installed("rmarkdown")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'html')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class FileReport:",
+    "    def _repr_html_(self): return None",
+    "    def to_html(self, path): pass",
+    "    def __repr__(self): return 'plain report'",
+    "from os import PathLike",
+    "class InlineReport(FileReport):",
+    "    def to_html(self, path: PathLike = None): return '<b>inline report</b>'",
+    # Python 3.14 defers evaluating annotations until they are requested.
+    "del PathLike",
+    "FileReport()",
+    "InlineReport()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_match(out, "plain report", fixed = TRUE)
+  expect_match(out, "<b>inline report</b>", fixed = TRUE)
+})
+
+test_that("Declining Markdown in LaTeX output preserves the Python text", {
+  skip_if_not_installed("knitr")
+
+  out <- knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::opts_knit$set(rmarkdown.pandoc.to = 'latex')",
+    "```",
+    "```{python, echo=FALSE, results='asis'}",
+    "class PlainNote:",
+    "    def _repr_markdown_(self): return None",
+    "    def to_html(self): return '<p>HTML</p>'",
+    "    def __repr__(self): return 'plain text'",
+    "PlainNote()",
+    "```"
+  ), quiet = TRUE)
+
+  expect_identical(trimws(out), "plain text")
+})
 
 test_that("Python chunks with no visible output knit silently", {
   skip_if_not_installed("knitr")

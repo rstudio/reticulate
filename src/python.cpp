@@ -5517,7 +5517,7 @@ SEXP py_exception_as_condition(PyObject* object, SEXP refenv) {
     SET_STRING_ELT(names, 1, Rf_mkChar("call"));
     return names;
   }();
-  SEXP out = PROTECT(Rf_allocVector(VECSXP, 2));
+  Shield<SEXP> out(Rf_allocVector(VECSXP, 2));
 
   SET_VECTOR_ELT(out, 0, Rcpp::wrap(conditionMessage_from_py_exception(object)));
   if (PyObjectPtr call{get_optional_attr(object, "call")})
@@ -5526,7 +5526,6 @@ SEXP py_exception_as_condition(PyObject* object, SEXP refenv) {
   Rf_setAttrib(out, R_NamesSymbol, names);
   Rf_setAttrib(out, R_ClassSymbol, Rf_getAttrib(refenv, R_ClassSymbol));
   Rf_setAttrib(out, sym_py_object, refenv);
-  UNPROTECT(1);
   return out;
 }
 

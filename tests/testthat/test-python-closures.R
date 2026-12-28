@@ -109,23 +109,38 @@ def invoke(f):
   expect_match(invoke(function(x) x), "Embedded NUL")
 })
 
-test_that("Python can catch errors from R methods converting callback arguments", {
+test_that("Python can catch callback conversion errors and release the arguments", {
   skip_if_no_numpy()
   invoke <- py_run_string("
-def invoke(f):
+def invoke(f, collect):
     from collections import OrderedDict
+    from sys import getrefcount
     import numpy as np
-    events = []
-    try:
-        f(OrderedDict([(np.bytes_(b'\\xe9'), 1)]))
-    except RuntimeError as exc:
-        events.append(str(exc))
-    finally:
-        events.append('finally')
-    return events
+
+    error = ValueError()
+    error.call = np.bytes_(b'\\xe9')
+    messages, refs = [], []
+    for arg in (lambda x=chr(0): x, error, OrderedDict([(error.call, 1)])):
+        before = getrefcount(arg)
+        try:
+            f(arg)
+        except RuntimeError as exc:
+            messages.append(str(exc))
+        finally:
+            collect()
+            refs.append(getrefcount(arg) - before)
+    return dict(messages=messages, refs=refs)
 ", local = TRUE)$invoke
-  events <- invoke(function(x) NULL)
-  expect_match(events[1], "Invalid UTF-8")
-  expect_identical(events[2], "finally")
+  result <- invoke(function(x) NULL, function() {
+    gc()
+    NULL
+  })
+  expect_match(result$messages[1], "Embedded NUL")
+  expect_match(result$messages[2:3], "Invalid UTF-8", all = TRUE)
+  expect_identical(result$refs, c(0L, 0L, 0L))
+
+  make <- py_eval("lambda: object()")
+  py_to_r.python.builtin.object <- function(x) 42L
+  expect_identical(make(), 42L)
 })
 

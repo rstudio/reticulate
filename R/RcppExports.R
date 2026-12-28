@@ -74,10 +74,6 @@ py_to_r_cpp <- function(x) {
     .Call(`_reticulate_py_to_r_cpp`, x)
 }
 
-py_get_formals <- function(callable) {
-    .Call(`_reticulate_py_get_formals`, callable)
-}
-
 r_to_py_impl <- function(object, convert) {
     .Call(`_reticulate_r_to_py_impl`, object, convert)
 }
@@ -182,6 +178,10 @@ py_has_attr <- function(x, name) {
 #' @export
 py_get_attr <- function(x, name, silent = FALSE) {
     .Call(`_reticulate_py_get_attr`, x, name, silent)
+}
+
+py_get_attr_or_item <- function(x, name, prefer_attr, caller, on_missing = NULL) {
+    .Call(`_reticulate_py_get_attr_or_item`, x, name, prefer_attr, caller, on_missing)
 }
 
 #' Set an attribute of a Python object

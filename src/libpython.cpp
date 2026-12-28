@@ -191,6 +191,7 @@ bool LibPython::loadSymbols(int python_minor_ver, std::string* pError)
     PyObject_GetOptionalAttrString = &_PyObject_GetOptionalAttrString;
   }
   LOAD_PYTHON_SYMBOL(PyObject_SetAttrString)
+  LOAD_PYTHON_SYMBOL(PyMapping_Check)
   LOAD_PYTHON_SYMBOL(PyObject_GetItem)
   LOAD_PYTHON_SYMBOL(PyObject_SetItem)
   LOAD_PYTHON_SYMBOL(PyObject_DelItem)

@@ -444,75 +444,24 @@ py_maybe_convert <- function(x, convert) {
   x
 }
 
-# helper function for accessing attributes or items from a
-# Python object, after validating that we do indeed have
-# a valid Python object reference
-py_get_attr_or_item <- function(x, name, prefer_attr) {
-
-
-  # skip if this is a NULL xptr
-  if (py_is_null_xptr(x))
-    return(NULL)
-
-  # re-cast numeric values as integers
-  if (is.numeric(name))
-    name <- as.integer(name)
-
-  # attributes must always be indexed by strings, so if
-  # we receive a non-string 'name', we call py_get_item
-  if (!is.character(name)) {
-    item <- py_get_item(x, name)
-    return(py_maybe_convert(item, py_has_convert(x)))
-  }
-
-  # get the attrib and convert as needed
-  object <- NULL
-  if (prefer_attr) {
-    object <- py_get_attr(x, name)
-  } else {
-
-    # if we have an attribute, attempt to get the item
-    # but allow for fallback to that attribute. note that
-    # the logic here is fairly convoluted but is necessary
-    # to maintain backwards compatibility with a number of
-    # CRAN packages (hopefully we can simplify this in the
-    # future)
-    if (py_has_attr(x, name)) {
-
-      # try to get item
-      if (py_has_attr(x, "__getitem__"))
-        object <- py_get_item(x, name, silent = TRUE)
-
-      # fallback to attribute
-      if (is.null(object))
-        object <- py_get_attr(x, name)
-
-    } else {
-      # we don't have an attribute; only attempt item
-      # access and allow normal error propagation
-      object <- py_get_item(x, name)
-    }
-
-  }
-
-  py_maybe_convert(object, py_has_convert(x))
-}
-
 #' @export
 `$.python.builtin.object` <- function(x, name) {
-  py_get_attr_or_item(x, name, TRUE)
+  py_get_attr_or_item(x, name, TRUE, parent.frame())
 }
+
 #' @export
 `[[.python.builtin.object` <- function(x, name) {
-  py_get_attr_or_item(x, name, FALSE)
+  if (is.numeric(name))
+    name <- as.integer(name)
+  py_get_attr_or_item(x, name, FALSE, parent.frame())
 }
 
 #' @export
 `$.python.builtin.module` <- function(x, name) {
-  attr <- py_get_attr(x, name, TRUE)
-  if(!is.null(attr))
-    return(py_maybe_convert(attr, py_has_convert(x)))
+  py_get_attr_or_item(x, name, TRUE, parent.frame(), py_get_missing_module_attr)
+}
 
+py_get_missing_module_attr <- function(x, name) {
   # special handling for embedded modules (which don't always show
   # up as "attributes")
   module <- py_get_submodule(x, name, py_has_convert(x))
@@ -1340,13 +1289,9 @@ py_ellipsis <- function() {
   builtins$Ellipsis
 }
 
+# Dotted names can't collide with Python parameters.
 #' @importFrom rlang list2
-py_callable_as_function <- function(.callable) {
-  # Dotted names can't collide with Python parameters.
-  as.function.default(c(py_get_formals(.callable), quote(
-    .External2(.reticulate_py_call_as_r, .callable)
-  )))
-}
+py_call_body <- quote(.External2(.reticulate_py_call_as_r, .callable))
 
 
 py_is_module <- function(x) {

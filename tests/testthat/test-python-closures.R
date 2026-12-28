@@ -22,6 +22,17 @@ test_that("Python calls respect the random seed restored by an R callback", {
   expect_identical(runif(1), withr::with_seed(1, runif(1)))
 })
 
+test_that("property access respects the random seed restored by an R callback", {
+  skip_if_no_python()
+  make <- py_eval("lambda f: type('Box', (), {'value': property(lambda self: f())})()")
+  box <- make(function() withr::with_seed(2, runif(1)))
+  withr::local_seed(1)
+
+  expect_true(py_has_attr(box, "value"))
+  expect_identical(box$value, withr::with_seed(2, runif(1)))
+  expect_identical(runif(1), withr::with_seed(1, runif(1)))
+})
+
 test_that("R callbacks receive positional and keyword arguments with either conversion setting", {
   skip_if_no_python()
   invoke <- py_eval("lambda f: f(1, 2.5, label='\\u00fc\\U0001f40d')",

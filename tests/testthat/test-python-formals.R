@@ -47,7 +47,7 @@ from http import HTTPStatus
 class Rate(Enum):
     HALF = 0.5
 def f(x=np.bytes_(b'\\xe9'), n=np.int64(1), d=date(2024, 1, 2),
-      status=HTTPStatus.OK, rate=Rate.HALF, make=lambda: 9):
+      status=HTTPStatus.OK, rate=Rate.HALF, make=list):
     return x
 ", local = TRUE, convert = FALSE)$f
   defaults <- formals(f)
@@ -55,7 +55,7 @@ def f(x=np.bytes_(b'\\xe9'), n=np.int64(1), d=date(2024, 1, 2),
   expect_identical(defaults$d, as.Date("2024-01-02"))
   expect_identical(defaults$status, 200L)
   expect_identical(defaults$rate$value, 0.5)
-  expect_identical(defaults$make(), 9L)
+  expect_identical(defaults$make(), list())
   expect_identical(py_to_r(f(42L)), 42L)
   expect_identical(as.raw(f()), as.raw(0xe9))
 

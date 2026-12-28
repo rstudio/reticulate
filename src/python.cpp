@@ -2370,12 +2370,13 @@ static SEXP py_get_formals(PyObject* callable)
       throw PythonException(py_fetch_error());
 
     if (param_default.get() != inspect_Parameter_empty) {
-      // Python supplies omitted arguments. Don't decode byte strings or
-      // traverse containers just to display a default in formals().
-      // A class can be iterable even when its instances aren't (e.g. Enum).
+      // Python supplies omitted arguments. Keep text and callable defaults
+      // (including factories like list) usable from R, but don't walk data
+      // containers or decode their byte strings just to display formals().
       PyObject* value = param_default.get();
-      bool container = !PyUnicode_Check(value) && py_has_attr(value, "__iter__");
-      arg_default = py_to_r(value, !container);
+      bool convert = PyUnicode_Check(value) || PyCallable_Check(value) ||
+        !py_has_attr(value, "__iter__");
+      arg_default = py_to_r(value, convert);
     }
 
     GrowList(r_args, name_sym, arg_default); // protects arg_default

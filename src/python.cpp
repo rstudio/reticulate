@@ -3772,10 +3772,12 @@ static bool can_index_by_name(PyObject* x) {
   return PyMapping_Check(x) || (PyType_Check(x) && py_has_attr(x, "__getitem__"));
 }
 
-// Brackets prefer items. For backwards compatibility a string key can
+// Brackets prefer items. For backwards compatibility a single string key can
 // also name an attribute, including on objects without __getitem__.
 static PyObject* get_item_or_attr(PyObject* x, SEXP key) {
-  const char* name = TYPEOF(key) == STRSXP ? as<const char*>(key) : NULL;
+  const char* name = TYPEOF(key) == STRSXP && Rf_xlength(key) == 1
+    ? as<const char*>(key)
+    : NULL;
   if (name && !can_index_by_name(x)) {
     PyObject* attr = get_optional_attr(x, name);
     if (attr)

@@ -46,7 +46,9 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="development version" id="reticulate-development-version">reticulate (development version)<a class="anchor" aria-label="anchor" href="#reticulate-development-version"></a></h2>
-<ul><li><p>Automatic conversion of a Python function’s return value now finds <code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> methods defined in the caller’s environment.</p></li>
+<ul><li><p><code><a href="../reference/r-py-conversion.html">r_to_py()</a></code> can reuse Python strings for repeated values in character vectors, arrays and data frame columns, reducing conversion time and memory use.</p></li>
+<li><p><code><a href="../reference/r-py-conversion.html">r_to_py()</a></code> now reports Python’s <code>UnicodeDecodeError</code> for invalid strings marked as UTF-8. Previously, a single invalid string could crash R.</p></li>
+<li><p>Automatic conversion of a Python function’s return value now finds <code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> methods defined in the caller’s environment.</p></li>
 <li><p>Calling Python functions from R uses fewer allocations. Python parameters named <code>callable</code> or <code>list2</code> now work, and <code><a href="https://rdrr.io/r/base/function.html" class="external-link">return()</a></code> in an argument exits the calling R function before the Python call runs.</p></li>
 <li><p><code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> now reads Arrow-backed pandas strings directly from Arrow buffers, avoiding an intermediate array of Python strings. It also avoids copying references for Python-backed pandas strings and aligned, column-major NumPy object arrays containing only strings and missing values. Both paths support the default <code>str</code> dtype in pandas 3.</p></li>
 <li><p><code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> now converts nullable pandas integer, floating-point, and Boolean columns in bulk using <code>to_numpy()</code> and <code>isna()</code>. It allocates the R vector once, even when large integers require doubles.</p></li>

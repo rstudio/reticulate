@@ -2,6 +2,15 @@
 
 ## reticulate (development version)
 
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  can reuse Python strings for repeated values in character vectors,
+  arrays and data frame columns, reducing conversion time and memory
+  use.
+
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now reports Python’s `UnicodeDecodeError` for invalid strings marked
+  as UTF-8. Previously, a single invalid string could crash R.
+
 - Automatic conversion of a Python function’s return value now finds
   [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   methods defined in the caller’s environment.

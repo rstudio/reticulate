@@ -1671,7 +1671,7 @@ py_last_error <- function(exception) {
     # set as the last exception
     r_trace <- NULL
     if (inherits(exception, "py_error")) {
-      r_trace <- exception$trace
+      r_trace <- exception[["r_trace"]]
       exception <- attr(exception, "exception", TRUE)
     }
 

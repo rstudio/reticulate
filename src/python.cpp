@@ -91,7 +91,7 @@ void reticulate_init(DllInfo *dll) {
     {NULL, NULL, 0}
   };
   R_registerRoutines(dll, NULL, NULL, NULL, methods);
-  R_useDynamicSymbols(dll, FALSE);
+  R_useDynamicSymbols(dll, static_cast<Rboolean>(false));
 
   // before python is initialized, make these symbols safe to call (always return false)
   PyIter_Check = &_Py_Check;

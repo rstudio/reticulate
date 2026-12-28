@@ -118,6 +118,11 @@
   now copies numeric NumPy arrays directly into R, avoiding a temporary
   array when the memory layout or data type needs to change.
 
+- reticulate now warns when the selected Python virtual environment does
+  not satisfy `py_require(python_version = )`
+  ([@greglum](https://github.com/greglum),
+  [\#1867](https://github.com/rstudio/reticulate/issues/1867)).
+
 ## reticulate 1.48.0
 
 CRAN release: 2026-12-14

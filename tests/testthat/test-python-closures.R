@@ -98,3 +98,23 @@ def invoke(f):
   expect_match(invoke(function(x) x), "Embedded NUL")
 })
 
+test_that("Python can catch errors from R methods converting callback arguments", {
+  skip_if_no_numpy()
+  invoke <- py_run_string("
+def invoke(f):
+    from collections import OrderedDict
+    import numpy as np
+    events = []
+    try:
+        f(OrderedDict([(np.bytes_(b'\\xe9'), 1)]))
+    except RuntimeError as exc:
+        events.append(str(exc))
+    finally:
+        events.append('finally')
+    return events
+", local = TRUE)$invoke
+  events <- invoke(function(x) NULL)
+  expect_match(events[1], "Invalid UTF-8")
+  expect_identical(events[2], "finally")
+})
+

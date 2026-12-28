@@ -63,6 +63,7 @@ SEXP r_func_py_callable_as_function;
 SEXP r_func_list2;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
+SEXP r_func_convert_callback_arg;
 SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
 SEXP r_func_r_convert_dataframe_column;
@@ -112,6 +113,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_list2 = Rf_findFun(Rf_install("list2"), ns_reticulate);
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
+  r_func_convert_callback_arg = reticulate_get_ns_var("convert_callback_arg");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
   r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
@@ -1646,9 +1648,28 @@ bool is_py_object(SEXP x) {
   return false;
 }
 
+static bool converting_callback_args = false;
+
+struct CallbackConversionError {
+  RObject condition;
+};
+
 inline SEXP py_to_r_dispatch(SEXP result, SEXP env = ns_reticulate) {
   if (!is_py_object(result))
     return result;
+
+  // Catch errors from R methods before they unwind past the Python caller.
+  // Nested conversions are already covered by the outer method's handler.
+  if (converting_callback_args) {
+    ScopedAssign guard(&converting_callback_args, false);
+    RObject out(eval_call(r_func_convert_callback_arg, result));
+    if (Rf_inherits(out, "interrupt"))
+      throw Rcpp::internal::InterruptedException();
+    if (Rf_inherits(out, "error"))
+      throw CallbackConversionError{out};
+    return VECTOR_ELT(out, 0);
+  }
+
   RObject call(Rf_lang2(r_func_py_to_r, result));
   return Rcpp_fast_eval(call, env);
 }
@@ -2822,8 +2843,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
   List rKeywords;
 
   // Return conversion errors to Python so its except and finally blocks run.
-  // Rcpp::LongjumpException from an R converter must reach END_RCPP.
   try {
+    ScopedAssign guard(&converting_callback_args, true);
 
     for (Py_ssize_t i = 0; i < nargs; i++)
       rArgs[i] = py_to_r(PyTuple_GetItem(args, i + 1), convert);
@@ -2864,6 +2885,8 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
       }
     }
 
+  } catch (const CallbackConversionError& e) {
+    return PythonCallResult{NULL, r_to_py(e.condition, true)};
   } catch (const PythonException& e) {
     return PythonCallResult{NULL, r_to_py(e.condition, true)};
   } catch (const Rcpp::internal::InterruptedException&) {

@@ -100,6 +100,11 @@ get_r_trace <- function(maybe_use_cached = FALSE, trim_tail = 1L) {
 }
 
 
+convert_callback_arg <- function(x) {
+  # A Python exception can itself be a valid argument.
+  tryCatch(list(py_to_r(x)), error = identity, interrupt = identity)
+}
+
 call_r_function <- function(fn, args, named_args) {
   withRestarts(
 

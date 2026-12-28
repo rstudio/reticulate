@@ -92,6 +92,7 @@ x = Echo()
   expect_key(.Machine$integer.max, "2147483647")
   expect_key(2^31, "2147483648")
   expect_key(-1e10, "-10000000000")
+  expect_key(array(1e10), "10000000000")
 
   # other doubles are unchanged
   expect_key(0.5, "0.5")

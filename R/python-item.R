@@ -175,5 +175,6 @@ as_item_key <- function(key) {
 }
 
 py_int <- function(x) {
-  py_get_attr(import("builtins", convert = FALSE), "int")(x)
+  # Python's int() needs the scalar even when the key is a one-element array.
+  py_get_attr(import("builtins", convert = FALSE), "int")(x[[1L]])
 }

@@ -2154,7 +2154,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     if (og_typenum == NPY_DATETIME)
       return numpy_temporal_to_r(x, IntegerVector());
     int typenum = narrow_array_typenum(og_typenum);
-    if (typenum == -1) {
+    // Leave void scalars, such as structured array elements, to S3 methods.
+    if (typenum == -1 || typenum == NPY_VOID) {
       simple = false;
       goto cant_convert;
     }

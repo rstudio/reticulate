@@ -291,6 +291,53 @@ test_that("raw arrays convert", {
 
 })
 
+test_that("structured NumPy scalars stay Python objects with accessible fields", {
+  skip_if_no_numpy()
+  code <- "__import__('numpy').array([(1, 2.5), (3, 4.5)],
+                                    dtype=[('id', 'i4'), ('v', 'f8')])"
+
+  # Automatic conversion, as when indexing or calling a function.
+  record <- py_eval(code)[[1L]]
+  expect_identical(record[["id"]], 3L)
+  expect_identical(record[["v"]], 4.5)
+
+  # Explicit conversion keeps the same object and allows S3 methods.
+  record <- py_eval(code, convert = FALSE)[[0L]]
+  converted <- py_to_r(record)
+  expect_identical(py_id(converted), py_id(record))
+  expect_identical(converted[["id"]], 1L)
+  py_to_r.numpy.void <- function(x) py_to_r(x[["v"]])
+  expect_identical(py_to_r(record), 2.5)
+})
+
+test_that("iterate() works on structured NumPy arrays", {
+  skip_if_no_numpy()
+  x <- py_eval("__import__('numpy').array([(1, 2.5), (3, 4.5)],
+                                          dtype=[('id', 'i4'), ('v', 'f8')])")
+  expect_identical(iterate(x, function(row) row[["id"]]), c(1L, 3L))
+  expect_identical(iterate(x, function(row) row[["v"]]), c(2.5, 4.5))
+})
+
+test_that("unstructured NumPy void scalars stay Python objects", {
+  skip_if_no_numpy()
+  x <- py_eval("__import__('numpy').void(b'abc')", convert = FALSE)
+  converted <- py_to_r(x)
+  expect_identical(py_id(converted), py_id(x))
+  expect_identical(converted$dtype$itemsize, 3L)
+})
+
+test_that("raw arrays and numeric and datetime scalars still convert", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  raw <- as.array(as.raw(1:3))
+  expect_identical(py_to_r(r_to_py(raw)), raw)
+  expect_identical(py_to_r(np$int32(3L)), 3L)
+  expect_identical(py_to_r(np$float32(1.5)), 1.5)
+  date <- py_to_r(np$datetime64("1970-01-02"))
+  expect_s3_class(date, "POSIXct")
+  expect_identical(as.numeric(date), 86400)
+})
+
 test_that("numpy datetime64 values retain units, range, and missing values", {
   skip_if_no_numpy()
   np <- import("numpy", convert = FALSE)

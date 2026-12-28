@@ -59,6 +59,7 @@ SEXP sym_convert;
 SEXP r_func_py_filter_classes;
 SEXP r_func_get_r_trace;
 SEXP r_func_py_callable_as_function;
+SEXP r_func_list2;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
 SEXP r_func_py_to_r_wrapper;
@@ -80,8 +81,18 @@ void initialize_main_thread() {
 #endif
 }
 
+static SEXP py_call_as_r(SEXP, SEXP, SEXP, SEXP);
+
 // [[Rcpp::init]]
 void reticulate_init(DllInfo *dll) {
+  // Rcpp registers the .Call routines. Register the .External2 entry here.
+  const R_ExternalMethodDef methods[] = {
+    {".reticulate_py_call_as_r", (DL_FUNC) &py_call_as_r, 1},
+    {NULL, NULL, 0}
+  };
+  R_registerRoutines(dll, NULL, NULL, NULL, methods);
+  R_useDynamicSymbols(dll, FALSE);
+
   // before python is initialized, make these symbols safe to call (always return false)
   PyIter_Check = &_Py_Check;
   PyCallable_Check = &_Py_Check;
@@ -97,6 +108,7 @@ void reticulate_init(DllInfo *dll) {
 
   r_func_py_filter_classes = reticulate_get_ns_var("py_filter_classes");
   r_func_py_callable_as_function = reticulate_get_ns_var("py_callable_as_function");
+  r_func_list2 = Rf_findFun(Rf_install("list2"), ns_reticulate);
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
@@ -1584,9 +1596,11 @@ bool is_py_object(SEXP x) {
   return false;
 }
 
-inline SEXP py_to_r_dispatch(SEXP result) {
-  // ideally this would call in userenv, so UseMethod() finds methods there.
-  return is_py_object(result) ? eval_call(r_func_py_to_r, result) : result;
+inline SEXP py_to_r_dispatch(SEXP result, SEXP env = ns_reticulate) {
+  if (!is_py_object(result))
+    return result;
+  RObject call(Rf_lang2(r_func_py_to_r, result));
+  return Rcpp_fast_eval(call, env);
 }
 
 // convert a python object to an R object
@@ -3790,30 +3804,39 @@ SEXP py_ref_to_r(PyObjectRef x) {
 
 // Keep the argument containers local to the call so they are released
 // before we allocate the R result.
-static PyObject* py_call(const PyObjectRef& x, const List& args,
-                         const List& keywords, bool convert) {
+static PyObject* py_call(const PyObjectRef& x, SEXP args, bool convert) {
+  SEXP names = Rf_getAttrib(args, R_NamesSymbol);
+  const R_xlen_t n = Rf_xlength(args);
+  auto named = [names](R_xlen_t i) {
+    return names != R_NilValue && STRING_ELT(names, i) != R_BlankString;
+  };
+  R_xlen_t positional = n;
+  if (names != R_NilValue) {
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (named(i))
+        positional--;
+    }
+  }
 
-  // unnamed arguments
-  PyObjectPtr pyArgs(PyTuple_New(args.length()));
-  for (R_xlen_t i = 0; i<args.size(); i++) {
-    PyObject* arg = r_to_py(args.at(i), convert);
-    // NOTE: reference to arg is "stolen" by the tuple
-    int res = PyTuple_SetItem(pyArgs, i, arg);
-    if (res != 0)
+  // Convert positional arguments first, then keywords, without splitting the R list.
+  PyObjectPtr pyArgs(PyTuple_New(positional));
+  for (R_xlen_t i = 0, j = 0; i < n; i++) {
+    if (named(i))
+      continue;
+    PyObject* arg = r_to_py(VECTOR_ELT(args, i), convert);
+    if (PyTuple_SetItem(pyArgs, j++, arg) != 0) // steals arg
       throw PythonException(py_fetch_error());
   }
 
-  // named arguments
   PyObjectPtr pyKeywords;
-  if (keywords.length() > 0) {
+  if (positional < n) {
     pyKeywords.assign(PyDict_New());
-    CharacterVector names = keywords.names();
-    SEXP namesSEXP = names;
-    for (R_xlen_t i = 0; i<keywords.length(); i++) {
-      const char* name = Rf_translateChar(STRING_ELT(namesSEXP, i));
-      PyObjectPtr arg(r_to_py(keywords.at(i), convert));
-      int res = PyDict_SetItemString(pyKeywords, name, arg);
-      if (res != 0)
+    for (R_xlen_t i = 0; i < n; i++) {
+      if (!named(i))
+        continue;
+      PyObjectPtr arg(r_to_py(VECTOR_ELT(args, i), convert));
+      const char* name = Rf_translateCharUTF8(STRING_ELT(names, i));
+      if (PyDict_SetItemString(pyKeywords, name, arg) != 0)
         throw PythonException(py_fetch_error());
     }
   }
@@ -3826,22 +3849,24 @@ static PyObject* py_call(const PyObjectRef& x, const List& args,
 
 // The bridge doesn't draw from R's RNG. R callbacks manage their own RNG state.
 // [[Rcpp::export(rng = false)]]
-RObject py_call_impl(PyObjectRef x, List args = R_NilValue,
-                     List keywords = R_NilValue) {
+RObject py_call_impl(PyObjectRef x, List args) {
   GILScope _gil;
   bool convert = x.convert();
-  return py_ref(py_call(x, args, keywords, convert), convert);
+  return py_ref(py_call(x, args, convert), convert);
 }
 
-// [[Rcpp::export(rng = false)]]
-RObject py_call_as_r(PyObjectRef x, List args, List keywords) {
+static SEXP py_call_as_r_impl(SEXP callable, SEXP args, SEXP caller) {
+  BEGIN_RCPP
   RObject result;
   {
+    PyObjectRef x(callable);
     GILScope _gil;
     bool convert = x.convert();
-    PyObjectPtr res(py_call(x, args, keywords, convert));
-    if (!convert)
-      return py_ref(res.detach(), false);
+    PyObjectPtr res(py_call(x, args, convert));
+    if (!convert) {
+      result = py_ref(res.detach(), false);
+      return result;
+    }
 
     // Callables and exceptions keep their wrappers even for scalar subclasses.
     bool simple = !PyCallable_Check(res) && !PyExceptionInstance_Check(res);
@@ -3849,7 +3874,41 @@ RObject py_call_as_r(PyObjectRef x, List args, List keywords) {
   }
   // Drop the call's reference and release the GIL before an R method can
   // modify the result or wait for a Python worker.
-  return py_to_r_dispatch(result);
+  return py_to_r_dispatch(result, caller);
+  END_RCPP
+}
+
+static SEXP cached_base_call(const char* name) {
+  SEXP call = PROTECT(Rf_lang1(Rf_findFun(Rf_install(name), R_BaseEnv)));
+  R_PreserveObject(call);
+  UNPROTECT(1);
+  return call;
+}
+
+static SEXP py_call_as_r(SEXP, SEXP, SEXP args, SEXP env) {
+  static SEXP sys_call = cached_base_call("sys.call");
+  static SEXP parent_frame = cached_base_call("parent.frame");
+  static SEXP invisible = cached_base_call("invisible");
+  SEXP call = PROTECT(Rf_eval(sys_call, env));
+  SEXP caller = PROTECT(Rf_eval(parent_frame, env));
+
+  // Replay the original arguments with list2() for dynamic dots and exact
+  // keyword names, before acquiring the GIL or owning any C++ resources.
+  SEXP values = R_NilValue;
+  if (CDR(call) != R_NilValue) {
+    SEXP collect = PROTECT(Rf_lcons(r_func_list2, CDR(call)));
+    values = Rf_eval(collect, caller);
+    UNPROTECT(1);
+  }
+
+  PROTECT(values);
+  SEXP result = PROTECT(py_call_as_r_impl(CADR(args), values, caller));
+
+  // .External2 preserves visibility. Evaluate invisible() or a visible NULL
+  // to reset it after callbacks, without evaluating the result itself.
+  Rf_eval(result == R_NilValue ? invisible : R_NilValue, R_BaseEnv);
+  UNPROTECT(4);
+  return result;
 }
 
 // [[Rcpp::export]]

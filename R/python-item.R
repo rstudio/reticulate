@@ -72,7 +72,9 @@
 #' @export
 `[.python.builtin.object` <- function(x, ...) {
   caller <- parent.frame()
-  key <- as_item_key(dots_to__getitem__key(..., .envir = caller))
+  key <- dots_to__getitem__key(..., .envir = caller)
+  if (is.numeric(key))
+    key <- as_numeric_item_key(key)
   py_get_attr_or_item(x, key, FALSE, caller)
 }
 
@@ -159,9 +161,9 @@ parse1 <- function (text)  parse(text = text, keep.source = FALSE)[[1L]]
 
 # Convert whole numbers to Python integers. Leave other doubles alone because
 # as.integer() truncates fractions and returns NA for values out of range.
-as_item_key <- function(key) {
+as_numeric_item_key <- function(key) {
   if (!is.double(key) || is.object(key))
-    return(if (is.numeric(key)) as.integer(key) else key)
+    return(as.integer(key))
 
   if (!all(is.finite(key)) || !all(key == trunc(key)))
     return(key)

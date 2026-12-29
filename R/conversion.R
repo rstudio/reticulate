@@ -342,21 +342,8 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
 
   pd <- import("pandas", convert = FALSE)
 
-  # pandas needs 1-D columns, but R allows one-column matrices, e.g. from scale().
-  # Also drop the class added by I() so that missing values use nullable dtypes.
-  columns <- unclass(x)
-  for (i in seq_along(columns)) {
-    column <- columns[[i]]
-    if ((!is.object(column) || identical(oldClass(column), "AsIs")) &&
-        is.atomic(column) && is.matrix(column) && ncol(column) == 1L) {
-      dim(column) <- NULL
-      oldClass(column) <- NULL
-      columns[[i]] <- column
-    }
-  }
-
   # manually convert each column to associated Python vector type
-  columns <- r_convert_dataframe(columns, convert = convert)
+  columns <- r_convert_dataframe(x, convert = convert)
 
   datetimes <- attr(columns, "object_datetimes")
   if (length(datetimes))

@@ -5,6 +5,7 @@ test_that("one-column matrices in data frames convert like vectors", {
   df$x <- scale(cbind(score = c(1, 2, 3)))
   before <- unserialize(serialize(df, NULL))
   expect_identical(py_to_r(r_to_py(df))$x, c(-1, 0, 1))
+  expect_identical(dim(r_to_py(df$x)), c(3L, 1L))
   # The dimensions, dimnames and scaling attributes stay on the R column.
   expect_identical(df, before)
 
@@ -14,6 +15,10 @@ test_that("one-column matrices in data frames convert like vectors", {
   empty <- data.frame(id = integer())
   empty$x <- matrix(numeric(), ncol = 1L)
   expect_identical(py_to_r(r_to_py(empty))$x, numeric())
+
+  bytes <- as.raw(c(0, 255))
+  actual <- r_to_py(data.frame(x = I(matrix(bytes))))
+  expect_true(py_to_r(actual$equals(r_to_py(data.frame(x = bytes)))))
 
   # Nullable strings need pandas 1.5.
   pandas_version <- numeric_version(import("pandas")$`__version__`)
@@ -60,5 +65,7 @@ test_that("other two-dimensional data frame columns are not flattened", {
   })
   df <- data.frame(id = 1L)
   df$x <- structure(matrix(1), class = "reticulate_test_matrix")
+  expect_identical(py_to_r(r_to_py(df))$x, "1x1")
+  df$x <- I(df$x)
   expect_identical(py_to_r(r_to_py(df))$x, "1x1")
 })

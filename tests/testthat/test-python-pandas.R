@@ -122,7 +122,10 @@ test_that("data.frame construction preserves column order and shape", {
 
   frames <- list(
     data.frame(z = 1L),
-    data.frame(z = 1:3, a = c("c", "b", "a"), row.names = c("x", "y", "z"))
+    data.frame(z = 1:3, a = c("c", "b", "a"), row.names = c("x", "y", "z")),
+    data.frame(z = 1:3, a = 4:6, z = 7:9, check.names = FALSE),
+    data.frame(a = 1:2, a = c("x", "y"), row.names = c("r1", "r2"), check.names = FALSE, stringsAsFactors = FALSE),
+    stats::setNames(data.frame(1:2, factor(c("x", "y"))), c("", ""))
   )
 
   for (before in frames) {
@@ -131,10 +134,11 @@ test_that("data.frame construction preserves column order and shape", {
     expect_identical(after, before)
   }
 
-  before <- data.frame(z = 1:3, a = 4:6, z = 7:9, check.names = FALSE)
-  after <- py_to_r(r_to_py(before))
-  expect_identical(names(after), names(before))
-  expect_identical(dim(after), dim(before))
+  na_dup <- stats::setNames(data.frame(1:2, c("x", "y"), stringsAsFactors = FALSE), c("NA", NA_character_))
+  after <- py_to_r(r_to_py(na_dup))
+  expect_identical(list(after[[1L]], after[[2L]]), list(1:2, c("x", "y")))
+  empty <- data.frame(a = integer(), a = character(), check.names = FALSE, stringsAsFactors = FALSE)
+  expect_identical(vapply(py_to_r(r_to_py(empty)), typeof, ""), c(a = "integer", a = "character"))
 })
 
 test_that("one-row data frames preserve both scalar and list inputs", {

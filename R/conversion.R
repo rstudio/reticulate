@@ -342,6 +342,12 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
 
   pd <- import("pandas", convert = FALSE)
 
+  col_names <- names(x)
+  has_dup <- anyDuplicated(col_names) > 0L ||
+    (anyNA(col_names) && "NA" %in% col_names)
+  if (has_dup)
+    attr(x, "names") <- as.character(seq_along(x))
+
   # manually convert each column to associated Python vector type
   columns <- r_convert_dataframe(x, convert = convert)
 
@@ -351,6 +357,8 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
 
   # preserve column order without reindexing and copying the completed frame
   pdf <- pd$DataFrame(columns, columns = as.list(names(x)))
+  if (has_dup)
+    pdf$columns <- as.list(col_names)
 
   # copy over row names if they exist
   rni <- .row_names_info(x, type = 0L)
@@ -381,9 +389,7 @@ align_object_datetimes <- function(pd, columns, names, positions) {
   index <- if (any(series))
     pd$DataFrame(columns, columns = as.list(names[series]), copy = FALSE)$index
 
-  # The dict holds only the last column with each name.
-  replaced <- duplicated(names, fromLast = TRUE)
-  for (i in positions[!replaced[positions]]) {
+  for (i in positions) {
     value <- pd$Series(values[[i]], index = index, dtype = "object")
     py_set_item(columns, names[i], value)
   }

@@ -195,6 +195,13 @@
   ([@greglum](https://github.com/greglum),
   [\#1987](https://github.com/rstudio/reticulate/issues/1987)).
 
+- [`PyClass()`](https://rstudio.github.io/reticulate/dev/reference/PyClass.md)
+  now accepts methods named `convert`. It also no longer loses methods
+  named `bases`, `builtins`, a number such as `1`, or the same as a
+  Python object in the global environment
+  ([@greglum](https://github.com/greglum),
+  [\#1999](https://github.com/rstudio/reticulate/issues/1999)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reports an error when converting NumPy strings with embedded NULs
   to R character arrays. Previously, it truncated them at the first NUL.

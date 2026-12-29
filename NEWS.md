@@ -93,7 +93,8 @@
   as integer row names. Previously, label 100000 became "1e+05" (@greglum, #2001).
 
 - `py_to_r()` now converts lists and pandas columns of Python `datetime.date`
-  objects much faster, including `Date` columns that came from R (@greglum).
+  objects much faster, including `Date` columns that came from R
+  (@greglum, #2012).
 
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up

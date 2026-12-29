@@ -11,6 +11,11 @@
   These methods also find `py_to_r()` methods defined in the caller's
   environment.
 
+- The default `[` and `[[` methods for Python objects no longer truncate
+  fractional numeric keys. For example, `series$loc[0.5]` now looks up `0.5`
+  instead of `0`. Whole numbers are still passed as Python integers, and `[[`
+  now also accepts whole-number scalars outside R's integer range (@greglum, #1989).
+
 - For Python objects with `__getitem__`, the default `[[` and `[` methods now
   try item lookup first for string keys. They read the corresponding
   attribute only if item lookup fails, evaluating a fallback property once
@@ -27,6 +32,10 @@
 - `r_to_py()` can reuse Python strings for repeated values in character
   vectors, arrays and data frame columns, reducing conversion time and
   memory use.
+
+- `r_to_py()` now converts data frames with one-column matrix columns, such as
+  those created by `df$z <- scale(df$x)`. Previously, pandas rejected them
+  (@greglum, #1985).
 
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
@@ -59,6 +68,12 @@
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
 
+- In `repl_python()`, system command output can now be assigned to names
+  longer than one character, attributes, and tuple targets, as in
+  `files = !ls` and `first, *rest = !ls`. A bare `!!ls` captures output again.
+  `%cd` now accepts quoted paths and history searches such as `%cd -regex`
+  (@greglum, #1993).
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 
@@ -81,6 +96,10 @@
   Quarto and respects R Markdown's `df_print` setting. To keep plain text
   output, set `options(reticulate.engine.render_df = FALSE)` in an R setup
   chunk (@dfalbel, #783, #1474).
+
+- In R 4.3 or later, `inherits(x, <python-type-object>)` now works with builtin
+  Python classes such as `dict` and `IndexError`. Previously, it returned
+  `FALSE` even when `x` was an instance of the class (@greglum, #1992).
 
 - `py_to_r()` now converts Python lists and NumPy object arrays of dates to
   `Date` vectors and datetimes with a common time zone to `POSIXct` vectors.
@@ -122,6 +141,11 @@
 
 - `py_to_r()` no longer crashes when converting NumPy `bytes_` scalars on
   their own or in lists and object arrays.
+
+- `py_to_r()` now returns elements of structured NumPy arrays and other NumPy
+  `void` scalars as Python objects instead of raising an error. This lets you
+  access their fields from R and use `iterate()` on structured arrays
+  (@greglum, #1991).
 
 - `py_to_r()` now reads NumPy `bytes_` scalars and byte string arrays as UTF-8
   in every locale. Invalid UTF-8 raises an error. Use `convert = FALSE` to

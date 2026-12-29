@@ -3,6 +3,7 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from io import StringIO
+from itertools import chain
 
 
 def _setStream(handler, stream):
@@ -26,26 +27,14 @@ def _override_logger_streams(
 
     overridden_streams = []
 
-    # capture root handlers
-    root = getattr(logging, "root", None)
-    if root is not None:
-        handlers = getattr(root, "handlers", [])
-        for handler in handlers:
-
-            stream = getattr(handler, "stream", None)
-            if stream is None:
+    loggers = logging.Logger.manager.loggerDict.values()
+    for logger in chain((logging.root,), loggers):
+        for handler in getattr(logger, "handlers", ()):
+            # Some handlers (including dill's) follow sys.stderr through a
+            # read-only property. They already see the current capture.
+            prop = getattr(type(handler), "stream", None)
+            if isinstance(prop, property) and prop.fset is None:
                 continue
-            if capture_stdout and stream is old_stdout:
-                _setStream(handler, new_stdout)
-                overridden_streams.append((handler, stream))
-            elif capture_stderr and stream is old_stderr:
-                _setStream(handler, new_stderr)
-                overridden_streams.append((handler, stream))
-    # capture loggers registered with the default manager
-    loggers = getattr(logging.Logger.manager, "loggerDict", {})
-    for logger in loggers.values():
-        handlers = getattr(logger, "handlers", [])
-        for handler in handlers:
             stream = getattr(handler, "stream", None)
             if stream is None:
                 continue

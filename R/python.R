@@ -1403,12 +1403,9 @@ py_inject_r <- function() {
   if (py_has_attr(main, "r"))
     return(FALSE)
 
-  # define our 'R' class
-  py_run_string("class R(object): pass")
-
-  # extract it from the main module
-  main <- import_main(convert = FALSE)
-  R <- main$R
+  # Keep the proxy in an importable module, separate from user names.
+  module <- import("rpytools.call", convert = FALSE)
+  R <- module$R
 
   # define the getters, setters we'll attach to the Python class
   getter <- function(self, code) {
@@ -1429,11 +1426,7 @@ py_inject_r <- function() {
   py_set_attr(R, "__getitem__", getter)
   py_set_attr(R, "__setitem__", setter)
 
-  # now define the R object
-  py_run_string("r = R()")
-
-  # remove the 'R' class object
-  py_del_attr(main, "R")
+  py_set_attr(main, "r", module$r)
 
   # indicate success
   TRUE

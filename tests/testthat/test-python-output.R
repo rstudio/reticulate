@@ -179,6 +179,20 @@ local_output_logger <- function(name, envir = parent.frame()) {
        stdout_handler = stdout_handler, stderr_handler = stderr_handler)
 }
 
+test_that("a logger that follows stderr stays on stderr during a stdout capture", {
+  log <- local_output_logger("reticulate.test.stderr")
+  log$logger$handlers <- list(import("logging")$lastResort)
+
+  outer <- py_capture_output({
+    inner <- py_capture_output(type = "stdout", {
+      log$logger$warning("diagnostic")
+      py_run_string("print('result')")
+    })
+  })
+  expect_identical(inner, "result\n")
+  expect_identical(outer, "diagnostic\n")
+})
+
 for (logger_name in c("", "reticulate.test.output")) {
   logger_label <- if (nzchar(logger_name)) "named" else "root"
 

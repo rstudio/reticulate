@@ -10,3 +10,4 @@ psutil
 kaleido
 wrapt
 altair
+dill>=0.3.6

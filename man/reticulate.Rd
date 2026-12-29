@@ -39,6 +39,8 @@ Other contributors:
   \item Bryan Lewis \email{blewis@illposed.net} [contributor, copyright holder]
   \item Sigrid Keydana \email{sigrid@posit.co} [contributor]
   \item Ryan Hafen \email{rhafen@gmail.com} [contributor, copyright holder]
+  \item Timothy Mastny [contributor]
+  \item Leonardo Gama [contributor]
   \item Marcus Geelnard (TinyThread library, http://tinythreadpp.bitsnbites.eu/) [contributor, copyright holder]
 }
 

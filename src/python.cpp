@@ -63,6 +63,7 @@ SEXP py_call_body;
 SEXP r_func_list2;
 SEXP r_func_r_to_py;
 SEXP r_func_py_to_r;
+SEXP r_func_py_to_r_datetime_date;
 SEXP r_func_convert_callback_arg;
 SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
@@ -113,6 +114,8 @@ void reticulate_init(DllInfo *dll) {
   r_func_list2 = Rf_findFun(Rf_install("list2"), ns_reticulate);
   r_func_r_to_py = reticulate_get_ns_var("r_to_py");
   r_func_py_to_r = reticulate_get_ns_var("py_to_r");
+  r_func_py_to_r_datetime_date = reticulate_get_ns_var("py_to_r.datetime.date");
+  R_PreserveObject(r_func_py_to_r_datetime_date);
   r_func_convert_callback_arg = reticulate_get_ns_var("convert_callback_arg");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
   r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
@@ -1701,14 +1704,96 @@ PyObject* datetime_zone_key(PyObject* item) {
   return tz.detach();
 }
 
+// Return a new reference to datetime.date without importing datetime.
+static PyObject* get_datetime_date_type() {
+  static PyObject* datetime_name = as_python_str("datetime");
+  static PyObject* date_name = as_python_str("date");
+  PyObject* datetime = PyDict_GetItem(PyImport_GetModuleDict(), datetime_name);
+  // Python uses None in sys.modules to block an import.
+  if (datetime == NULL || !PyModule_Check(datetime))
+    return NULL;
+  PyObject* date_type = PyDict_GetItem(PyModule_GetDict(datetime), date_name);
+  if (date_type == NULL || !PyType_Check(date_type))
+    return NULL;
+  Py_IncRef(date_type);
+  return date_type;
+}
+
+static SEXP get_binding_or_null(SEXP env, SEXP sym) {
+  SEXP value = reticulate_get_var_or_null(env, sym);
+#if !defined(R_VERSION) || R_VERSION < R_Version(4, 5, 0)
+  if (value != NULL && TYPEOF(value) == PROMSXP)
+    value = Rcpp::internal::Rcpp_eval_impl(value, env);
+#endif
+  return value;
+}
+
+static bool has_default_date_method() {
+  static SEXP sym_method = Rf_install("py_to_r.datetime.date");
+  static SEXP sym_wrapper = Rf_install("py_to_r_wrapper.datetime.date");
+  static SEXP sym_wrapper_obj = Rf_install("py_to_r_wrapper.python.builtin.object");
+  static SEXP sym_table = Rf_install(".__S3MethodsTable__.");
+  if (get_binding_or_null(ns_reticulate, sym_method) != r_func_py_to_r_datetime_date ||
+      reticulate_get_var_or_null(ns_reticulate, sym_wrapper) != NULL ||
+      reticulate_get_var_or_null(ns_reticulate, sym_wrapper_obj) != NULL)
+    return false;
+  SEXP table = reticulate_get_var_or_null(ns_reticulate, sym_table);
+  return table != NULL &&
+    get_binding_or_null(table, sym_method) == r_func_py_to_r_datetime_date &&
+    reticulate_get_var_or_null(table, sym_wrapper) == NULL &&
+    reticulate_get_var_or_null(table, sym_wrapper_obj) == NULL;
+}
+
+static bool can_convert_native_date(PyObject* date_type, PyObjectPtr& toordinal) {
+  if (!has_default_date_method())
+    return false;
+  // Guard against a monkey-patched datetime.date replacement.
+  PyObjectPtr module(get_optional_attr(date_type, "__module__"));
+  PyObjectPtr name(get_optional_attr(date_type, "__name__"));
+  if (module.is_null() || name.is_null() ||
+      !PyUnicode_Check(module) || !PyUnicode_Check(name) ||
+      as_std_string(module) != "datetime" || as_std_string(name) != "date")
+    return false;
+  toordinal.assign(get_optional_attr(date_type, "toordinal"));
+  return !toordinal.is_null() && PyCallable_Check(toordinal);
+}
+
+// Convert an exact datetime.date to R's Date storage (days since 1970-01-01).
+static double py_date_as_days(PyObject* item, PyObject* toordinal) {
+  PyObjectPtr ordinal(PyObject_CallFunctionObjArgs(toordinal, item, NULL));
+  if (ordinal.is_null())
+    throw PythonException(py_fetch_error());
+  long days = PyLong_AsLong(ordinal);
+  if (days == -1 && PyErr_Occurred())
+    throw PythonException(py_fetch_error());
+  // Python's datetime.date(1970, 1, 1).toordinal() is 719163.
+  return static_cast<double>(days - 719163L);
+}
+
 // Use the scalar conversions so that dates and datetimes keep their usual
 // class and time zone. Missing values alone don't determine either.
 struct TemporalScalars {
   SEXP klass = R_NilValue;
   SEXP tz = R_NilValue;
+  bool native_date = false;
   PyObjectPtr zone_key;
   PyObjectPtr na;
   PyObjectPtr nat;
+
+  bool accepts_native_date(SEXP date_class) {
+    if (native_date)
+      return true;
+    if (klass == R_NilValue) {
+      klass = date_class;
+      native_date = true;
+      return true;
+    }
+    if (tz == R_NilValue && R_compute_identical(klass, date_class, 0)) {
+      native_date = true;
+      return true;
+    }
+    return false;
+  }
 
   bool accepts(PyObject* item, SEXP input, SEXP value) {
     // Only look up a pandas singleton when dispatch actually returned NA.
@@ -1778,6 +1863,10 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
 
   TemporalScalars scalars;
   bool simplify = true;
+  PyObjectPtr date_type(len > 0 ? get_datetime_date_type() : NULL);
+  PyObjectPtr toordinal;
+  int use_native_date = -1; // -1 unchecked, 0 fallback, 1 enabled
+
   for (R_xlen_t i = 0; i < len; ++i) {
     PyObject* item = get(i); // borrowed
     if (item == NULL)
@@ -1785,6 +1874,21 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     // A custom conversion can remove the item from the source list.
     Py_IncRef(item);
     PyObjectPtr protect(item);
+
+    if (!date_type.is_null() && (PyObject*)Py_TYPE(item) == date_type.get()) {
+      if (use_native_date < 0)
+        use_native_date = can_convert_native_date(date_type, toordinal) ? 1 : 0;
+      if (use_native_date) {
+        double days = py_date_as_days(item, toordinal);
+        Shield<SEXP> value(Rf_ScalarReal(days));
+        Shield<SEXP> cls(Rf_mkString("Date"));
+        Rf_setAttrib(value, R_ClassSymbol, cls);
+        SET_VECTOR_ELT(values, i, value);
+        if (simplify)
+          simplify = scalars.accepts_native_date(cls);
+        continue;
+      }
+    }
 
     SEXP input = py_to_r_cpp(item, true);
     if (!Rf_isObject(input)) {
@@ -1801,6 +1905,8 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     }
 
     Shield<SEXP> shield(input);
+    if (is_py_object(input))
+      use_native_date = -1; // A custom S3 method could override py_to_r.datetime.date.
     SEXP value = py_to_r_dispatch(input);
     SET_VECTOR_ELT(values, i, value);
     if (simplify)

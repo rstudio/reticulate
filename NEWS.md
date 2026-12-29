@@ -60,6 +60,11 @@
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.
 
+- `py_to_r()` now converts exact Python `datetime.date` elements in lists,
+  NumPy object arrays, and pandas columns directly in C++ when the default
+  `py_to_r.datetime.date` method is active, speeding up conversion of large
+  date vectors and `Date` data frame round-trips (@greglum).
+
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
   short calls and lets Python release large results without waiting for R's

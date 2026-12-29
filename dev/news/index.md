@@ -2,6 +2,13 @@
 
 ## reticulate (development version)
 
+- Passing R lists to Python and constructing Python tuples and
+  dictionaries with
+  [`tuple()`](https://rstudio.github.io/reticulate/dev/reference/tuple.md)
+  and
+  [`py_dict()`](https://rstudio.github.io/reticulate/dev/reference/dict.md)
+  now take less time and allocate fewer R objects.
+
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character ([@greglum](https://github.com/greglum),
   [\#1994](https://github.com/rstudio/reticulate/issues/1994)).

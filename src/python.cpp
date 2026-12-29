@@ -2553,11 +2553,7 @@ PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
 
 }
 
-PyObject* r_to_py_cpp(RObject x, bool convert, SEXP dim);
-
-PyObject* r_to_py_cpp(const RObject& x, bool convert) {
-  return r_to_py_cpp(x, convert, Rf_getAttrib(x, R_DimSymbol));
-}
+PyObject* r_to_py_cpp(const RObject& x, bool convert);
 
 // returns a new reference
 PyObject* r_to_py(RObject x, bool convert) {
@@ -2613,37 +2609,9 @@ static PyObject* r_integer_to_py(SEXP x) {
   });
 }
 
-// convert an R object to a python object (the returned object
-// will have an active reference count on it)
-// The convert flag applies to R functions wrapped in Python functions.
-PyObject* r_to_py_cpp(RObject x, bool convert, SEXP dim) {
-  GILScope _gil;
-
-  int type = x.sexp_type();
-  SEXP sexp = x.get__();
-
-  // NULL becomes python None
-  // (Py_IncRef since PyTuple_SetItem will steal the passed reference)
-  if (x.isNULL()) {
-    Py_IncRef(Py_None);
-    return Py_None;
-  }
-
-  // pass python objects straight through (Py_IncRef since returning this
-  // creates a new reference from the caller)
-  // This will also initialize python if sexp is an R module proxy
-  if (is_py_object(sexp)) {
-    PyObject* pyobj = PyObjectRef(sexp).get();
-    Py_IncRef(pyobj);
-    return pyobj;
-    // should we update convert to the new value?
-  }
-
-  // convert arrays and matrixes to numpy (throw error if numpy not available)
-  if (dim != R_NilValue && requireNumPy())
-    return r_to_py_numpy(x, dim);
-
-  // Atomic vectors of length 1 become scalars; other lengths become lists.
+// Convert the elements of an atomic vector without consulting its dimensions.
+static PyObject* r_atomic_vector_to_py(SEXP sexp) {
+  int type = TYPEOF(sexp);
   if (type == INTSXP)
     return r_integer_to_py(sexp);
 
@@ -2683,19 +2651,37 @@ PyObject* r_to_py_cpp(RObject x, bool convert, SEXP dim) {
     return list.detach();
   }
 
-  // bytes
-  if (type == RAWSXP) {
+  // Raw vectors always become bytearrays, regardless of length.
+  R_xlen_t n = XLENGTH(sexp);
+  const char* data = n ? reinterpret_cast<const char*>(RAW(sexp)) : nullptr;
+  return PyByteArray_FromStringAndSize(data, n);
+}
 
-    Rcpp::RawVector raw(sexp);
-    if (raw.size() == 0)
-      return PyByteArray_FromStringAndSize(NULL, 0);
+// Return a new reference. The convert flag applies to R functions wrapped in Python.
+PyObject* r_to_py_cpp(const RObject& x, bool convert) {
+  GILScope _gil;
+  SEXP sexp = x.get__();
 
-    return PyByteArray_FromStringAndSize(
-      (const char*) RAW(raw),
-      raw.size());
-
+  if (x.isNULL()) {
+    Py_IncRef(Py_None);
+    return Py_None;
   }
 
+  // Pass Python objects through, resolving module proxies if necessary.
+  if (is_py_object(sexp)) {
+    PyObject* pyobj = PyObjectRef(sexp).get();
+    Py_IncRef(pyobj);
+    return pyobj;
+  }
+
+  SEXP dim = Rf_getAttrib(sexp, R_DimSymbol);
+  if (dim != R_NilValue && requireNumPy())
+    return r_to_py_numpy(sexp, dim);
+
+  if (Rf_isVectorAtomic(sexp))
+    return r_atomic_vector_to_py(sexp);
+
+  int type = TYPEOF(sexp);
   // list
   if (type == VECSXP) {
 
@@ -5144,20 +5130,13 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
     }
 
     if (!is_convertible_to_numpy(column)) {
-      // Not an atomic type supported by numpy, thus we use the default
-      // cast engine and continue to the next column.
-      PyObjectPtr value(r_to_py_cpp(column, convert, dim));
+      // Raw columns and columns converted without NumPy use the vector
+      // conversion directly so a one-column matrix stays one-dimensional.
+      PyObjectPtr value(dim == R_NilValue && Rf_isVectorAtomic(column)
+                        ? r_atomic_vector_to_py(column)
+                        : r_to_py_cpp(column, convert));
       status = PyDict_SetItem(dict, name, value);
-
-      if (status != 0)
-        throw PythonException(py_fetch_error());
-
-      continue;
-    }
-
-    // We are sure it's an atomic vector:
-    // Atomic values STRSXP, INTSXP, REALSXP and CPLSXP
-    if (!nullable_dtypes || TYPEOF(column) == CPLXSXP) {
+    } else if (!nullable_dtypes || TYPEOF(column) == CPLXSXP) {
       PyObjectPtr value(r_to_py_numpy(column, dim));
       status = PyDict_SetItem(dict, name, value);
     } else {

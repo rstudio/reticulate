@@ -58,7 +58,8 @@ test_that("%cd handles quoted paths, spaces, and history regexes", {
   td <- tempfile("repl-cd-")
   dir.create(td)
   withr::defer(unlink(td, recursive = TRUE))
-  withr::defer(setwd(owd))
+  # Restore the REPL's directory history before removing the fixture.
+  withr::defer(repl_python(input = paste("%cd", owd)))
 
   d_space <- file.path(td, "my dir")
   d_apos <- file.path(td, "O'Brien")

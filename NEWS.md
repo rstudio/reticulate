@@ -63,7 +63,7 @@
   longer than one character, attributes, and tuple targets, as in
   `files = !ls` and `first, *rest = !ls`. A bare `!!ls` captures output again.
   `%cd` now accepts quoted paths and history searches such as `%cd -regex`
-  (@greglum).
+  (@greglum, #1993).
 
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.

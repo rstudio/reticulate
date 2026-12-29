@@ -4817,6 +4817,49 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     if (storage.is_null() || as_std_string(storage) == "python")
       return pandas_python_strings(series);
 
+  } else if (name == "string[pyarrow]" || name == "large_string[pyarrow]") {
+    return py_convert_arrow_strings(PyObjectRef(get_attr(series, "array"), true));
+
+  } else if ((kind == "i" || kind == "u" || kind == "f" || kind == "b") &&
+             py_has_attr(dtype, "pyarrow_dtype")) {
+    // Use the converter for the matching nullable pandas dtype.
+    PyObjectPtr extension(get_attr(series, "array"));
+    PyObjectPtr arrow(PyObject_CallMethod(extension, "__arrow_array__", NULL));
+    if (arrow.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+    if (nulls.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr missing(PyObject_CallMethod(nulls, "to_numpy", NULL));
+    if (missing.is_null())
+      throw PythonException(py_fetch_error());
+
+    std::string target;
+    PyObjectPtr values;
+    if (kind == "f") {
+      // Nulls become NaN here, and `missing` keeps them distinct from real NaNs.
+      PyObjectPtr array(PyObject_CallMethod(arrow, "to_numpy", NULL));
+      if (array.is_null())
+        throw PythonException(py_fetch_error());
+      values.assign(PyObject_CallMethod(array, "astype", "s", "float64"));
+      target = "Float64";
+    } else {
+      // Fill nulls first. Otherwise integers with nulls become doubles.
+      PyObjectPtr zero(PyLong_FromLong(0));
+      PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O",
+                                             kind == "b" ? Py_False : zero.get()));
+      if (filled.is_null())
+        throw PythonException(py_fetch_error());
+      values.assign(PyObject_CallMethod(filled, "to_numpy", NULL));
+      // For example, "uint8[pyarrow]" matches "UInt8".
+      std::string type = name.substr(0, name.find('['));
+      target = kind == "b" ? "boolean" :
+               kind == "u" ? "UI" + type.substr(2) : "I" + type.substr(1);
+    }
+    if (values.is_null())
+      throw PythonException(py_fetch_error());
+    return nullable_dtypes.at(target)(values, missing);
+
   } else {
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));
     if (pandas.is_null())

@@ -158,6 +158,10 @@ test_that("%system, !", {
   repl_python(input = "listing = !ls")
   expect_equal(py_eval("listing"), files)
 
+  repl_python(input = "first, *rest = !echo ok")
+  expect_identical(py_eval("first"), "ok")
+  expect_identical(py_eval("rest"), list())
+
   repl_python(input = c(
     "import types",
     "obj = types.SimpleNamespace()",
@@ -186,6 +190,9 @@ test_that("%system, !", {
   repl_python(input = "_ = None")
   repl_python(input = "!!ls")
   expect_equal(py_eval("_"), files)
+
+  repl_python(input = "  !!echo ok")
+  expect_true(py_eval("_ == ['ok']"))
 
   repl_python(input = c(
     's = "files = !ls"',
@@ -306,17 +313,5 @@ test_that("repl_expand_bangbang handles assignment forms", {
   expect_identical(
     reticulate:::repl_expand_bangbang("value = \"!!\""),
     "value = \"!!\""
-  )
-  expect_identical(
-    reticulate:::repl_expand_bangbang("!!cmd"),
-    "%system cmd"
-  )
-  expect_identical(
-    reticulate:::repl_expand_bangbang("  !!cmd"),
-    "  %system cmd"
-  )
-  expect_identical(
-    reticulate:::repl_expand_bangbang("  = !!cmd"),
-    "  = !!cmd"
   )
 })

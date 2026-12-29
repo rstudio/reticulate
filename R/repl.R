@@ -572,10 +572,12 @@ invoke_magic <- function(command) {
   }
 
   if (cmd %in% c("system", "sx")) {
-    if (is_windows())
-      return(shell(args, intern = TRUE))
+    output <- if (is_windows())
+      shell(args, intern = TRUE)
     else
-      return(as.list(system(args, intern = TRUE)))
+      system(args, intern = TRUE)
+    # A single output line must also be a Python list for tuple unpacking.
+    return(as.list(output))
   }
 
   stop("Magic not implemented: ", command)

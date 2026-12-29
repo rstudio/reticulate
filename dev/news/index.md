@@ -294,6 +294,13 @@
   ([@greglum](https://github.com/greglum),
   [\#1867](https://github.com/rstudio/reticulate/issues/1867)).
 
+- [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
+  now matches package names per PEP 503 when checking already-declared
+  requirements after Python has initialized and when warning about
+  missing packages in a selected virtual environment
+  ([@greglum](https://github.com/greglum),
+  [\#1997](https://github.com/rstudio/reticulate/issues/1997)).
+
 ## reticulate 1.48.0
 
 CRAN release: 2026-12-14

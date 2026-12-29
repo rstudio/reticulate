@@ -388,7 +388,8 @@ py_requirement_name <- function(requirement, keep_spec = FALSE) {
   matched <- substring(requirement, 1L, pmax(match_length, 0L))
   # Check what follows any extras. A directory can also contain brackets.
   suffix <- sub("^[[:space:]]*(\\[[^]]*\\][[:space:]]*)?", "", remainder)
-  archive <- grepl("\\.(whl|zip|tar|tgz|tar\\.gz)$", matched)
+  # Keep bare archive names literal, including formats recognized by older uv.
+  archive <- grepl("\\.(whl|zip|t[bglx]z|tar(\\.(gz|bz2|xz|lz|lzma))?)$", matched)
   named <- named & (grepl("^[@(<>=!~]", suffix) |
                     (!archive & grepl("^($|;)", suffix)))
 

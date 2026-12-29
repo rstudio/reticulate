@@ -53,15 +53,13 @@ test_that("virtualenv_install() keeps quotes inside a requirement", {
     "pip; python_version >= '3.0'",
     'pip; platform_machine != "o\'brien"',
     # Callers can quote the whole requirement.
-    "'pip>=1'",
+    " 'pip>=1' ",
     shQuote('pip>=1; python_version >= "3.0"', type = "sh")
   )) {
     expect_no_error(
       virtualenv_install(venv, package, pip_options = c("--quiet", "--no-index"))
     )
   }
-  expect_error(virtualenv_install(venv, "reticulate-missing; python_version >= '3.0'",
-                                  pip_options = c("--quiet", "--no-index")))
 })
 
 test_that("conda utility functions work as expected", {

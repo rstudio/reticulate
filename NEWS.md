@@ -29,8 +29,8 @@
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 
-- `py_install()`, `virtualenv_install()`, and `conda_install(pip = TRUE)` no
-  longer remove quotes inside a requirement. Environment markers such as
+- `virtualenv_install()`, `conda_install(pip = TRUE)`, and `py_install()` with
+  pip no longer remove quotes inside a requirement. Environment markers such as
   `numpy; python_version < "3.13"` and paths with an apostrophe now work
   (@greglum).
 

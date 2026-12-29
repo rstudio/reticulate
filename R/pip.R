@@ -42,7 +42,7 @@ pip_install <- function(python,
     # quote in case of version constraints like 'Pillow<8.3'
     # but don't double quote if already quoted. Keep quotes inside the
     # requirement, as in 'numpy; python_version < "3.13"'.
-    packages <- sub("^(['\"])(.*)\\1$", "\\2", packages)
+    packages <- sub("^\\s*(['\"])(.*)\\1\\s*$", "\\2", packages)
     packages <- maybe_shQuote(packages)
     args <- c(args, packages)
   }

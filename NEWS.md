@@ -156,7 +156,7 @@
 
 - `py_require()` now matches package names per PEP 503 when checking
   already-declared requirements after Python has initialized and when warning
-  about missing packages in a selected virtual environment (@greglum).
+  about missing packages in a selected virtual environment (@greglum, #1997).
 
 # reticulate 1.48.0
 

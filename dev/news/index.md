@@ -44,6 +44,12 @@
   use.
 
 - [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts data frames with one-column matrix columns, such as those
+  created by `df$z <- scale(df$x)`. Previously, pandas rejected them
+  ([@greglum](https://github.com/greglum),
+  [\#1985](https://github.com/rstudio/reticulate/issues/1985)).
+
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reports Python’s `UnicodeDecodeError` for invalid strings marked
   as UTF-8. Previously, a single invalid string could crash R.
 

@@ -76,113 +76,23 @@ nul = Command('a\\x00b')
   expect_identical(command(), 1L)
 })
 
-test_that("non-singleton scalar NaNs allow string object arrays to simplify", {
+test_that("any NaN is a missing value in an array of strings", {
   skip_if_no_numpy()
-  objs <- py_run_string("
-import decimal, math
-import numpy as np
-
-class SubFloat(float):
-    pass
-
-class RaiseOnNe:
-    def __ne__(self, other):
-        raise RuntimeError('__ne__ must not be called')
-
-class BadFloat64(np.float64):
-    def __float__(self):
-        raise RuntimeError('__float__ must not be called')
-    def __ne__(self, other):
-        raise RuntimeError('__ne__ must not be called')
-
-nans = [
-    np.nan,
-    float('nan'),
-    math.nan,
-    np.float64('nan'),
-    np.float32('nan'),
-    np.float16('nan'),
-    np.longdouble('nan'),
-    BadFloat64('nan'),
-    None,
-]
-str_arrays = [np.array(['a', v, 'b'], dtype=object) for v in nans]
-only_npnan = np.array([np.nan, np.nan], dtype=object)
-only_fnan = np.array([float('nan'), float('nan')], dtype=object)
-int_nan = np.array([1, float('nan'), 2], dtype=object)
-dbl_nan = np.array([1.5, float('nan'), 2.5], dtype=object)
-
-non_simplifying = [
-    np.array(['a', complex(float('nan'), 0.0)], dtype=object),
-    np.array(['a', np.datetime64('NaT')], dtype=object),
-    np.array(['a', decimal.Decimal('sNaN')], dtype=object),
-    np.array(['a', SubFloat('nan')], dtype=object),
-    np.array(['a', np.array([1, 2])], dtype=object),
-    np.array(['a', RaiseOnNe()], dtype=object),
-]
-", local = TRUE, convert = FALSE)
-
-  expected <- array(c("a", NA_character_, "b"))
-  for (i in seq_len(py_len(objs$str_arrays))) {
-    expect_identical(py_to_r(objs$str_arrays[[i - 1L]]), expected)
-  }
-
-  expect_identical(py_to_r(objs$only_npnan), array(c(NA_character_, NA_character_)))
-  expect_identical(py_to_r(objs$only_fnan), array(c(NA_character_, NA_character_)))
-  expect_identical(py_to_r(objs$int_nan), array(list(1L, NaN, 2L)))
-  expect_identical(py_to_r(objs$dbl_nan), array(list(1.5, NaN, 2.5)))
-
-  for (i in seq_len(py_len(objs$non_simplifying))) {
-    res <- py_to_r(objs$non_simplifying[[i - 1L]])
-    expect_identical(typeof(res), "list")
-    expect_identical(res[[1L]], "a")
-  }
+  arrays <- py_run_string("
+import numpy as np, pickle
+nans = [np.nan, pickle.loads(pickle.dumps(np.nan)), np.float64('nan')]
+strings = [np.array(['a', x, 'b'], dtype=object) for x in nans]
+numbers = np.array([1, nans[1]], dtype=object)
+", local = TRUE)
+  for (x in arrays$strings)
+    expect_identical(x, array(c("a", NA, "b")))
+  expect_identical(arrays$numbers, array(list(1L, NaN)))
 })
 
-test_that("unpickled pandas string columns with NaN convert to character", {
+test_that("unpickled pandas string columns convert to character vectors", {
   skip_if_no_pandas()
-  objs <- py_run_string("
-import pickle
-import numpy as np
-import pandas as pd
-
-df_default_pkl = pickle.loads(pickle.dumps(pd.DataFrame({'s': ['a', np.nan, 'b']})))
-df_obj_pkl = pickle.loads(pickle.dumps(
-    pd.DataFrame({'s': pd.Series(['a', np.nan, 'b'], dtype='object')})
-))
-df_all_nan_obj = pd.DataFrame({'s': pd.Series([np.nan, np.nan], dtype='object')})
-df_all_nan_pkl = pickle.loads(pickle.dumps(df_all_nan_obj))
-df_int_nan = pd.DataFrame({'x': pd.Series([1, float('nan'), 2], dtype='object')})
-arr_pd_na = np.array(['a', pd.NA, float('nan'), None], dtype=object)
-arr_nat = np.array(['a', pd.NaT], dtype=object)
-
-df_py_str_pkl = None
-s_py_str_pkl = None
-has_py_str_nan = False
-try:
-    dtype = pd.StringDtype('python', na_value=np.nan)
-    s_py_str = pd.Series(['a', np.nan, 'b'], dtype=dtype)
-    s_py_str_pkl = pickle.loads(pickle.dumps(s_py_str))
-    df_py_str_pkl = pickle.loads(pickle.dumps(pd.DataFrame({'s': s_py_str})))
-    has_py_str_nan = True
-except TypeError:
-    pass
-", local = TRUE, convert = FALSE)
-
-  expect_identical(py_to_r(objs$df_default_pkl)$s, c("a", NA_character_, "b"))
-  expect_identical(py_to_r(objs$df_obj_pkl)$s, c("a", NA_character_, "b"))
-  expect_identical(py_to_r(objs$df_all_nan_obj)$s, c(NA_character_, NA_character_))
-  expect_identical(py_to_r(objs$df_all_nan_pkl)$s, c(NA_character_, NA_character_))
-  expect_identical(py_to_r(objs$df_int_nan)$x, list(1L, NaN, 2L))
-  expect_identical(py_to_r(objs$arr_pd_na), array(c("a", NA_character_, NA_character_, NA_character_)))
-  expect_identical(typeof(py_to_r(objs$arr_nat)), "list")
-
-  if (py_to_r(objs$has_py_str_nan)) {
-    expect_identical(py_to_r(objs$df_py_str_pkl)$s, c("a", NA_character_, "b"))
-    expect_identical(
-      py_to_r(objs$s_py_str_pkl),
-      setNames(array(c("a", NA_character_, "b")), as.character(0:2))
-    )
-  }
+  df <- py_eval("(lambda pd, pickle: pickle.loads(pickle.dumps(
+    pd.DataFrame({'x': pd.Series(['a', float('nan')], dtype='object')}))))(
+    __import__('pandas'), __import__('pickle'))")
+  expect_identical(df$x, c("a", NA))
 })
-

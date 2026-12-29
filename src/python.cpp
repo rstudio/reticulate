@@ -1490,24 +1490,12 @@ PyObject* pandas_arrays () {
 bool is_pandas_na_like(PyObject* x, PyObject* na) {
   if (PyUnicode_CheckExact(x))
     return false;
-  const static PyObject* np_nan = PyObject_GetAttrString(numpy(), "nan");
-  if (x == na || x == Py_None || x == np_nan)
+  if (x == na || x == Py_None)
     return true;
-  if (PyFloat_Check(x))
-    return ISNAN(PyFloat_AsDouble(x));
-  if (!isPyArrayScalar(x))
-    return false;
-  PyArray_DescrPtr descr(PyArray_DescrFromScalar(x));
-  if (descr.is_null())
-    throw PythonException(py_fetch_error());
-  int type = descr.get()->type_num;
-  if (type != NPY_HALF && type != NPY_FLOAT &&
-      type != NPY_DOUBLE && type != NPY_LONGDOUBLE)
-    return false;
-  double value = 0.0;
-  PyArray_DescrPtr to(PyArray_DescrFromType(NPY_DOUBLE));
-  PyArray_CastScalarToCtype(x, &value, to);
-  return ISNAN(value);
+  // np.nan is not the only NaN object, for example after unpickling.
+  // np.float64 is a subclass of float.
+  return PyObject_TypeCheck(x, (PyTypeObject*)Py_TYPE(Py_Float)) &&
+    ISNAN(PyFloat_AsDouble(x));
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {

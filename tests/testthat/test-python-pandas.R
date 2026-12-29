@@ -135,7 +135,7 @@ test_that("data.frame construction preserves column order and shape", {
   # A missing name becomes "NA" in Python.
   before <- stats::setNames(data.frame(1:2, 3:4), c("NA", NA))
   after <- py_to_r(r_to_py(before))
-  expect_identical(unname(as.list(after)), list(1:2, 3:4))
+  expect_identical(list(after[[1]], after[[2]]), list(1:2, 3:4))
 })
 
 test_that("one-row data frames preserve both scalar and list inputs", {

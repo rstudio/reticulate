@@ -155,8 +155,8 @@ test_that("%system, !", {
   repl_python(input = "x = !ls")
   expect_equal(py_eval("x"), files)
 
-  repl_python(input = "files = !ls")
-  expect_equal(py_eval("files"), files)
+  repl_python(input = "listing = !ls")
+  expect_equal(py_eval("listing"), files)
 
   repl_python(input = c(
     "import types",
@@ -165,13 +165,13 @@ test_that("%system, !", {
   ))
   expect_equal(py_eval("obj.attr"), files)
 
-  repl_python(input = "first_file, *other_files = !ls")
-  expect_equal(py_eval("first_file"), files[1])
-  expect_equal(py_eval("other_files"), files[-1])
+  repl_python(input = "head1, *rest1 = !ls")
+  expect_equal(py_eval("head1"), files[1])
+  expect_equal(py_eval("rest1"), files[-1])
 
-  repl_python(input = "(first_file2, *other_files2) = !ls")
-  expect_equal(py_eval("first_file2"), files[1])
-  expect_equal(py_eval("other_files2"), files[-1])
+  repl_python(input = "(head2, *rest2) = !ls")
+  expect_equal(py_eval("head2"), files[1])
+  expect_equal(py_eval("rest2"), files[-1])
 
   repl_python(input = "cur_dir = %pwd")
   expect_equal(py_eval("cur_dir"), getwd())

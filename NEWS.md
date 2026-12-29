@@ -59,10 +59,10 @@
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
 
-- In `repl_python()`, capturing system command output with `=` and `!` now
-  works for multi-character names, attributes, and unpacking targets (such as
-  `files = !ls`), bare `!!` commands capture output again, and `%cd` now
-  handles quoted paths, paths with apostrophes, and history regex matches
+- In `repl_python()`, system command output can now be assigned to names
+  longer than one character, attributes, and tuple targets, as in
+  `files = !ls` and `first, *rest = !ls`. A bare `!!ls` captures output again.
+  `%cd` now accepts quoted paths and history searches such as `%cd -regex`
   (@greglum).
 
 - Python chunks with no visible output no longer fail with

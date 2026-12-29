@@ -1021,7 +1021,7 @@ conda_run2_windows <-
     }
 
   fi <- tempfile(fileext = ".bat")
-  on.exit(unlink(fi))
+  on.exit(unlink(fi), add = TRUE)
   writeLines(c(
     if (!echo) "@echo off",
     activate_cmd,

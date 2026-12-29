@@ -1,7 +1,7 @@
 context("knitr-cache")
 
-skip_if_no_python_cache <- function(knitr_version = "1.21") {
-  skip_if_not_installed("knitr", knitr_version)
+skip_if_no_python_cache <- function() {
+  skip_if_not_installed("knitr", "1.39")
   skip_if_not(py_module_available("dill"))
   skip_if(package_version(import("dill")$`__version__`) < "0.3.6")
 }
@@ -121,7 +121,7 @@ test_that("objects that cannot round-trip fail when saving the cache", {
 })
 
 test_that("a manual cache load cannot supply another chunk's Python variables", {
-  skip_if_no_python_cache("1.32")
+  skip_if_no_python_cache()
   local_python_cache()
   withr::local_dir(withr::local_tempdir())
   withr::defer(py_run_string("del cached_value"))
@@ -140,7 +140,7 @@ test_that("a manual cache load cannot supply another chunk's Python variables", 
 })
 
 test_that("cached empty chunks and parse errors need no variables to restore", {
-  skip_if_not_installed("knitr", "1.21")
+  skip_if_not_installed("knitr", "1.39")
   local_python_cache()
   withr::local_dir(withr::local_tempdir())
 
@@ -192,18 +192,47 @@ test_that("knitr caches only Python output by default, even with cache.vars", {
   expect_false(py_eval("'items' in globals()"))
 })
 
-test_that("a cache hit does not start Python without an explicit opt-in", {
+test_that("an uncached Python child can inherit a cached parent's options", {
   skip_if_no_python_cache()
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
   writeLines(c(
+    "```{python child, cache=FALSE, include=FALSE}",
+    "items = (x for x in range(2))",
+    "```"
+  ), "child.Rmd")
+
+  knitr::knit(text = c(
+    "```{r parent, cache=TRUE, error=FALSE}",
+    "opts <- knitr::opts_current$get()",
+    "opts$code <- NULL",
+    "knitr::knit_child('child.Rmd', options = opts, quiet = TRUE)",
+    "```"
+  ), quiet = TRUE)
+  withr::defer(py_run_string("del items"))
+  expect_identical(py_eval("next(items)"), 0L)
+})
+
+test_that("only the document that opts in restores Python variables", {
+  skip_if_no_python_cache()
+  withr::local_dir(withr::local_tempdir())
+  setup <- c(
+    "```{r setup, cache=FALSE, include=FALSE}",
+    "knitr::opts_knit$set(reticulate.cache = TRUE)",
+    "```"
+  )
+  chunk <- c(
     "```{python saved, cache=TRUE, include=FALSE}",
     "saved_value = 42",
     "```"
-  ), "saved.Rmd")
-  local_python_cache()
+  )
+  writeLines(c(setup, chunk), "saved.Rmd")
   knitr::knit("saved.Rmd", quiet = TRUE)
   py_run_string("del saved_value")
 
+  writeLines(chunk, "saved.Rmd")
+  knitr::knit("saved.Rmd", quiet = TRUE)
+  expect_false(py_eval("'saved_value' in globals()"))
   expect_false(in_fresh_r({
     knitr::knit("saved.Rmd", quiet = TRUE)
     reticulate::py_available(initialize = FALSE)

@@ -19,11 +19,11 @@
 #' what is saved. It cannot make an untrusted cache safe to load. Even with
 #' Python variable caching off, knitr still reads its own cache files.
 #'
-#' Caching variables requires knitr 1.21 or later and the Python package
+#' Caching variables requires knitr 1.39 or later and the Python package
 #' dill (>= 0.3.6). For a managed Python environment, call
 #' `reticulate::py_require("dill>=0.3.6")` in the same setup chunk.
-#' For an existing environment, install dill there. If dill is missing or
-#' too old, reticulate warns and knitr caches only the output.
+#' For an existing environment, install dill there. If either requirement
+#' is unmet, reticulate warns and knitr caches only the output.
 #' When enabling variable caching for previously cached chunks, set
 #' `cache.rebuild = TRUE` on those chunks for one render.
 #'
@@ -96,8 +96,19 @@ cache_eng_python <- function(options) {
 }
 
 eng_python_cache_enabled <- function(options) {
-  !is.null(options[["hash"]]) && !isFALSE(options$eval) &&
-    isTRUE(knitr::opts_knit$get("reticulate.cache"))
+  # An uncached child chunk can inherit its parent's hash via knit_child().
+  if (is.null(options[["hash"]]) || !isTRUE(options[["cache"]] > 0) ||
+      isFALSE(options$eval) || !isTRUE(knitr::opts_knit$get("reticulate.cache")))
+    return(FALSE)
+
+  # Earlier knitr versions leave new opts_knit settings in effect for
+  # subsequent documents rendered in the same R session.
+  if (package_version(getNamespaceVersion("knitr")) < "1.39") {
+    warning("Caching Python variables requires knitr >= 1.39. ",
+            "Only the chunk output will be cached.", call. = FALSE)
+    return(FALSE)
+  }
+  TRUE
 }
 
 eng_python_cache_available <- function() {

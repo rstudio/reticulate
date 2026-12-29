@@ -43,7 +43,7 @@ Here's an R Markdown document that demonstrates this:
 Suppose one chunk reads a large file and another summarizes it.
 By default, `cache = TRUE` saves only the first chunk's output. To reuse
 the data frame in a fresh session, enable Python variable caching in an
-uncached R setup chunk.
+uncached R setup chunk. This requires knitr 1.39 or later.
 
 **Only enable this for caches you trust.** Saving objects can run their
 serialization methods. On a cache hit, reticulate can start Python,

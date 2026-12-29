@@ -1,7 +1,7 @@
 # reticulate (development version)
 
-- Python chunks with `cache = TRUE` in knitr can now restore variables in
-  a fresh session. To opt in, install dill (>= 0.3.6) and set
+- Python chunks with `cache = TRUE` in knitr (>= 1.39) can now restore
+  variables in a fresh session. To opt in, install dill (>= 0.3.6) and set
   `knitr::opts_knit$set(reticulate.cache = TRUE)` in an uncached R setup
   chunk. Only use trusted caches because restoring objects can execute
   code. See `?cache_eng_python` (@tmastny, #167, @leogama, #1210).

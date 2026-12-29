@@ -81,6 +81,29 @@ test_that("Nested Python captures and chunks keep their own output", {
   expect_identical(regmatches(out, markers)[[1L]], c("public", ".png"))
 })
 
+test_that("Python plots use the file extension of the knitr device", {
+  skip_if_no_python()
+  skip_if_not_installed("knitr")
+  withr::local_dir(withr::local_tempdir())
+
+  chunk <- function(options) c(
+    sprintf("```{python, %s}", options),
+    "type('Grid', (), {",
+    "  '__module__': 'seaborn.axisgrid',",
+    "  'savefig': lambda self, path: open(path, 'w').close()",
+    "})()",
+    "```"
+  )
+  knitr::knit(quiet = TRUE, text = c(
+    chunk("a, dev='ragg_png'"),
+    chunk("b, dev=c('cairo_pdf', 'svglite')"),
+    chunk("c, dev='webp'"),
+    chunk("d, dev='png', fig.ext='jpg'")
+  ))
+  files <- sub("-[0-9]+[.]", ".", list.files("figure"))
+  expect_setequal(files, c("a.png", "b.pdf", "b.svg", "c.webp", "d.jpg"))
+})
+
 test_that("An R Markdown document can be rendered using reticulate", {
 
   skip_on_cran()

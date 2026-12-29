@@ -115,6 +115,12 @@
   [\#783](https://github.com/rstudio/reticulate/issues/783),
   [\#1474](https://github.com/rstudio/reticulate/issues/1474)).
 
+- In R 4.3 or later, `inherits(x, <python-type-object>)` now works with
+  builtin Python classes such as `dict` and `IndexError`. Previously, it
+  returned `FALSE` even when `x` was an instance of the class
+  ([@greglum](https://github.com/greglum),
+  [\#1992](https://github.com/rstudio/reticulate/issues/1992)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now converts Python lists and NumPy object arrays of dates to `Date`
   vectors and datetimes with a common time zone to `POSIXct` vectors.

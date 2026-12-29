@@ -1,5 +1,14 @@
 # reticulate (development version)
 
+- Python chunks with `cache = TRUE` in knitr (>= 1.39) can now restore
+  variables in a fresh session. To opt in, install dill (>= 0.3.6) and set
+  `knitr::opts_knit$set(reticulate.cache = TRUE)` in an uncached R setup
+  chunk. Only use trusted caches because restoring objects can execute
+  code. See `?cache_eng_python` (@tmastny, #167, @leogama, #1210).
+
+- Nested calls to `py_capture_output()` now work with Python loggers that
+  read directly from `sys.stderr`, including dill's logger.
+
 - Passing R lists to Python and constructing Python tuples and dictionaries
   with `tuple()` and `py_dict()` now take less time and allocate fewer R
   objects.

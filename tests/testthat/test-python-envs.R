@@ -51,14 +51,13 @@ test_that("virtualenv_install() keeps quotes inside a requirement", {
   for (package in c(
     'pip; python_version >= "3.0"',
     "pip; python_version >= '3.0'",
-    'pip; platform_node != "o\'brien"',
+    'pip; platform_machine != "o\'brien"',
     # Callers can quote the whole requirement.
     "'pip>=1'",
     shQuote('pip>=1; python_version >= "3.0"', type = "sh")
   )) {
     expect_no_error(
-      virtualenv_install(venv, package, pip_options = c("--quiet", "--no-index")),
-      message = NULL
+      virtualenv_install(venv, package, pip_options = c("--quiet", "--no-index"))
     )
   }
   expect_error(virtualenv_install(venv, "reticulate-missing; python_version >= '3.0'",

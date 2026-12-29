@@ -226,12 +226,10 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
   skip_on_os("windows")
   skip_if(!nzchar(Sys.which("bash")), "bash not available")
 
-  orig_path <- Sys.getenv("PATH")
-  orig_norm <- unique(normalizePath(
-    strsplit(orig_path, .Platform$path.sep, fixed = TRUE)[[1L]],
-    mustWork = FALSE
-  ))
-  withr::defer(Sys.setenv(PATH = orig_path))
+  # A relative entry must stay relative after activation.
+  orig_path <- paste(Sys.getenv("PATH"), ".", sep = .Platform$path.sep)
+  withr::local_envvar(PATH = orig_path)
+  orig_parts <- strsplit(orig_path, .Platform$path.sep, fixed = TRUE)[[1L]]
 
   write_exec <- function(path, lines) {
     writeLines(lines, path)
@@ -289,6 +287,7 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
   )
   expect_identical(status, 2L)
   expect_false(file.exists(marker))
+  expect_identical(Sys.getenv("PATH"), orig_path)
 
   out_missing <- suppressWarnings(
     conda_run2("python", conda = conda_bin, envname = "missing-env", intern = TRUE)
@@ -300,6 +299,7 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
   out_good <- conda_run2("python", conda = conda_bin, envname = "good", intern = TRUE)
   expect_null(attr(out_good, "status"))
   expect_identical(out_good, "GOOD_ENV_PYTHON")
+  expect_identical(Sys.getenv("PATH"), orig_path)
 
   out_warn <- conda_run2("python", conda = conda_bin, envname = "warn-stdout", intern = TRUE)
   expect_null(attr(out_warn, "status"))
@@ -324,7 +324,7 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
     suppressWarnings(python_munge_path(file.path(env, "bin", "python")))
     parts <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1L]]
     expect_identical(parts[[1L]], normalizePath(file.path(env, "bin")))
-    expect_true(all(orig_norm %in% parts))
+    expect_true(all(orig_parts %in% parts))
     expect_false("WARNING: activation failed" %in% parts)
   }
 })

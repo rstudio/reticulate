@@ -1215,7 +1215,8 @@ conda_bin_paths <- function(conda = "auto") {
 }
 
 
-local_conda_paths <- function(conda, action = "prefix",
-                              .local_envir = parent.frame()) {
-  withr::local_path(conda_bin_paths(conda), action, .local_envir)
+local_conda_paths <- function(conda, .local_envir = parent.frame()) {
+  # local_path() normalizes relative paths and symlinks on restoration.
+  path <- paste(c(conda_bin_paths(conda), Sys.getenv("PATH")), collapse = .Platform$path.sep)
+  withr::local_envvar(PATH = path, .local_envir = .local_envir)
 }

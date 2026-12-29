@@ -1,5 +1,12 @@
 # reticulate (development version)
 
+- Passing R lists to Python and constructing Python tuples and dictionaries
+  with `tuple()` and `py_dict()` now take less time and allocate fewer R
+  objects.
+
+- Long Python error messages are no longer cut in the middle of a UTF-8
+  character (@greglum, #1994).
+
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 
@@ -50,6 +57,14 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- On macOS and Linux, `conda_run2()` now stops with the activation failure
+  status when conda environment activation fails, instead of running the
+  command in the wrong environment. It also quotes the `activate` script path
+  so conda installations in paths with spaces work. `conda_run2()` also
+  restores `PATH` on exit on every platform. If finding a conda environment's
+  `PATH` fails, reticulate adds the environment's Python directories to
+  `PATH` instead (@greglum, #1996).
+
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
   avoids copying references for Python-backed pandas strings and aligned,
@@ -63,6 +78,11 @@
 - `py_to_r()` now converts nullable pandas integer, floating-point, and
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.
+
+- `py_to_r()` now converts Arrow-backed pandas integer, 32-bit and 64-bit
+  floating-point, Boolean, and string columns, such as those from
+  `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
+  (@greglum, #1998).
 
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
@@ -135,6 +155,10 @@
 - `py_to_r()` now converts SciPy sparse matrices with Boolean or integer values
   to numeric sparse matrices from the Matrix package. Previously, Boolean and
   most integer types raised an error (@greglum, #1987).
+
+- `PyClass()` now accepts methods named `convert`. It also no longer loses
+  methods named `bases`, `builtins`, a number such as `1`, or the same as a
+  Python object in the global environment (@greglum, #1999).
 
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.

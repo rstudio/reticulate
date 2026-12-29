@@ -32,7 +32,7 @@
 - `virtualenv_install()`, `conda_install(pip = TRUE)`, and `py_install()` with
   pip no longer remove quotes inside a requirement. Environment markers such as
   `numpy; python_version < "3.13"` and paths with an apostrophe now work
-  (@greglum).
+  (@greglum, #2005).
 
 - `r_to_py()` can reuse Python strings for repeated values in character
   vectors, arrays and data frame columns, reducing conversion time and

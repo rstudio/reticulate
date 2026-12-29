@@ -295,14 +295,14 @@ repl_python <- function(
           target <- s[[1]]
           magic <- str_drop_prefix(s[2L], "%")
           val <- invoke_magic(magic)
-          main <- import_main(convert = FALSE)
+          main_dict <- import_main(convert = FALSE)$`__dict__`
           tmp <- "__reticulate_magic_value__"
-          while (py_has_attr(main, tmp) || grepl(tmp, target, fixed = TRUE))
+          while (py_to_r(main_dict$`__contains__`(tmp)) || grepl(tmp, target, fixed = TRUE))
             tmp <- paste0(tmp, "_")
-          py_set_attr(main, tmp, val)
+          py_set_item(main_dict, tmp, val)
           tryCatch(
             py_run_string(sprintf("%s = %s", target, tmp), local = FALSE, convert = FALSE),
-            finally = py_del_attr(main, tmp)
+            finally = main_dict$pop(tmp, NULL)
           )
           return()
         }

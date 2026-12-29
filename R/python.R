@@ -1,9 +1,64 @@
 
 #' @export
 print.python.builtin.object <- function(x, ...) {
-  writeLines(py_repr(x))
+  formatted <- c(
+    py_repr(x),
+    py_format_signature(x)
+  )
+
+  writeLines(formatted)
   invisible(x)
 }
+
+
+py_format_signature <- function(x, ...) {
+  if (!py_is_callable(x))
+    return(NULL)
+
+  inspect <- import("inspect")
+  get_formatted_signature <- function(x, drop_first = FALSE) {
+    tryCatch({
+      sig <- inspect$signature(x)
+      if (drop_first) {
+        # i.e., drop first positional arg, most typically: 'self'
+        #
+        # We only need to do this if inspect.signature() errored on the the
+        # callable itself, but succeeded on callable.__init__. This can happen
+        # for some built-in-C class where methods are slot wrappers.
+        # E.g., builtin exceptions like 'RuntimeError'.
+        sig <- inspect$Signature(
+          parameters = iterate(sig$parameters$values())[-1],
+          return_annotation = sig$return_annotation
+        )
+      }
+
+      formatted <- py_str_impl(sig)
+
+      # split long signatures across multiple lines, so they're readable
+      # if (py_len(sig$parameters) > 5L) {
+      if (nchar(formatted) > 60) {
+        for (formatted_arg in iterate(sig$parameters$values(), py_str_impl))
+          formatted <- sub(formatted_arg,
+                           paste0("\n   ", formatted_arg),
+                           formatted, fixed = TRUE)
+
+        formatted <- sub(", /,", ",\n   /,", formatted, fixed = TRUE) # positional only separator
+        formatted <- sub(", *,", ",\n   *,", formatted, fixed = TRUE) # kw-only separator
+        formatted <- sub("\\)($| ->)", "\n)\\1", formatted) # final closing parens )
+      }
+      formatted
+    },
+    error = function(e) NULL)
+  }
+
+  formatted_sig <- get_formatted_signature(x) %||%
+    get_formatted_signature(py_get_attr(x, "__init__", TRUE), TRUE) %||%
+    get_formatted_signature(py_get_attr(x, "__new__", TRUE), TRUE) %||%
+    "(?)"
+
+  sprintf(" signature: %s", formatted_sig)
+}
+
 
 
 #' @importFrom utils str
@@ -29,31 +84,123 @@ as.character.python.builtin.object <- function(x, ...) {
   py_str(x)
 }
 
-#' Convert Python bytes to an R character vector
+#' Convert Python bytes to an R character or raw vector
 #'
 #' @inheritParams base::as.character
 #'
 #' @param encoding Encoding to use for conversion (defaults to utf-8)
 #' @param errors Policy for handling conversion errors. Default is 'strict'
 #'  which raises an error. Other possible values are 'ignore' and 'replace'.
+#' @param nul Action to take if the bytes contain an embedded NUL (`\x00`).
+#' Python allows embedded `NUL`s in strings, while R does not. There are four
+#' options for handling embedded `NUL`s:
+#'
+#'   1. Error: This is the default
+#'   2. Replace: Supply a replacement string: `nul = "<NUL>"`
+#'   3. Remove: Supply an empty string: `nul = ""`
+#'   4. Split: Supply an R `NULL` to indicate that string should be split at embedded `NUL` bytes: `nul = NULL`
 #'
 #' @export
-as.character.python.builtin.bytes <- function(x, encoding = "utf-8", errors = "strict", ...) {
-  x$decode(encoding = encoding, errors = errors)
+#' @seealso [as.character.python.builtin.str()]
+#' @examplesIf reticulate::py_available()
+#' # A bytes object with embedded NULs
+#' b <- import_builtins(convert = FALSE)$bytes(
+#'   as.raw(c(0x61, 0x20, 0x62, 0x00, 0x63, 0x20, 0x64)) # "a b<NUL>c d"
+#' )
+#'
+#' try(as.character(b))            # Error : Embedded NUL in string.
+#' as.character(b, nul = "<NUL>")  # Replace: "a b<NUL>c d"
+#' as.character(b, nul = "")       # Remove: "a bc d"
+#' as.character(b, nul = NULL)     # Split: "a b" "c d"
+as.character.python.builtin.bytes <-
+  function(x, encoding = "utf-8", errors = "strict",
+           nul = stop("Embedded NUL in string."), ...) {
+    local_conversion_scope(x, TRUE)
+    if(missing(nul))
+      # will throw an error if bytes contain embedded nul
+      x$decode(encoding = encoding, errors = errors)
+
+    else if(is.null(nul)) {
+      # split string at embedded nulls.
+      vapply(x$split(import("builtins")$bytes(list(0L))),
+             function(slice) slice$decode(encoding = encoding, errors = errors),
+             "")
+
+    } else {
+      # replace embedded nulls with supplied string
+      bt <- import("builtins", convert = FALSE)
+      nul <- bt$str(as.character(nul))$encode()
+      x$replace(bt$bytes(list(0L)), nul)$decode(encoding = encoding, errors = errors)
+    }
+
+}
+
+#' @export
+#' @rdname as.character.python.builtin.bytes
+as.raw.python.builtin.bytes <- function(x) {
+  import_builtins()$bytearray(x)
 }
 
 
+#' Convert a Python string to an R Character Vector
+#'
+#' @param x A Python string
+#' @param nul Action to take if the Python string contains an embedded NUL (`\x00`).
+#' Python allows embedded `NUL`s in strings, while R does not. There are four
+#' options for handling embedded `NUL`s:
+#'
+#'   1. Error: This is the default
+#'   2. Replace: Supply a replacement string: `nul = "<NUL>"`
+#'   3. Remove: Supply an empty string: `nul = ""`
+#'   4. Split: Supply an R `NULL` to indicate that string should be split at embedded `NUL` bytes: `nul = NULL`
+#'
+#' @param ... Unused
+#' @export
+#' @return An R character vector. The returned vector will always of length 1,
+#'   unless `nul = NULL` was supplied.
+#' @examplesIf reticulate::py_available()
+#' # Given a Python function that errors when it attempts to return
+#' # a string with an embedded NUL
+#' py_run_string('
+#' def get_string_w_nul():
+#'    return "a b" + chr(0) + "c d"
+#' ')
+#' get_string_w_nul <- py$get_string_w_nul
+#'
+#' try(get_string_w_nul()) # Error : Embedded NUL in string.
+#'
+#' # To get the string into R, use `r_to_py()` on the function to stop it from
+#' # eagerly converting the Python string to R, and then call `as.character()` with
+#' # a `nul` argument supplied to convert the string to R.
+#' get_string_w_nul <- r_to_py(get_string_w_nul)
+#' get_string_w_nul() # unconverted python string: inherits(x, 'python.builtin.str')
+#' as.character(get_string_w_nul(), nul = "<NUL>")  # Replace: "a b<NUL>c d"
+#' as.character(get_string_w_nul(), nul = "")       # Remove: "a bc d"
+#' as.character(get_string_w_nul(), nul = NULL)     # Split: "a b" "c d"
+#'
+#' # cleanup example
+#' rm(get_string_w_nul); py$get_string_w_nul <- NULL
+as.character.python.builtin.str <-
+function(x, nul = stop("Embedded NUL in string."), ...) {
+  if (missing(nul))
+    return(py_str_value(x))
+
+  local_conversion_scope(x, TRUE)
+  py_nul_str <- import("builtins", convert = FALSE)$chr(0L)
+
+  if (is.null(nul)) # split string at embedded nulls.
+    return(x$split(py_nul_str))
+
+  # else: replace embedded nulls with supplied string
+  x$replace(py_nul_str, as.character(nul))
+
+}
+
 .operators <- new.env(parent = emptyenv())
 
-fetch_op <- function(nm, .op, nargs = 1L) {
-  ensure_python_initialized()
+fetch_op <- function(nm, op, nargs = 1L) {
   if (is.null(fn <- .operators[[nm]])) {
-    force(.op)
-
-    if (is.function(.op))
-      op <- .op
-    else
-      op <- function(...) py_call(.op, ...)
+    force(op)
 
     if (nargs == 1L) {
 
@@ -67,8 +214,8 @@ fetch_op <- function(nm, .op, nargs = 1L) {
         result <- op(...)
         # if either dispatch object has convert=FALSE, don't convert
         convert <-
-          !((inherits(..1, "python.builtin.object") && isFALSE(py_has_convert(..1))) ||
-            (inherits(..2, "python.builtin.object") && isFALSE(py_has_convert(..2))))
+          !((is_py_object(..1) && !py_has_convert(..1)) ||
+            (is_py_object(..2) && !py_has_convert(..2)))
         py_maybe_convert(result, convert)
       }
 
@@ -176,7 +323,6 @@ fetch_op <- function(nm, .op, nargs = 1L) {
 # It will throw an exception on, e.g., with numpy arrays,
 # even though numpy.ndarray defines an __eq__() method.
 py_compare <- function(a, b, op) {
-  ensure_python_initialized()
   py_validate_xptr(a)
   if (!inherits(b, "python.builtin.object"))
     b <- r_to_py(b)
@@ -275,7 +421,7 @@ py_compare <- function(a, b, op) {
 }
 
 #' @rdname Ops-python-methods
-#' @export
+#' @rawNamespace if (getRversion() >= "4.3.0") S3method("%*%",python.builtin.object)
 `%*%.python.builtin.object` <-function(x, y) {
   op <- fetch_op("@", py_eval("lambda x, y: x @ y", convert = FALSE),
                  nargs = 2L)
@@ -289,141 +435,50 @@ summary.python.builtin.object <- function(object, ...) {
   str(object)
 }
 
-#' @export
-`$.python.builtin.module` <- function(x, name) {
 
-  # resolve module proxies
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-
-  `$.python.builtin.object`(x, name)
-}
-
-py_has_convert <- function(x) {
-
-  # resolve wrapped environment
-  x <- as.environment(x)
-
-  # get convert flag
-  if (exists("convert", x, inherits = FALSE))
-    get("convert", x, inherits = FALSE)
-  else
-    TRUE
-}
+py_has_convert <- py_get_convert
 
 py_maybe_convert <- function(x, convert) {
-
-  # if this is already an R object, nothing to do
-  if (!inherits(x, "python.builtin.object"))
-    return(x)
-
-  # if it's neither convertable nor callable,
-  # nothing to do
-  convertable <- convert || py_is_callable(x)
-  if (!convertable)
-    return(x)
-
-  # perform conversion
-  # capture previous convert for attr
-  attrib_convert <- py_has_convert(x)
-
-  # temporarily change convert so we can call py_to_r and get S3 dispatch
-  envir <- as.environment(x)
-  assign("convert", convert, envir = envir)
-  on.exit(assign("convert", attrib_convert, envir = envir), add = TRUE)
-
-  # call py_to_r
-  py_to_r(x)
-
-}
-
-# helper function for accessing attributes or items from a
-# Python object, after validating that we do indeed have
-# a valid Python object reference
-py_get_attr_or_item <- function(x, name, prefer_attr) {
-
-  # resolve module proxies
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-
-  # skip if this is a NULL xptr
-  if (py_is_null_xptr(x) || !py_available())
-    return(NULL)
-
-  # special handling for embedded modules (which don't always show
-  # up as "attributes")
-  if (py_is_module(x) && !py_has_attr(x, name)) {
-    module <- py_get_submodule(x, name, py_has_convert(x))
-    if (!is.null(module))
-      return(module)
-  }
-
-  # re-cast numeric values as integers
-  if (is.numeric(name))
-    name <- as.integer(name)
-
-  # attributes must always be indexed by strings, so if
-  # we receive a non-string 'name', we call py_get_item
-  if (!is.character(name)) {
-    item <- py_get_item(x, name)
-    return(py_maybe_convert(item, py_has_convert(x)))
-  }
-
-  # get the attrib and convert as needed
-  object <- NULL
-  if (prefer_attr) {
-    object <- py_get_attr(x, name)
-  } else {
-
-    # if we have an attribute, attempt to get the item
-    # but allow for fallback to that attribute. note that
-    # the logic here is fairly convoluted but is necessary
-    # to maintain backwards compatibility with a number of
-    # CRAN packages (hopefully we can simplify this in the
-    # future)
-    if (py_has_attr(x, name)) {
-
-      # try to get item
-      if (py_has_attr(x, "__getitem__"))
-        object <- py_get_item(x, name, silent = TRUE)
-
-      # fallback to attribute
-      if (is.null(object))
-        object <- py_get_attr(x, name)
-
-    } else {
-      # we don't have an attribute; only attempt item
-      # access and allow normal error propagation
-      object <- py_get_item(x, name)
-    }
-
-  }
-
-  py_maybe_convert(object, py_has_convert(x))
+  if(convert)
+    x <- py_to_r(x)
+  x
 }
 
 #' @export
 `$.python.builtin.object` <- function(x, name) {
-  py_get_attr_or_item(x, name, TRUE)
-}
-
-#' @export
-`[.python.builtin.object` <- function(x, name) {
-  py_get_attr_or_item(x, name, FALSE)
+  py_get_attr_or_item(x, name, TRUE, parent.frame())
 }
 
 #' @export
 `[[.python.builtin.object` <- function(x, name) {
-  py_get_attr_or_item(x, name, FALSE)
+  if (is.object(name) && is.numeric(name))
+    name <- as.integer(name)
+  py_get_attr_or_item(x, name, FALSE, parent.frame())
 }
 
+#' @export
+`$.python.builtin.module` <- function(x, name) {
+  py_get_attr_or_item(x, name, TRUE, parent.frame(), py_get_missing_module_attr)
+}
 
+py_get_missing_module_attr <- function(x, name) {
+  # special handling for embedded modules (which don't always show
+  # up as "attributes")
+  module <- py_get_submodule(x, name, py_has_convert(x))
+  if (!is.null(module))
+    return(module)
 
-# the as.environment generic enables pytyhon objects that manifest
+  # fall back to raising the AttributeError
+  py_get_attr(x, name, FALSE)
+}
+
+# the as.environment generic enables python objects that manifest
 # as R functions (e.g. for functions, classes, callables, etc.) to
-# be automatically converted to enviroments during the construction
-# of PyObjectRef. This makes them a seamless drop-in for standard
-# python objects represented as environments
+# be resolve the environment containing the external pointer (the "refenv")
+# This is still useful e.g., for passing to assign("convert", x, as.environment(x)).
+# This was previously the primary mechanism that allowed for constructing
+# PyObjectRefs from closures, before PyObjectRefs was refactored. The S3 generic
+# is retained for backwards-compatability.
 
 #' @export
 as.environment.python.builtin.object <- function(x) {
@@ -451,13 +506,14 @@ as.environment.python.builtin.object <- function(x) {
 .DollarNames.python.builtin.module <- function(x, pattern = "") {
 
   # resolve module proxies (ignore errors since this is occurring during completion)
-  result <- tryCatch({
-    if (py_is_module_proxy(x))
+  if (py_is_module_proxy(x)) {
+    result <- tryCatch({
       py_resolve_module_proxy(x)
-    TRUE
-  }, error = clear_error_handler(FALSE))
-  if (!result)
-    return(character())
+      TRUE
+    }, error = clear_error_handler(FALSE))
+    if (!result)
+      return(character())
+  }
 
   # delegate
   .DollarNames.python.builtin.object(x, pattern)
@@ -475,14 +531,13 @@ as.environment.python.builtin.object <- function(x) {
   if (inherits(x, "python.builtin.dict")) {
 
     names <- py_dict_get_keys_as_str(x)
-    names <- names[substr(names, 1, 1) != "_"]
-    Encoding(names) <- "UTF-8"
+    names <- names[substr(names, 1, 1) != '_']
     types <- rep_len(0L, length(names))
 
   } else {
     # get the names and filter out internal attributes (_*)
     names <- py_suppress_warnings(py_list_attributes(x))
-    names <- names[substr(names, 1, 1) != "_"]
+    names <- names[substr(names, 1, 1) != '_']
     # replace function with `function`
     names <- sub("^function$", "`function`", names)
     names <- sort(names, decreasing = FALSE)
@@ -533,13 +588,22 @@ names.python.builtin.module <- function(x) {
 
 #' @export
 as.array.numpy.ndarray <- function(x, ...) {
-  py_to_r(x)
+  a <- py_to_r(x)
+  if (!inherits(a, "numpy.ndarray"))
+    return(a)
+
+  # Returning an ndarray would send as.vector() and as.double() back here.
+  if (!py_numpy_available())
+    stop("NumPy was unavailable when Python initialized. ",
+         "Restart R with NumPy installed in the selected Python environment.",
+         call. = FALSE)
+
+  stop("Cannot convert a NumPy array with dtype ", py_str(x$dtype), " to R.",
+       call. = FALSE)
 }
 
 #' @export
-as.matrix.numpy.ndarray <- function(x, ...) {
-  py_to_r(x)
-}
+as.matrix.numpy.ndarray <- as.array.numpy.ndarray
 
 #' @export
 as.vector.numpy.ndarray <- function(x, mode = "any") {
@@ -583,8 +647,6 @@ plot.numpy.ndarray <- function(x, y, ...) {
 #' @export
 dict <- function(..., convert = FALSE) {
 
-  ensure_python_initialized()
-
   # get the args
   values <- list(...)
 
@@ -593,7 +655,7 @@ dict <- function(..., convert = FALSE) {
   scan_parent_frame <- TRUE
 
   # if there is a single element and it's a list then use that
-  if (length(values) == 1 && is.null(names(values)) && is.list(values[[1]])) {
+  if (length(values) == 1L && is.null(names(values)) && is.list(values[[1L]])) {
     values <- values[[1]]
     scan_parent_frame <- FALSE
   }
@@ -607,7 +669,7 @@ dict <- function(..., convert = FALSE) {
     # allow python objects to serve as keys
     if (scan_parent_frame && exists(name, envir = frame, inherits = TRUE)) {
       key <- get(name, envir = frame, inherits = TRUE)
-      if (inherits(key, "python.builtin.object"))
+      if (is_py_object(key))
         key
       else
         name
@@ -627,7 +689,6 @@ dict <- function(..., convert = FALSE) {
 #' @rdname dict
 #' @export
 py_dict <- function(keys, values, convert = FALSE) {
-  ensure_python_initialized()
   py_dict_impl(keys, values, convert = convert)
 }
 
@@ -646,16 +707,14 @@ py_dict <- function(keys, values, convert = FALSE) {
 #' @export
 tuple <- function(..., convert = FALSE) {
 
-  ensure_python_initialized()
-
   # get the args
   values <- list(...)
 
   # if it's a single value then maybe do some special resolution
-  if (length(values) == 1) {
+  if (length(values) == 1L) {
 
     # alias value
-    value <- values[[1]]
+    value <- values[[1L]]
 
     # reflect tuples back
     if (inherits(value, "python.builtin.tuple"))
@@ -717,15 +776,24 @@ length.python.builtin.list <- function(x) {
 length.python.builtin.object <- function(x) {
 
   # return 0 if Python not yet available
-  if (py_is_null_xptr(x) || !py_available())
+  # Note: some packages (rgeedim) use `length(module) == 0` as a way to check if
+  # an object is a delayed module without forcing it to load.
+  # Note, a better way to check is: reticulate::py_module_available("module_name")
+  if (py_is_module_proxy(x) || !py_available() || py_is_null_xptr(x))
     return(0L)
 
   # otherwise, try to invoke the object's __len__ method
   n <- py_len_impl(x, NA_integer_)
-  if (is.na(n))
-    # if the object didn't have a __len__ method, or __len__ raised an
-    # Exception, try instead to invoke its __bool__ method
-    return(as.integer(py_bool_impl(x)))
+
+  # if the object didn't have a __len__() method, or __len__() raised an
+  # Exception, try instead to invoke its __bool__() method.
+  if (is.na(n)) {
+    n <- as.integer(py_bool_impl(x, TRUE))
+    # py_bool_impl( ,TRUE) can also return NA if __bool__() raised an exception.
+    # length() is used extensively in R and must be safe to call, so we don't
+    # want to propagate the Python Exception and signal an R error, but also
+    # don't want to return a false result. We balance concerns by returning NA.
+  }
 
   n
 }
@@ -757,22 +825,12 @@ py_bool <- function(x) {
 #'
 #' @param str Single element character vector to convert
 #'
-#' @details By default R character vectors are converted to Python strings.
-#'   In Python 3 these values are unicode objects however in Python 2
-#'   they are 8-bit string objects. This function enables you to
-#'   obtain a Python unicode object from an R character vector
-#'   when running under Python 2 (under Python 3 a standard Python
-#'   string object is returned).
+#' @details This function was needed for Python 2 compatibility.
+#'   It is equivalent to `r_to_py(str)`.
 #'
 #' @export
 py_unicode <- function(str) {
-  ensure_python_initialized()
-  if (is_python3()) {
-    r_to_py(str)
-  } else {
-    py <- import_builtins()
-    py_call(py_get_attr(py, "unicode"), str)
-  }
+  r_to_py(str)
 }
 
 
@@ -782,7 +840,7 @@ py_unicode <- function(str) {
 #' The \code{with} method for objects of type \code{python.builtin.object}
 #' implements the context manager protocol used by the Python \code{with}
 #' statement. The passed object must implement the
-#' \href{https://docs.python.org/2/reference/datamodel.html#context-managers}{context
+#' \href{https://docs.python.org/3/reference/datamodel.html#context-managers}{context
 #' manager} (\code{__enter__} and \code{__exit__} methods.
 #'
 #' @param data Context to enter and exit
@@ -793,11 +851,15 @@ py_unicode <- function(str) {
 #'
 #' @export
 with.python.builtin.object <- function(data, expr, as = NULL, ...) {
-
-  ensure_python_initialized()
-
   # enter the context
   context <- data$`__enter__`()
+
+  # ensure __exit__ sees real exception information when errors bubble out
+  exc_type <- exc_value <- exc_tb <- NULL
+  on.exit({
+    data$`__exit__`(exc_type, exc_value, exc_tb)
+  }, add = TRUE)
+
 
   # check for as and as_envir
   if (!missing(as)) {
@@ -815,12 +877,20 @@ with.python.builtin.object <- function(data, expr, as = NULL, ...) {
     assign(as, context, envir = envir)
   }
 
-  # evaluate the expression and exit the context
-  tryCatch(force(expr),
-           finally = {
-             data$`__exit__`(NULL, NULL, NULL)
-           }
-          )
+  tryCatch(
+    force(expr),
+    interrupt = function(e) {
+      exc_type <<- py_eval("__builtins__.KeyboardInterrupt")
+      exc_value <<- py_eval("__builtins__.KeyboardInterrupt()")
+      stop(e)
+    },
+    error = function(e) {
+      exc_value <<- if (is_py_object(e)) e else r_to_py(e)
+      exc_type <<- py_get_attr(exc_value, "__class__", TRUE)
+      exc_tb <<- py_get_attr(exc_value, "__traceback__", silent = TRUE)
+      stop(e)
+    }
+  )
 }
 
 #' Create local alias for objects in \code{with} statements.
@@ -861,64 +931,17 @@ with.python.builtin.object <- function(data, expr, as = NULL, ...) {
 #'
 #' @export
 iterate <- function(it, f = base::identity, simplify = TRUE) {
-
-  ensure_python_initialized()
-
-  # resolve iterator
-  it <- as_iterator(it)
-
-  # perform iteration
-  result <- py_iterate(it, f)
-
-  # simplify if requested and appropriate
-  if (simplify) {
-
-    # attempt to simplify if all elements are length 1
-    lengths <- sapply(result, length)
-    unique_length <- unique(lengths)
-    if (length(unique_length) == 1 && unique_length == 1) {
-
-      # then only simplify if we have a common primitive type
-      classes <- sapply(result, class)
-      unique_class <- unique(classes)
-      if (length(unique_class) == 1 &&
-          unique_class %in% c("character", "complex", "double", "integer", "logical")) {
-        result <- unlist(result)
-      }
-
-    }
-  }
-
-  # return invisibly
-  invisible(result)
+  invisible(py_iterate(it, f, simplify))
 }
 
 
 #' @rdname iterate
 #' @export
 iter_next <- function(it, completed = NULL) {
-
-  # TODO: would like to use PyIter_Check() but that is only implemented
-  # as a macro in Python 2.x and requires copying more headers
-  iterable <- py_has_attr(it, "__next__") || py_has_attr(it, "next")
-  if (!iterable)
-    stop("object is not iterable", call. = FALSE)
-
   py_iter_next(it, completed)
-
 }
 
 
-#' @rdname iterate
-#' @export
-as_iterator <- function(x) {
-  if (inherits(x, "python.builtin.iterator"))
-    x
-  else if (py_has_attr(x, "__iter__"))
-    x$`__iter__`()
-  else
-    stop("iterator function called with non-iterator argument", call. = FALSE)
-}
 
 
 #' Call a Python callable object
@@ -931,59 +954,11 @@ as_iterator <- function(x) {
 #'
 #' @export
 py_call <- function(x, ...) {
-  ensure_python_initialized()
-  dots <- split_named_unnamed(list(...))
-  py_call_impl(x, dots$unnamed, dots$named)
+  args <- list(...)
+  py_call_impl(x, args)
 }
 
 
-#' Check if a Python object has an attribute
-#'
-#' Check whether a Python object \code{x} has an attribute
-#' \code{name}.
-#'
-#' @param x A python object.
-#' @param name The attribute to be accessed.
-#'
-#' @return \code{TRUE} if the object has the attribute \code{name}, and
-#'   \code{FALSE} otherwise.
-#' @export
-py_has_attr <- function(x, name) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-  py_has_attr_impl(x, name)
-}
-
-#' Get an attribute of a Python object
-#'
-#' @param x Python object
-#' @param name Attribute name
-#' @param silent \code{TRUE} to return \code{NULL} if the attribute
-#'  doesn't exist (default is \code{FALSE} which will raise an error)
-#'
-#' @return Attribute of Python object
-#' @export
-py_get_attr <- function(x, name, silent = FALSE) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-  py_get_attr_impl(x, name, silent)
-}
-
-#' Set an attribute of a Python object
-#'
-#' @param x Python object
-#' @param name Attribute name
-#' @param value Attribute value
-#'
-#' @export
-py_set_attr <- function(x, name, value) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-  py_set_attr_impl(x, name, value)
-}
 
 #' The Python None object
 #'
@@ -991,22 +966,9 @@ py_set_attr <- function(x, name, value) {
 #'
 #' @export
 py_none <- function() {
-  ensure_python_initialized()
   py_none_impl()
 }
 
-#' Delete an attribute of a Python object
-#'
-#' @param x A Python object.
-#' @param name The attribute name.
-#'
-#' @export
-py_del_attr <- function(x, name) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-  py_del_attr_impl(x, name)
-}
 
 #' List all attributes of a Python object
 #'
@@ -1016,104 +978,8 @@ py_del_attr <- function(x, name) {
 #' @return Character vector of attributes
 #' @export
 py_list_attributes <- function(x) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-  attrs <- py_list_attributes_impl(x)
-  Encoding(attrs) <- "UTF-8"
-  attrs
+  py_list_attributes_impl(x)
 }
-
-py_get_attr_types <- function(x,
-                              names,
-                              resolve_properties = FALSE)
-{
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-
-  py_get_attr_types_impl(x, names, resolve_properties)
-}
-
-#' Get an item from a Python object
-#'
-#' Retrieve an item from a Python object, similar to how
-#' \code{x[name]} might be used in Python code to access an
-#' item indexed by `key` on an object `x`. The object's
-#' `__getitem__` method will be called.
-#'
-#' @param x A Python object.
-#' @param key The key used for item lookup.
-#' @param silent Boolean; when \code{TRUE}, attempts to access
-#'   missing items will return \code{NULL} rather than
-#'   throw an error.
-#'
-#' @family item-related APIs
-#' @export
-py_get_item <- function(x, key, silent = FALSE) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-
-  # NOTE: for backwards compatibility, we make sure to return an R NULL on error
-  if (silent) {
-    tryCatch(py_get_item_impl(x, key, FALSE), error = function(e) NULL)
-  } else {
-    py_get_item_impl(x, key, FALSE)
-  }
-
-}
-
-#' Set an item for a Python object
-#'
-#' Set an item on a Python object, similar to how
-#' \code{x[name] = value} might be used in Python code to
-#' set an item called `name` with value `value` on object
-#' `x`. The object's `__setitem__` method will be called.
-#'
-#' @param x A Python object.
-#' @param name The item name.
-#' @param value The item value.
-#'
-#' @return The (mutated) object `x`, invisibly.
-#'
-#' @family item-related APIs
-#' @export
-py_set_item <- function(x, name, value) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-  py_set_item_impl(x, name, value)
-  invisible(x)
-}
-
-#' Delete / remove an item from a Python object
-#'
-#' Delete an item associated with a Python object, as
-#' through its `__delitem__` method.
-#'
-#' @param x A Python object.
-#' @param name The item name.
-#'
-#' @return The (mutated) object `x`, invisibly.
-#'
-#' @family item-related APIs
-#' @export
-py_del_item <- function(x, name) {
-  ensure_python_initialized()
-  if (py_is_module_proxy(x))
-    py_resolve_module_proxy(x)
-
-  if (!py_has_attr(x, "__delitem__"))
-    stop("Python object has no '__delitem__' method", call. = FALSE)
-  delitem <- py_to_r(py_get_attr(x, "__delitem__", silent = FALSE))
-
-  delitem(name)
-  invisible(x)
-}
-
-
-
 
 
 #' String representation of a python object.
@@ -1138,9 +1004,13 @@ py_del_item <- function(x, name) {
 #'
 #' @details The default implementation will call `PyObject_Str` on the object.
 #'
+#' @seealso [as.character.python.builtin.str()]
+#'   [as.character.python.builtin.bytes()] for handling
+#'   `Error : Embedded NUL in string.` if the Python string contains an embedded `NUL`.
+#'
 #' @export
 py_str <- function(object, ...) {
-  if (!inherits(object, "python.builtin.object"))
+  if (!is_py_object(object))
     "<not a python object>"
   else if (py_is_null_xptr(object) || !py_available())
     "<pointer: 0x0>"
@@ -1158,6 +1028,12 @@ py_str.python.builtin.object <- function(object, ...) {
   py_str_impl(object)
 }
 
+#' @export
+format.python.builtin.module <- function(x, ...) {
+  if (py_is_module_proxy(x))
+    return(paste0("Module(", get("module", envir = x), ")", sep = ""))
+  NextMethod()
+}
 
 #' @export
 format.python.builtin.object <- function(x, ...) {
@@ -1290,6 +1166,8 @@ register_class_filter <- function(filter) {
 py_capture_output <- function(expr, type = c("stdout", "stderr")) {
 
   # initialize python if necessary
+  # without expressing an implict venv preference
+  # via an internal import() call
   ensure_python_initialized()
 
   # resolve type argument
@@ -1301,32 +1179,23 @@ py_capture_output <- function(expr, type = c("stdout", "stderr")) {
   # scope output capture
   capture_stdout <- "stdout" %in% type
   capture_stderr <- "stderr" %in% type
-  output_tools$start_capture(capture_stdout, capture_stderr)
-  on.exit(output_tools$end_capture(capture_stdout, capture_stderr), add = TRUE)
 
-  # evaluate the expression
-  force(expr)
+  context_manager <- output_tools$OutputCaptureContext(
+    capture_stdout, capture_stderr
+  )
+
+  context_manager$`__enter__`()
+  tryCatch(
+    force(expr),
+    finally = {
+      context_manager$`__exit__`()
+    }
+  )
 
   # collect output
-  output_tools$collect_output()
+  context_manager$collect_output()
 
 }
-
-py_flush_output <- function() {
-
-  if (!is_python3())
-    return()
-
-  sys <- import("sys", convert = TRUE)
-
-  if (!is.null(sys$stdout) && is.function(sys$stdout$flush))
-    sys$stdout$flush()
-
-  if (!is.null(sys$stderr) && is.function(sys$stderr$flush))
-    sys$stderr$flush()
-
-}
-
 
 
 #' Run Python code
@@ -1353,8 +1222,6 @@ py_flush_output <- function() {
 #'
 #' @export
 py_run_string <- function(code, local = FALSE, convert = TRUE) {
-  ensure_python_initialized()
-  on.exit(py_flush_output(), add = TRUE)
   invisible(py_run_string_impl(code, local, convert))
 }
 
@@ -1411,7 +1278,6 @@ py_run_file <- function(file, local = FALSE, convert = TRUE, prepend_path = TRUE
 #'
 #' @export
 py_eval <- function(code, convert = TRUE) {
-  ensure_python_initialized()
   py_eval_impl(code, convert)
 }
 
@@ -1423,37 +1289,9 @@ py_ellipsis <- function() {
   builtins$Ellipsis
 }
 
+# Dotted names can't collide with Python parameters.
 #' @importFrom rlang list2
-py_callable_as_function <- function(callable, convert) {
-
-  force(callable)
-  force(convert)
-
-  as.function.default(c(py_get_formals(callable), quote({
-    cl <- sys.call()
-    cl[[1L]] <- list2
-
-    call_args <- split_named_unnamed(eval(cl, parent.frame()))
-    result <- py_call_impl(callable, call_args$unnamed, call_args$named)
-
-    if (convert)
-      result <- py_to_r(result)
-
-    if (is.null(result))
-      invisible(result)
-    else
-      result
-  })))
-}
-
-
-split_named_unnamed <- function(x) {
-  nms <- names(x)
-  if (is.null(nms))
-    return(list(unnamed = x, named = list()))
-  named <- nzchar(nms)
-  list(unnamed = x[!named], named = x[named])
-}
+py_call_body <- quote(.External2(.reticulate_py_call_as_r, .callable))
 
 
 py_is_module <- function(x) {
@@ -1461,16 +1299,22 @@ py_is_module <- function(x) {
 }
 
 py_is_module_proxy <- function(x) {
-  inherits(x, "python.builtin.module") && exists("module", envir = x)
+  typeof(x) == "environment" &&
+  exists("module", envir = x, inherits = FALSE) &&
+  inherits(x, "python.builtin.module")
 }
 
 py_resolve_module_proxy <- function(proxy) {
 
+  if(!py_is_module_proxy(proxy))
+    return(FALSE)
+
   # collect module proxy hooks
-  collect_value <- function(name) {
+  collect_value <- function(name, clear = TRUE) {
     if (exists(name, envir = proxy, inherits = FALSE)) {
       value <- get(name, envir = proxy, inherits = FALSE)
-      remove(list = name, envir = proxy)
+      if (clear)
+        remove(list = name, envir = proxy)
       value
     } else {
       NULL
@@ -1485,12 +1329,8 @@ py_resolve_module_proxy <- function(proxy) {
   # get module name
   module <- get("module", envir = proxy)
 
-  # load and error handlers
-  before_load <- collect_value("before_load")
-  on_load <- collect_value("on_load")
-  on_error <- collect_value("on_error")
-
   # execute before load handler
+  before_load <- collect_value("before_load", clear = TRUE)
   if (is.function(before_load))
     before_load()
 
@@ -1498,6 +1338,8 @@ py_resolve_module_proxy <- function(proxy) {
   # python configuration information if we have it
   result <- tryCatch(import(module), error = clear_error_handler())
   if (inherits(result, "error")) {
+    # load and error handlers
+    on_error <- collect_value("on_error", clear = FALSE)
     if (!is.null(on_error)) {
 
       # call custom error handler
@@ -1515,17 +1357,23 @@ py_resolve_module_proxy <- function(proxy) {
     }
   }
 
-  # fixup the proxy
+  # clear any custom 'on_error' hook
+  collect_value("on_error", clear = TRUE)
+  # clear the global tracking of delay load modules
+  .globals$delay_load_imports <- NULL
+
+  # fixup the proxy. Note, the proxy may have already been fixed up,
+  # if `import(module)` triggered hooks to run registered via
+  # py_register_load_hook()
   py_module_proxy_import(proxy)
 
-  # clear the global tracking of delay load modules
-  .globals$delay_load_module <- NULL
-  .globals$delay_load_environment <- NULL
-  .globals$delay_load_priority <- 0
 
   # call on_load if provided
+  on_load <- collect_value("on_load", clear = TRUE)
   if (is.function(on_load))
     on_load()
+
+  TRUE
 }
 
 py_get_name <- function(x) {
@@ -1625,28 +1473,20 @@ py_inject_hooks <- function() {
 
   builtins <- import_builtins(convert = TRUE)
 
-  input <- function(prompt = "") {
-
-    response <- tryCatch(
-      readline(prompt),
-      interrupt = identity
-    )
-
-    if (inherits(response, "interrupt"))
-      stop("KeyboardInterrupt", call. = FALSE)
-
-    r_to_py(response)
-
-  }
-
   # override input function
   if (interactive() && was_python_initialized_by_reticulate()) {
-    name <- if (is_python3()) "input" else "raw_input"
-    builtins[[name]] <- input
+    # PyOS_ReadlineFunctionPointer() is not part of the stable ABI.
+    # PyOS_InputHook() only has one slot - used by other thigns like tkinter.
+    input <- function(prompt = "") {
+      readline(prompt)
+    }
+
+    .globals$og_input_builtin <- builtins$input
+    builtins$input <- input
   }
 
   # register module import callback
-  useImportHook <- getOption("reticulate.useImportHook", default = is_python3())
+  useImportHook <- getOption("reticulate.useImportHook", default = TRUE)
   if (useImportHook) {
     loader <- import("rpytools.loader", convert = TRUE)
     loader$initialize(py_module_onload)
@@ -1673,16 +1513,37 @@ py_module_onload <- function(module) {
 }
 
 py_module_loaded <- function(module) {
-  sys <- import("sys", convert = TRUE)
-  modules <- sys$modules
-  module %in% names(modules)
+  if(is_python_initialized()) {
+    sys <- import("sys", convert = TRUE)
+    modules <- names(sys$modules)
+  } else
+    modules <- NULL
+  module %in% modules
 }
 
+
+#' Register a Python module load hook
+#'
+#' Register an R function to be called when a Python module is first loaded in
+#' the current R session. This can be used for tasks such as:
+#'
+#' - Delayed registration of S3 methods to accommodate different versions of a Python module.
+#' - Configuring module-specific logging streams.
+#'
+#' @param module String, the name of the Python module.
+#' @param hook Function, called with no arguments. If `module` is already
+#'   loaded, `hook()` is called immediately.
+#'
+#' @return `NULL` invisibly. Called for its side effect.
+#' @export
+#' @keywords internal
 py_register_load_hook <- function(module, hook) {
 
   # if the module is already loaded, just run the hook
-  if (py_module_loaded(module))
-    return(hook())
+  if (py_module_loaded(module)) {
+    hook()
+    return(invisible())
+  }
 
   # otherwise, register the hook to be run on next load
   name <- paste("reticulate", module, "load", sep = "::")
@@ -1709,16 +1570,29 @@ py_register_load_hook <- function(module, hook) {
 #'   inherits(x, numpy$ndarray)
 #' }
 nameOfClass.python.builtin.type <- function(x) {
-  paste(
-    as_r_value(py_get_attr_impl(x, "__module__")),
-    as_r_value(py_get_attr_impl(x, "__name__")),
-    sep = "."
-  )
+  module <- as_r_value(py_get_attr(x, "__module__"))
+  if (identical(module, "builtins"))
+    module <- "python.builtin"
+  paste(module, as_r_value(py_get_attr(x, "__name__")), sep = ".")
 }
 
-py_set_interrupt <- function() {
-  py_set_interrupt_impl()
+#' @rawNamespace if (getRversion() >= "4.3.0") S3method(chooseOpsMethod,python.builtin.object)
+chooseOpsMethod.python.builtin.object <- function(x, y, mx, my, cl, reverse) {
+  # If both objects are python objects, and
+  # 'my' is the default Ops method provided by reticulate
+  # (e.g, its environment is the reticulate namespace)
+  # then 'mx' must be the more specific method, select mx.
+  # e.g.,:
+  # x class: tensorflow.tensor ... python.builtin.object
+  # y class: numpy.ndarray         python.builtin.object
+  # 'x * y' gives
+  # Warning: Incompatible methods ("*.tensorflow.tensor", "*.python.builtin.object") for "*"
+  # Error in img * x : non-numeric argument to binary operator
+
+  inherits(y, "python.builtin.object") &&
+  identical(environment(my), parent.env(environment()))
 }
+
 
 #' @export
 format.python.builtin.traceback <- function(x, ..., limit = NULL) {
@@ -1740,14 +1614,23 @@ py_clear_last_error <- function() {
 #' @return For `py_last_error()`, `NULL` if no error has yet been encountered.
 #'   Otherwise, a named list with entries:
 #'
-#'   +  `"type"`: R string, name of the exception class.
+#' +  `"type"`: R string, name of the exception class.
 #'
-#'   +  `"value"`: R string, formatted exception message.
+#' +  `"value"`: R string, formatted exception message.
 #'
-#'   +  `"traceback"`: R character vector, the formatted python traceback,
+#' +  `"traceback"`: R character vector, the formatted python traceback,
 #'
-#'   +  `"message"`: The full formatted raised exception, as it would be printed in
-#'   Python. Includes the traceback, type, and value.
+#' +  `"message"`: The full formatted raised exception, as it would be printed in
+#' Python. Includes the traceback, type, and value.
+#'
+#' +  `"r_trace"`: A `data.frame` with class `rlang_trace` and columns:
+#'
+#'    - `call`: The R callstack, `full_call`, summarized for pretty printing.
+#'    - `full_call`: The R callstack. (Output of `sys.calls()` at the error callsite).
+#'    - `parent`: The parent of each frame in callstack. (Output of `sys.parents()` at the error callsite).
+#'    - Additional columns for internals use: `namespace`, `visible`, `scope`.
+#'
+#'
 #'
 #' And attribute `"exception"`, a `'python.builtin.Exception'` object.
 #'
@@ -1756,6 +1639,13 @@ py_clear_last_error <- function() {
 #'
 #' @examples
 #' \dontrun{
+#'
+#' # see last python exception with R traceback
+#' reticulate::py_last_error()
+#'
+#' # see the full R callstack from the last Python exception
+#' reticulate::py_last_error()$r_trace$full_call
+#'
 #' # run python code that might error,
 #' # without modifying the user-visible python exception
 #'
@@ -1784,12 +1674,12 @@ py_last_error <- function(exception) {
     # set as the last exception
     r_trace <- NULL
     if (inherits(exception, "py_error")) {
-      r_trace <- exception$r_trace
+      r_trace <- exception[["r_trace"]]
       exception <- attr(exception, "exception", TRUE)
     }
 
-    if(is.null(r_trace))
-      r_trace <- as_r_value(py_get_attr(exception, "r_trace", TRUE))
+    if (is.null(r_trace))
+      r_trace <- as_r_value(py_get_attr(exception, "trace", TRUE))
 
     if (!is.null(exception) &&
         !inherits(exception, "python.builtin.Exception"))
@@ -1798,7 +1688,7 @@ py_last_error <- function(exception) {
     on.exit({
       .globals$py_last_exception <- exception
       .globals$last_r_trace <- r_trace
-      })
+    })
     return(invisible(.globals$py_last_exception))
   }
 
@@ -1812,8 +1702,8 @@ py_last_error <- function(exception) {
     return(NULL)
   }
 
-  etype <- py_get_attr_impl(e, "__class__")
-  etb <- py_get_attr_impl(e, "__traceback__", TRUE)
+  etype <- py_get_attr(e, "__class__")
+  etb <- py_get_attr(e, "__traceback__", TRUE)
   traceback <- import("traceback")
 
   if(is.null(etb))
@@ -1822,7 +1712,7 @@ py_last_error <- function(exception) {
     formatted_traceback <- traceback$format_tb(etb)
 
   out <- list(
-    type = py_get_attr_impl(etype, "__name__", TRUE),
+    type = py_get_attr(etype, "__name__", TRUE),
     value = py_str_impl(e),
     traceback = formatted_traceback,
     message = paste0(traceback$format_exception(etype, e, etb),
@@ -1830,7 +1720,7 @@ py_last_error <- function(exception) {
   )
   out$r_call <- conditionCall(e)
   out$r_class <- as_r_value(py_get_attr(e, "r_class", TRUE)) %||% class(e)
-  out$r_trace <- py_get_attr(e, "r_trace", TRUE) %||% .globals$last_r_trace
+  out$r_trace <- py_get_attr(e, "trace", TRUE) %||% .globals$last_r_trace
   out <- lapply(out, as_r_value)
   attr(out, "exception") <- e
   class(out) <- "py_error"
@@ -1895,6 +1785,13 @@ print.py_error <- function(x, ...) {
 
   py_error_message <- x$message
 
+  # Try to unescape newline and ANSI escape character if needed. This is usually
+  # unnecessary, but is been occasionally required, notably with Keras.
+  msg <- py_error_message
+  msg <- gsub("\\\\n", "\n", msg, useBytes = TRUE)
+  msg <- gsub("\\\\x1b", "\x1b", msg, useBytes = TRUE)
+  py_error_message <- msg
+
   if (identical(.Platform$GUI, "RStudio") &&
       requireNamespace("cli", quietly = TRUE) &&
       length(etb <- attr(x, "exception")$`__traceback__`))
@@ -1905,6 +1802,8 @@ print.py_error <- function(x, ...) {
 
   cat_h1("R Traceback")
   print(x$r_trace)
+
+  cat(.py_last_error_full_callstack_hint(), "\n", sep = "")
 }
 
 cat_h1 <- function(x) {
@@ -1962,4 +1861,24 @@ format_py_exception_traceback_with_clickable_filepaths <- function(etb) {
     "rstudio:run:reticulate::py_last_error()")
 
   cli::col_silver(paste("Run", py_last_error, "for details."))
+}
+
+
+.py_last_error_full_callstack_hint <- function() {
+
+  hint <- "See `reticulate::py_last_error()$r_trace$full_call` for more details."
+
+  if(!interactive() ||
+     !identical(.Platform$GUI, "RStudio") ||
+     !requireNamespace("cli", quietly = TRUE))
+    return(hint)
+
+  # # ide:run: / rstudio:run: links don't support expressions like this.
+  # last_error_unsummarized_callstack <- cli::style_hyperlink(
+  #   "`reticulate::py_last_error()$r_trace$full_call`",
+  #     "rstudio:run:reticulate::py_last_error()$r_trace$full_call")
+  # hint <- cli::col_silver(paste("See", last_error_unsummarized_callstack,
+  #                               "for more details."))
+
+  cli::col_silver(hint)
 }

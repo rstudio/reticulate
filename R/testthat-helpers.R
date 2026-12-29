@@ -109,7 +109,7 @@ skip_if_no_scipy <- function() {
     skip("scipy not available for testing")
 
   scipy <- import("scipy")
-  if (as_numeric_version(scipy$`__version__`) < "1.0")
+  if (clean_version(scipy$`__version__`) < "1.0")
     skip("scipy version is less than v1.0")
 
 }
@@ -142,5 +142,15 @@ skip_if_no_matplotlib <- function() {
 
   if (!py_module_available("matplotlib"))
     skip("matplotlib not available for testing")
+
+}
+
+skip_if_module_not_available <- function(module) {
+
+  skip_on_cran()
+  skip_if_no_python()
+
+  if (!py_module_available(module))
+    skip(paste(module, "not available for testing"))
 
 }

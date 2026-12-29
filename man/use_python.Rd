@@ -22,9 +22,9 @@ use_miniconda(condaenv = NULL, required = NULL)
 \item{python}{The path to a Python binary.}
 
 \item{required}{Is the requested copy of Python required? If \code{TRUE}, an error will be
-emitted if the requested copy of Python does not exist. Otherwise, the
+emitted if the requested copy of Python does not exist. If \code{FALSE}, the
 request is taken as a hint only, and scanning for other versions will still
-proceed.}
+proceed. A value of \code{NULL} (the default), is equivalent to \code{TRUE}.}
 
 \item{version}{The version of Python to use. \code{reticulate} will search for versions of
 Python as installed by the \code{\link[=install_python]{install_python()}} helper function.}
@@ -41,7 +41,12 @@ the one installed by \code{install_miniconda()}.}
 \code{PATH}, as well as other standard locations for Anaconda installations.}
 }
 \description{
-Select the version of Python to be used by \code{reticulate}.
+Manually select the version of Python to be used by \code{reticulate}.
+
+Note that beginning with Reticulate version 1.41, manually selecting a Python
+installation is generally not necessary, as reticulate is able to
+automatically resolve an ephemeral Python environment with all necessary
+Python requirements declared via \code{py_require()}.
 }
 \details{
 The \code{reticulate} package initializes its Python bindings lazily -- that is,

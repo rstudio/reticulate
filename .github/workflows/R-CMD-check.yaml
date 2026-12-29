@@ -10,6 +10,33 @@ on:
 name: R-CMD-check
 
 jobs:
+  windows-legacy-venv:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        # 3.7.1 depends on the shim for venv selection and cleanup.
+        # 3.7.3 recognizes the override and still runs the shim.
+        # 3.7.4 is the first release whose path initializer consumes the override.
+        python: ['3.7.1', '3.7.3', '3.7.4']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - uses: r-lib/actions/setup-r@v2
+      - uses: r-lib/actions/setup-r-dependencies@v2
+      - name: Test embedded Python initialization
+        shell: Rscript {0}
+        env:
+          RETICULATE_PYTHON: ${{ steps.python.outputs.python-path }}
+          RETICULATE_TESTS_ENABLED: 'TRUE'
+        run: |
+          results <- testthat::test_local(filter = "^python-initialize$", stop_on_failure = TRUE)
+          stopifnot(!any(as.data.frame(results)$skipped))
+
   R-CMD-check:
     runs-on: ${{ matrix.config.os }}
 
@@ -21,61 +48,115 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - { os: macOS-latest  , r: 'release', python: '3.9' }
-          - { os: windows-latest, r: 'release', python: '3.9' }
-          - { os: ubuntu-latest , r: 'release', python: '3.9' }
+          - { os: macOS-latest  , r: 'release', python: '' }
+          - { os: windows-latest, r: 'release', python: '' }
+          - { os: windows-11-arm, r: 'release', python: '3.14' }
+          - { os: ubuntu-latest , r: 'release', python: '' }
 
-          - { os: ubuntu-latest, r: 'oldrel-1', python: '3.9' }
-          - { os: ubuntu-latest, r: 'oldrel-2', python: '3.9' }
-          - { os: ubuntu-latest, r: '3.5', python: '3.9' }
-          - { os: ubuntu-latest, r: '3.6', python: '3.8' }
-          # - { os: ubuntu-latest, r: 'devel'   , python: '3.8', http-user-agent: 'release' }
+          - { os: ubuntu-latest, r: 'oldrel-1', python: '3.12' }
+          - { os: ubuntu-latest, r: 'oldrel-2', python: '3.12' }
+          - { os: ubuntu-latest, r: 'oldrel-3', python: '3.12' }
+          - { os: ubuntu-latest, r: 'oldrel-4', python: '3.12' }
+          # https://api.r-hub.io/rversions/resolve/oldrel/4
 
-          - { os: ubuntu-latest, r: 'release', python: '2.7'  }
-          - { os: ubuntu-latest, r: 'release', python: '3.7'  }
-          - { os: ubuntu-latest, r: 'release', python: '3.8'  }
           - { os: ubuntu-latest, r: 'release', python: '3.10' }
           - { os: ubuntu-latest, r: 'release', python: '3.11' }
+          - { os: ubuntu-latest, r: 'release', python: '3.12' }
+          - { os: ubuntu-latest, r: 'release', python: '3.13' }
+          - { os: ubuntu-latest, r: 'release', python: '3.14' }
+
+          - { os: ubuntu-latest, r: 'devel', python: '3.14', http-user-agent: 'release' }
+
+          # test with one debug build of python
+          # disabled; failing presently
+          # - { os: ubuntu-latest , r: 'release', python: 'debug' }
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
+
+      # The discovery test puts x64 Python on PATH to verify that ARM64 R skips it.
+      # The package check embeds the native ARM64 Python installed in the next step.
+      - uses: actions/setup-python@v7
+        if: matrix.config.os == 'windows-11-arm'
+        id: x64
+        with:
+          python-version: ${{ matrix.config.python }}
+          architecture: x64
+
+      - uses: actions/setup-python@v7
+        id: python
+        if: matrix.config.python != '' && matrix.config.python != 'debug'
+        with:
+          python-version: ${{ matrix.config.python }}
 
       - uses: r-lib/actions/setup-pandoc@v2
 
       - uses: r-lib/actions/setup-r@v2
         with:
           r-version: ${{ matrix.config.r }}
+          cran: ${{ matrix.config.os == 'windows-11-arm' && 'https://cran.r-universe.dev' || '' }}
           use-public-rspm: true
           # http-user-agent: ${{ matrix.config.http-user-agent }}
 
-      - uses: actions/setup-python@v4
-        with:
-          python-version: ${{ matrix.config.python }}
-
-      - if: matrix.config.python == '2.7'
-        run: python -m pip install --upgrade --user virtualenv
+      - if: matrix.config.python == 'debug'
+        name: setup python3-dbg
+        run: |
+          # sudo apt-get update
+          sudo apt-get install -y python3-dbg python3-pip python3-venv
+          # sudo rm -f /usr/bin/python3 /usr/bin/python
+          sudo ln -sf /usr/bin/python3-dbg /usr/bin/python3
+          sudo ln -sf /usr/bin/python3-dbg /usr/bin/python
+          echo 'RETICULATE_PYTHON=/usr/bin/python' >> ~/.Renviron
 
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
-          extra-packages: rcmdcheck remotes local::.
-          cache-version: 2
+          extra-packages: any::rcmdcheck local::.
+          cache-version: 5
           upgrade: 'TRUE'
 
+      - name: Test managed uv bootstrap from pwsh
+        if: runner.os == 'Windows' && matrix.config.python == ''
+        shell: pwsh
+        env:
+          RETICULATE_PYTHON: managed
+          RETICULATE_UV: managed
+          R_USER_CACHE_DIR: ${{ runner.temp }}\cold-reticulate-cache
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -Recurse -Force $env:R_USER_CACHE_DIR -ErrorAction SilentlyContinue
+          Rscript --vanilla -e "{ reticulate::import('json'); uv <- reticulate:::uv_binary(FALSE); stopifnot(!is.null(uv), file.exists(uv)) }"
 
       - name: setup r-reticulate venv
+        if: matrix.config.python != '' && matrix.config.python != 'debug'
         shell: Rscript {0}
         run: |
-          # remotes::install_local()
-          reticulate::virtualenv_create("r-reticulate", Sys.which("python"))
-          reticulate::virtualenv_install("r-reticulate",
-            c("docutils", "pandas", "scipy", "matplotlib", "ipython",
-              "tabulate", "plotly", "psutil", "kaleido", "wrapt", "dill"))
-          python <- reticulate::virtualenv_python("r-reticulate")
-          writeLines(sprintf("RETICULATE_PYTHON=%s", python),
-                     Sys.getenv("GITHUB_ENV"))
+          library(reticulate)
+          path_to_venv <- virtualenv_create(
+            envname = "r-reticulate",
+            python = Sys.which("python"), # placed on PATH by the setup-python action
+            requirements = "tests/ci/requirements.txt"
+          )
+          writeLines(
+            paste0("RETICULATE_PYTHON=", virtualenv_python(path_to_venv)),
+            Sys.getenv("GITHUB_ENV"))
+
+#       - name: Setup tmate session
+#         uses: mxschmitt/action-tmate@v3
+
+#       - name: debug
+#         shell: Rscript {0}
+#         run: |
+#           Sys.setenv("_RETICULATE_DEBUG_UV_" = "1")
+#           print(reticulate:::uv_binary(FALSE))
+#           print(reticulate:::uv_binary())
+#           list.files(reticulate:::reticulate_cache_dir(), recursive = TRUE, full.names = TRUE)
+#           print(reticulate:::uv_get_or_create_env())
 
       - uses: r-lib/actions/check-r-package@v2
+        env:
+          RETICULATE_TEST_PYTHON_X64: ${{ steps.x64.outputs.python-path }}
+          RETICULATE_TEST_PYTHON_ARM64: ${{ steps.python.outputs.python-path }}

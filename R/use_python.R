@@ -1,7 +1,15 @@
 
 #' Use Python
 #'
-#' Select the version of Python to be used by `reticulate`.
+#' @description
+#' Manually select the version of Python to be used by `reticulate`.
+#'
+#' Note that beginning with Reticulate version 1.41, manually selecting a Python
+#' installation is generally not necessary, as reticulate is able to
+#' automatically resolve an ephemeral Python environment with all necessary
+#' Python requirements declared via `py_require()`.
+#'
+#' @details
 #'
 #' The `reticulate` package initializes its Python bindings lazily -- that is,
 #' it does not initialize its Python bindings until an API that explicitly
@@ -62,9 +70,9 @@
 #'
 #' @param required
 #'   Is the requested copy of Python required? If `TRUE`, an error will be
-#'   emitted if the requested copy of Python does not exist. Otherwise, the
+#'   emitted if the requested copy of Python does not exist. If `FALSE`, the
 #'   request is taken as a hint only, and scanning for other versions will still
-#'   proceed.
+#'   proceed. A value of `NULL` (the default), is equivalent to `TRUE`.
 #'
 #' @importFrom utils file_test
 #'
@@ -114,20 +122,24 @@ use_python <- function(python, required = NULL) {
   }
 
   if (required) {
-    if (!is.null(prior_required_python <-
-                 .globals$required_python_version) &&
+    # warn if we're overriding a previous request that will be ignored.
+    prior_required_python <- .globals$required_python_version
+    if (!is.null(prior_required_python) &&
         !isTRUE(canonical_path(prior_required_python) == canonical_path(python)))
-      warningf(
-        'Previous request to `use_python("%s", required = TRUE)` will be ignored. It is superseded by request to `use_python("%s")',
+      warningf(paste(
+        'Previous request to `use_python("%s", required = TRUE)` will be ignored.',
+        'It is superseded by request to `use_python("%s")'),
         prior_required_python, python)
 
     .globals$required_python_version <- python
 
-    if (!is.na(python_w_precedence <-
-               Sys.getenv("RETICULATE_PYTHON", NA)) &&
+    # warn if this setting will be ignored because RETICULATE_PYTHON is set
+    python_w_precedence <- Sys.getenv("RETICULATE_PYTHON", NA)
+    if (!is.na(python_w_precedence) &&
         !isTRUE(canonical_path(python_w_precedence) == canonical_path(python)))
-      warningf(
-        'The request to `use_python("%s")` will be ignored because the environment variable RETICULATE_PYTHON is set to "%s"',
+      warningf(paste(
+        'The request to `use_python("%s")` will be ignored because the',
+        'environment variable RETICULATE_PYTHON is set to "%s"'),
         python, python_w_precedence)
   }
 
@@ -193,7 +205,14 @@ use_condaenv <- function(condaenv = NULL, conda = "auto", required = NULL) {
   #
   # TODO: what if there are multiple conda installations? users could still
   # use 'use_python()' explicitly to target a specific install
-  conda <- conda_binary(conda)
+  conda <- tryCatch(conda_binary(conda), error = identity)
+  if (inherits(conda, "error")) {
+    if (required)
+      stop(conda)
+    else
+      return(invisible(NULL))
+  }
+
   if (identical(condaenv, "base")) {
     bin <- dirname(conda)
     suffix <- if (is_windows()) "../python.exe" else "python"
@@ -259,20 +278,10 @@ use_miniconda <- function(condaenv = NULL, required = NULL) {
 
 use_python_required <- function() {
 
-  # for now, assume that calls from within a package's .onLoad() are
+  # for now, assume that calls from within package load hooks are
   # advisory, but we may consider relaxing this in the future
-  calls <- sys.calls()
-  for (call in calls) {
-
-    match <-
-      length(call) >= 2 &&
-      identical(call[[1L]], as.name("runHook")) &&
-      identical(call[[2L]], ".onLoad")
-
-    if (match)
-      return(FALSE)
-
-  }
+  if (is_package_loading())
+    return(FALSE)
 
   # default to TRUE
   TRUE

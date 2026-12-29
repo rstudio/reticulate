@@ -43,7 +43,7 @@ cache_eng_python <- (function() {
     # is the module 'dill' loadable and recent enough?
     closure$dill <- tryCatch(import("dill"), error = identity)
     if (!inherits(dill, "error")) {
-      dill_version <- as_numeric_version(dill$`__version__`)
+      dill_version <- numeric_version(clean_version(dill$`__version__`))
       if (dill_version >= MINIMUM_DILL_VERSION)
         return(TRUE)
     } else {

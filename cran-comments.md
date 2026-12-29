@@ -1,16 +1,10 @@
-Hotfix release to restore compatibility with R 3.5
+New features and fixes. See NEWS.md for details.
 
 ## R CMD check results
 
+0 errors, 0 warnings, 0 notes on macOS arm64 with R 4.6.1.
+
 ## revdepcheck results
 
-We checked 178 reverse dependencies, comparing R CMD check results across CRAN and dev versions of this package.
-
- * We saw 0 new problems
- * We failed to check 1 packages
-
-Issues with CRAN packages are summarised below.
-
-### Failed to check
-
-* Platypus (NA)
+We checked 360 reverse dependencies against reticulate 1.47.0 and 1.48.0.
+All checks completed. We saw no new problems.

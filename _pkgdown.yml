@@ -2,13 +2,19 @@
 url: https://rstudio.github.io/reticulate
 
 template:
-  params:
-    bootswatch: flatly
+  bootstrap: 5
+  bootswatch: flatly
 
 development:
   mode: auto
 
 reference:
+
+  - title: "Python Requirements"
+    contents:
+      - py_require
+      - py_write_requirements
+      - py_read_requirements
 
   - title: "Python Execution"
     contents:
@@ -69,6 +75,7 @@ reference:
       - py_to_r
       - r_to_py
       - as.character.python.builtin.bytes
+      - as.character.python.builtin.str
       - py_is_null_xptr
       - py_id
       - py_len
@@ -91,9 +98,11 @@ reference:
     contents:
       - py_install
       - py_list_packages
-      - configure_environment
       - virtualenv-tools
+      - configure_environment
       - conda-tools
+      - conda_run2
+      - uv_run_tool
 
   - title: "Miniconda"
     contents:

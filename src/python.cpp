@@ -4690,8 +4690,7 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     {"uint16[pyarrow]", "UInt16"},
     {"uint32[pyarrow]", "UInt32"},
     {"uint64[pyarrow]", "UInt64"},
-    {"halffloat[pyarrow]", "Float64"},
-    {"float[pyarrow]", "Float64"},
+    {"float[pyarrow]", "Float32"},
     {"double[pyarrow]", "Float64"},
     {"bool[pyarrow]", "boolean"},
     {"string[pyarrow]", "string"},
@@ -4856,22 +4855,12 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       if (missing.is_null())
         throw PythonException(py_fetch_error());
 
-      PyObjectPtr values;
-      if (kind == "f") {
-        // Nulls become NaN here, but `missing` tells them from real NaNs.
-        PyObjectPtr array(PyObject_CallMethod(arrow, "to_numpy", NULL));
-        if (array.is_null())
-          throw PythonException(py_fetch_error());
-        values.assign(PyObject_CallMethod(array, "astype", "s", "float64"));
-      } else {
-        // Fill nulls first. Otherwise integers with nulls become doubles.
-        PyObjectPtr zero(PyLong_FromLong(0));
-        PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O",
-                                               kind == "b" ? Py_False : zero.get()));
-        if (filled.is_null())
-          throw PythonException(py_fetch_error());
-        values.assign(PyObject_CallMethod(filled, "to_numpy", NULL));
-      }
+      // Fill nulls first. Otherwise integers with nulls become doubles.
+      PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
+      PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
+      if (filled.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr values(PyObject_CallMethod(filled, "to_numpy", NULL));
       if (values.is_null())
         throw PythonException(py_fetch_error());
       return nullable_dtypes.at(arrow_dtype->second)(values, missing);

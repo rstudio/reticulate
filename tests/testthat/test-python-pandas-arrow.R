@@ -33,10 +33,6 @@ test_that("Arrow-backed pandas columns convert to R vectors", {
   for (type in c("float32", "float64"))
     check("[1.5, None, float('nan'), float('inf')]", type, c(1.5, NA, NaN, Inf))
   np <- import("numpy", convert = FALSE)
-  half <- pa$array(np$array(c(1.5, NaN), dtype = "float16"))
-  half <- pd$Series(pd$arrays$ArrowExtensionArray(half))
-  expect_identical(py_to_r(half$to_frame("x"))$x, c(1.5, NaN))
-
   # A NaN with the same bits as R's NA is still a NaN.
   nan <- pa$array(np$array(c(NA_real_, 1)), from_pandas = FALSE)
   nan <- pd$Series(pd$arrays$ArrowExtensionArray(nan))
@@ -77,13 +73,17 @@ test_that("other Arrow types, indexes, and categories are unchanged", {
 
   # Extension types with integer storage, and subclasses without chunks
   other <- py_run_string("
-import numpy as np, pandas as pd, pyarrow as pa
+import pandas as pd, pyarrow as pa
 class Metric(pa.ExtensionType):
-    def __init__(self): super().__init__(pa.int64(), 'reticulate.metric')
+    def __init__(self):
+        import pyarrow as pa
+        super().__init__(pa.int64(), 'reticulate.metric')
     def __arrow_ext_serialize__(self): return b''
     @classmethod
     def __arrow_ext_deserialize__(cls, storage_type, serialized): return cls()
-    def to_pandas_dtype(self): return np.dtype('int64')
+    def to_pandas_dtype(self):
+        import numpy as np
+        return np.dtype('int64')
 class Contiguous(pd.arrays.ArrowExtensionArray):
     def __arrow_array__(self, type=None):
         return super().__arrow_array__(type).combine_chunks()
@@ -93,7 +93,7 @@ df = pd.DataFrame({
     'number': Contiguous(pa.array([1, None])),
     'string': Contiguous(pa.array(['a', None])),
 })
-", convert = FALSE)$df
+", local = TRUE, convert = FALSE)$df
   for (column in as.list(py_to_r(other)))
     expect_true(is_py_object(column))
 

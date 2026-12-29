@@ -40,9 +40,9 @@
   those created by `df$z <- scale(df$x)`. Previously, pandas rejected them
   (@greglum, #1985).
 
-- `r_to_py()` now preserves each column when converting a data frame with
-  duplicate column names to pandas. Previously, earlier columns with a
-  repeated name were overwritten by the last one (@greglum).
+- `r_to_py()` now keeps every column of a data frame with duplicate column
+  names. Previously, all columns with the same name got the values of the last
+  one (@greglum).
 
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.

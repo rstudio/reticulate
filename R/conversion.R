@@ -342,10 +342,11 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
 
   pd <- import("pandas", convert = FALSE)
 
-  col_names <- names(x)
-  has_dup <- anyDuplicated(col_names) > 0L ||
-    (anyNA(col_names) && "NA" %in% col_names)
-  if (has_dup)
+  # columns are collected in a dict, so repeated names need temporary keys
+  # (paste0() because a missing name becomes "NA")
+  labels <- names(x)
+  repeated <- anyDuplicated(paste0(labels)) > 0L
+  if (repeated)
     attr(x, "names") <- as.character(seq_along(x))
 
   # manually convert each column to associated Python vector type
@@ -357,8 +358,8 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
 
   # preserve column order without reindexing and copying the completed frame
   pdf <- pd$DataFrame(columns, columns = as.list(names(x)))
-  if (has_dup)
-    pdf$columns <- as.list(col_names)
+  if (repeated)
+    pdf$columns <- as.list(labels)
 
   # copy over row names if they exist
   rni <- .row_names_info(x, type = 0L)

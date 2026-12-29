@@ -38,10 +38,24 @@ pip_install <- function(python,
   args <- c(args, pip_options)
 
 
+  # figure out if we should go through conda_run2()
+  if (identical(conda, "auto")) {
+    info <- python_info(python)
+    if (info$type != "conda" || numeric_conda_version(info$conda) < "4.9")
+      conda <- NULL
+  }
+  use_conda_run <- !(is.null(conda) || identical(conda, FALSE))
+
   if (!is.null(packages)) {
-  # quote in case of version constraints like 'Pillow<8.3'
-  # but don't double quote if already quoted
-    packages <- maybe_shQuote(gsub("[\"']", "", packages))
+    # quote in case of version constraints like 'Pillow<8.3'
+    # but don't double quote if already wrapped in outer quotes
+    packages <- sub("^'([^']+)'$|^\"([^\"]+)\"$", "\\1\\2", packages)
+    if (is_windows() && use_conda_run) {
+      # conda_run2_windows() writes a .bat file where \" from shQuote()
+      # does not escape double quotes for cmd.exe
+      packages <- gsub('"', "", packages, fixed = TRUE)
+    }
+    packages <- maybe_shQuote(packages)
     args <- c(args, packages)
   }
 
@@ -49,14 +63,7 @@ pip_install <- function(python,
     args <- c(args, "-r", maybe_shQuote(requirements))
   }
 
-  # figure out if we should go though conda_run()
-  if (conda == "auto") {
-    info <- python_info(python)
-    if (info$type != "conda" || numeric_conda_version(info$conda) < "4.9")
-      conda <- NULL
-  }
-
-  result <- if (is.null(conda) || identical(conda, FALSE)) {
+  result <- if (!use_conda_run) {
     local_prefix_python_lib_to_ld_library_path(python)
     system2t(python, args)
   } else

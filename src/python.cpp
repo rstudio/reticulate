@@ -1826,8 +1826,10 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     SET_VECTOR_ELT(values, i, value);
     if (simplify)
       simplify = scalars.accepts(item, input, value);
-    // Subclasses have their own class first and can have their own method.
+    // Other types, such as subclasses, can have their own methods. A class
+    // filter can rename any type, so check the name in Python and in R.
     if (date_type == NULL && is_py_object(input) &&
+        std::strcmp(Py_TYPE(item)->tp_name, "datetime.date") == 0 &&
         std::strcmp(CHAR(STRING_ELT(Rf_getAttrib(input, R_ClassSymbol), 0)),
                     "datetime.date") == 0)
       date_type = Py_TYPE(item);

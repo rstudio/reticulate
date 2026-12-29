@@ -312,21 +312,22 @@ test_that("py_require() virtualenv warning uses exact PEP 503 package names", {
     library(reticulate)
     use_virtualenv(.(venv), required = TRUE)
     named <- "pip @ file:///tmp/pip-26.3.1-py3-none-any.whl"
-    py_require(c(named, "widget-1.0-py3-none-any.whl"), action = "set")
+    py_require(c(named, "NumPy==2.6.0", "widget-1.0-py3-none-any.whl"), action = "set")
     msgs <- character()
     testthat::with_mocked_bindings(
       withCallingHandlers(py_config(), warning = function(w) {
         msgs <<- c(msgs, conditionMessage(w)); invokeRestart("muffleWarning")
       }),
       uv_binary = function(...) "/fake/uv",
-      uv_exec = function(...) c("Would install 2 packages", " - pip==26.2",
+      uv_exec = function(...) c("Would install 3 packages", " ~ numpy==2.6.0",
+                                " - pip==26.2",
                                 " + pip @ file:///tmp/pip-26.3.1-py3-none-any.whl",
                                 " + widget @ file:///tmp/widget-1.0-py3-none-any.whl"),
       .package = "reticulate"
     )
     stopifnot(length(msgs) == 1L)
     listed <- trimws(strsplit(msgs, "\n", fixed = TRUE)[[1L]][[2L]])
-    stopifnot(identical(listed, paste(named, "widget")))
+    stopifnot(identical(listed, paste(named, "NumPy==2.6.0 widget")))
   })
   res_direct <- do.call(r_session, list(force_managed_python = FALSE, echo = FALSE, exprs = expr_direct))
   expect_null(attr(res_direct, "status", exact = TRUE), info = paste(res_direct, collapse = "\n"))

@@ -45,12 +45,24 @@ test_that("one-column matrices in data frames convert like vectors", {
   }
 })
 
+test_that("one-column matrices convert when NumPy loads after initialization", {
+  skip_if_no_pandas()
+  values <- in_fresh_r({
+    library(reticulate)
+    df <- data.frame(id = 1:3)
+    df$x <- scale(df$id)
+    py_to_r(r_to_py(df)$x$tolist())
+  }, python = py_exe(), delay_numpy = TRUE)
+  expect_identical(values, c(-1, 0, 1))
+})
+
 test_that("other two-dimensional data frame columns are not flattened", {
   skip_if_no_pandas()
   withr::local_options(reticulate.pandas_use_nullable_dtypes = FALSE)
 
   df <- data.frame(id = 1:3)
-  for (x in list(matrix(1:6, ncol = 2L), data.frame(y = 1:3))) {
+  for (x in list(matrix(1:6, ncol = 2L), matrix(raw(6), ncol = 2L),
+                 data.frame(y = 1:3))) {
     df$x <- x
     expect_error(r_to_py(df), "1-dimensional")
   }

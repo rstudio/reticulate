@@ -241,3 +241,28 @@ test_that("can call super from an inherited class", {
   expect_equal(x$b, 20)
   expect_equal(x$c, 30)
 })
+
+test_that("PyClass() preserves method names regardless of scope or dict() arguments", {
+  skip_if_no_python()
+
+  # put a Python object named `model` on the search path for this test only
+  withr::local_environment(list2env(list(model = py_eval("object()"))))
+
+  Names <- PyClass("Names", list(
+    convert = function(self) "convert method",
+    bases = function(self) "bases method",
+    builtins = function(self) "builtins method",
+    `1` = function(self) "1 method",
+    model = function(self) "model method"
+  ))
+
+  x <- Names()
+  expect_equal(x$convert(), "convert method")
+  expect_equal(x$bases(), "bases method")
+  expect_equal(x$builtins(), "builtins method")
+  expect_equal(x$`1`(), "1 method")
+  expect_equal(x$model(), "model method")
+
+  EmptyClass <- PyClass("EmptyClass")
+  expect_s3_class(EmptyClass(), "EmptyClass")
+})

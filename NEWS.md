@@ -1,5 +1,9 @@
 # reticulate (development version)
 
+- `PyClass()` now accepts methods named `convert`. It also no longer loses
+  methods named `bases`, `builtins`, a number such as `1`, or the same as a
+  Python object in the global environment (@greglum).
+
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 

@@ -40,6 +40,10 @@
   those created by `df$z <- scale(df$x)`. Previously, pandas rejected them
   (@greglum, #1985).
 
+- `r_to_py()` now converts a missing factor level, such as from `addNA()`, to
+  a missing value in a pandas data frame instead of the text `"NA"`
+  (@greglum).
+
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
 

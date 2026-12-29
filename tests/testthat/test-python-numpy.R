@@ -42,6 +42,14 @@ test_that("NumPy integer arrays and scalars use the matching R storage type", {
   }
 })
 
+test_that("empty numeric array indices select no elements", {
+  skip_if_no_numpy()
+  x <- np_array(1:3)
+  key <- array(numeric())
+  expect_identical(dim(x[key]), 0L)
+  expect_identical(dim(x[[key]]), 0L)
+})
+
 test_that("Numpy scalars are converted to R vectors", {
   skip_if_no_numpy()
   np <- import("numpy")

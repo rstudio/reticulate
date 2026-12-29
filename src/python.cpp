@@ -5011,6 +5011,8 @@ PyObject* r_to_py_pandas_nullable_series(const RObject& column, SEXP dim) {
   PyTuple_SetItem(args, 2, Py_False);                                  // copy=False
 
   PyObject* pd_col(PyObject_Call(constructor, args, NULL));
+  if (!pd_col)
+    throw PythonException(py_fetch_error());
   return pd_col;
 }
 

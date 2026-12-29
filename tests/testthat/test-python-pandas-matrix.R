@@ -55,6 +55,10 @@ test_that("other two-dimensional data frame columns are not flattened", {
     expect_error(r_to_py(df), "1-dimensional")
   }
 
+  withr::local_options(reticulate.pandas_use_nullable_dtypes = TRUE)
+  df$x <- matrix(1:6, ncol = 2L)
+  expect_error(r_to_py(df), class = "python.builtin.ValueError")
+
   # Methods for matrix subclasses still receive the original dimensions.
   registerS3method("r_to_py", "reticulate_test_matrix", function(x, convert = FALSE) {
     np_array(paste(dim(x), collapse = "x"))

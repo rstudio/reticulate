@@ -89,6 +89,15 @@
   [`withr::with_seed()`](https://withr.r-lib.org/reference/with_seed.html)
   in an R callback.
 
+- In
+  [`repl_python()`](https://rstudio.github.io/reticulate/dev/reference/repl_python.md),
+  system command output can now be assigned to names longer than one
+  character, attributes, and tuple targets, as in `files = !ls` and
+  `first, *rest = !ls`. A bare `!!ls` captures output again. `%cd` now
+  accepts quoted paths and history searches such as `%cd -regex`
+  ([@greglum](https://github.com/greglum),
+  [\#1993](https://github.com/rstudio/reticulate/issues/1993)).
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 

@@ -21,6 +21,13 @@
   corresponding attribute only if item lookup fails, evaluating a
   fallback property once instead of twice.
 
+- The default `[[` and `[` methods for Python objects now accept
+  character vectors of any length as item keys. For example,
+  `df[c("a", "b")]` selects two columns of a pandas data frame.
+  Previously, only a single string worked
+  ([@greglum](https://github.com/greglum),
+  [\#1988](https://github.com/rstudio/reticulate/issues/1988)).
+
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 

@@ -1492,9 +1492,12 @@ PyObject* pandas_arrays () {
   STATIC_MODULE("pandas.arrays")
 }
 
+static inline bool is_unicode_string(PyObject* x) {
+  // Avoid a call to PyType_GetFlags() for ordinary Python strings.
+  return PyUnicode_CheckExact(x) || PyUnicode_Check(x);
+}
+
 bool is_pandas_na_like(PyObject* x, PyObject* na) {
-  if (PyUnicode_CheckExact(x))
-    return false;
   if (x == na || x == Py_None)
     return true;
   // np.nan is not the only NaN object, for example after unpickling.
@@ -1504,7 +1507,8 @@ bool is_pandas_na_like(PyObject* x, PyObject* na) {
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
-  SEXP value = is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_char(pyStr);
+  bool missing = !is_unicode_string(pyStr) && is_pandas_na_like(pyStr, na);
+  SEXP value = missing ? NA_STRING : as_r_char(pyStr);
   SET_STRING_ELT(rArray, i, value);
 }
 
@@ -1851,7 +1855,9 @@ static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
   bool can_borrow = (PyArray_FLAGS(array) & NPY_ARRAY_FARRAY_RO) == NPY_ARRAY_FARRAY_RO;
   PyObject** items = can_borrow ? static_cast<PyObject**>(PyArray_DATA(array)) : copy();
   for (npy_intp i = 0; i < len; ++i) {
-    if (is_python_str(items[i]) || is_pandas_na_like(items[i], na))
+    // Check missing values before the more expensive NumPy scalar lookup.
+    if (is_unicode_string(items[i]) || is_pandas_na_like(items[i], na) ||
+        is_numpy_str(items[i]))
       continue;
 
     // A custom py_to_r() method can mutate the remaining elements.

@@ -294,8 +294,16 @@ repl_python <- function(
           s <- str_split1_on_first(trimmed, "\\s*=\\s*")
           target <- s[[1]]
           magic <- str_drop_prefix(s[2L], "%")
-          py$`_` <- .globals$py_last_value <- invoke_magic(magic)
-          py_run_string(sprintf("%s = _", target), local = FALSE, convert = FALSE)
+          val <- invoke_magic(magic)
+          main <- import_main(convert = FALSE)
+          tmp <- "__reticulate_magic_value__"
+          while (py_has_attr(main, tmp) || grepl(tmp, target, fixed = TRUE))
+            tmp <- paste0(tmp, "_")
+          py_set_attr(main, tmp, val)
+          tryCatch(
+            py_run_string(sprintf("%s = %s", target, tmp), local = FALSE, convert = FALSE),
+            finally = py_del_attr(main, tmp)
+          )
           return()
         }
       }
@@ -460,13 +468,6 @@ invoke_magic <- function(command) {
     dh
   }
 
-  unquote_path <- function(path) {
-    if (length(path) == 1L && (grepl('^"[^"]*"$', path) || grepl("^'[^']*'$", path)))
-      substr(path, 2L, nchar(path) - 1L)
-    else
-      path
-  }
-
   if (cmd == "cd") {
     hist <- get_dhist()
 
@@ -503,7 +504,10 @@ invoke_magic <- function(command) {
     } else {
       # strings auto complete as fs locations in RStudio IDE, so as a convenience
       # we accept quoted file paths and unquote them here.
-      dir <- unquote_path(args)
+      dir <- if (grepl('^"[^"]*"$', args) || grepl("^'[^']*'$", args))
+        substr(args, 2L, nchar(args) - 1L)
+      else
+        args
     }
 
     return(setwd2(dir))
@@ -569,7 +573,7 @@ invoke_magic <- function(command) {
     # reexecution of symbols from history,
     # reexecution of namespace objects annotated by ipython shell with original source
     # ipython extensions
-    file <- unquote_path(args)
+    file <- gsub("[\"']", "", args)
     if (!file.exists(file))
       stop("Python file not found: ", file)
     py_run_file(file, local = FALSE, convert = FALSE)
@@ -590,10 +594,9 @@ invoke_magic <- function(command) {
 # expand bare `!!` magics or `lhs = !!` where lhs is a dotted name or tuple
 repl_expand_bangbang <- function(line) {
   sub(
-    "^(\\s*(?:[[:alnum:]_(*][[:alnum:][:blank:]()_,.*]*=\\s*)?)!!",
+    "^(\\s*([[:alnum:]_(*][[:alnum:][:blank:]()_,.*]*=\\s*)?)!!",
     "\\1%system ",
-    line,
-    perl = TRUE
+    line
   )
 }
 

@@ -111,9 +111,10 @@ test_that("%cd handles quoted paths, spaces, and history regexes", {
   repl_python(input = "%cd -")
   expect_equal(norm(getwd()), norm(d_dashnum))
 
-  script <- file.path(d_apos, "run test.py")
+  script <- file.path(d_space, "script.py")
   writeLines("run_magic_ok = 42", script)
-  repl_python(input = sprintf('%%run "%s"', script))
+  setwd(td)
+  repl_python(input = '%run "my dir"/script.py')
   expect_identical(py_eval("run_magic_ok"), 42L)
 
 })
@@ -158,6 +159,16 @@ test_that("%system, !", {
   ))
   expect_equal(py_eval("obj.attr"), files)
 
+  repl_python(input = c(
+    "import types",
+    "_ = types.SimpleNamespace()",
+    "holder = _",
+    "_.attr = !ls"
+  ))
+  expect_true(py_eval("_ is holder"))
+  expect_equal(py_eval("holder.attr"), files)
+  expect_false(py_eval("'__reticulate_magic_value__' in globals()"))
+
   repl_python(input = "first_file, *other_files = !ls")
   expect_equal(py_eval("first_file"), files[1])
   expect_equal(py_eval("other_files"), files[-1])
@@ -168,6 +179,13 @@ test_that("%system, !", {
 
   repl_python(input = "cur_dir = %pwd")
   expect_equal(py_eval("cur_dir"), getwd())
+
+  if (isTRUE(l10n_info()[["UTF-8"]])) {
+    repl_python(input = "r\u00e9sultat = !!ls")
+    expect_equal(py_eval("r\u00e9sultat"), files)
+    repl_python(input = "r\u00e9sultat2 = !ls")
+    expect_equal(py_eval("r\u00e9sultat2"), files)
+  }
 
   repl_python(input = "!!ls")
   expect_equal(py_eval("_"), files)

@@ -50,6 +50,74 @@ test_that("%pwd, %cd", {
 
 })
 
+test_that("%cd handles quoted paths, spaces, and history regexes", {
+
+  owd <- getwd()
+  local_quiet_repl()
+
+  td <- tempfile("repl-cd-")
+  dir.create(td)
+  withr::defer(unlink(td, recursive = TRUE))
+  withr::defer(setwd(owd))
+
+  d_space <- file.path(td, "my dir")
+  d_apos <- file.path(td, "O'Brien")
+  d_dash <- file.path(td, "-dashdir")
+  d_dashnum <- file.path(td, "dir-2")
+  dir.create(d_space)
+  dir.create(d_apos)
+  dir.create(d_dash)
+  dir.create(d_dashnum)
+
+  norm <- function(p) normalizePath(p, winslash = "/", mustWork = TRUE)
+
+  setwd(td)
+  repl_python(input = '%cd "my dir"')
+  expect_equal(norm(getwd()), norm(d_space))
+
+  repl_python(input = "%cd ..")
+  expect_equal(norm(getwd()), norm(td))
+
+  repl_python(input = "%cd 'my dir'")
+  expect_equal(norm(getwd()), norm(d_space))
+
+  repl_python(input = "%cd ..")
+  repl_python(input = "%cd my dir")
+  expect_equal(norm(getwd()), norm(d_space))
+
+  repl_python(input = "%cd ..")
+  repl_python(input = '%cd "O\'Brien"')
+  expect_equal(norm(getwd()), norm(d_apos))
+
+  repl_python(input = "%cd ..")
+  repl_python(input = "%cd O'Brien")
+  expect_equal(norm(getwd()), norm(d_apos))
+
+  repl_python(input = "%cd ..")
+  repl_python(input = '%cd "-dashdir"')
+  expect_equal(norm(getwd()), norm(d_dash))
+
+  repl_python(input = "%cd ..")
+  repl_python(input = "%cd dir-2")
+  expect_equal(norm(getwd()), norm(d_dashnum))
+
+  repl_python(input = "%cd ..")
+  repl_python(input = "%cd -dir-2")
+  expect_equal(norm(getwd()), norm(d_dashnum))
+
+  repl_python(input = "%cd -my dir")
+  expect_equal(norm(getwd()), norm(d_space))
+
+  repl_python(input = "%cd -")
+  expect_equal(norm(getwd()), norm(d_dashnum))
+
+  script <- file.path(d_apos, "run test.py")
+  writeLines("run_magic_ok = 42", script)
+  repl_python(input = sprintf('%%run "%s"', script))
+  expect_identical(py_eval("run_magic_ok"), 42L)
+
+})
+
 
 
 test_that("%env", {
@@ -75,8 +143,49 @@ test_that("%system, !", {
 
   local_quiet_repl()
 
+  files <- system("ls", intern = TRUE)
+
   repl_python(input = "x = !ls")
-  expect_equal(py_eval("x"), system("ls", intern = TRUE))
+  expect_equal(py_eval("x"), files)
+
+  repl_python(input = "files = !ls")
+  expect_equal(py_eval("files"), files)
+
+  repl_python(input = c(
+    "import types",
+    "obj = types.SimpleNamespace()",
+    "obj.attr = !ls"
+  ))
+  expect_equal(py_eval("obj.attr"), files)
+
+  repl_python(input = "first_file, *other_files = !ls")
+  expect_equal(py_eval("first_file"), files[1])
+  expect_equal(py_eval("other_files"), files[-1])
+
+  repl_python(input = "(first_file, *other_files) = !ls")
+  expect_equal(py_eval("first_file"), files[1])
+  expect_equal(py_eval("other_files"), files[-1])
+
+  repl_python(input = "cur_dir = %pwd")
+  expect_equal(py_eval("cur_dir"), getwd())
+
+  repl_python(input = "!!ls")
+  expect_equal(py_eval("_"), files)
+
+  repl_python(input = c(
+    's = "files = !ls"',
+    'd = {}',
+    'd["a = !ls"] = 1',
+    'd["a"] = "files = !ls"',
+    'ml = """',
+    'files = !ls',
+    '!!ls',
+    '"""'
+  ))
+  expect_identical(py_eval("s"), "files = !ls")
+  expect_identical(py_eval('d["a = !ls"]'), 1L)
+  expect_identical(py_eval('d["a"]'), "files = !ls")
+  expect_identical(py_eval("ml"), "\nfiles = !ls\n!!ls\n")
 
 })
 
@@ -182,5 +291,17 @@ test_that("repl_expand_bangbang handles assignment forms", {
   expect_identical(
     reticulate:::repl_expand_bangbang("value = \"!!\""),
     "value = \"!!\""
+  )
+  expect_identical(
+    reticulate:::repl_expand_bangbang("!!cmd"),
+    "%system cmd"
+  )
+  expect_identical(
+    reticulate:::repl_expand_bangbang("  !!cmd"),
+    "  %system cmd"
+  )
+  expect_identical(
+    reticulate:::repl_expand_bangbang("  = !!cmd"),
+    "  = !!cmd"
   )
 })

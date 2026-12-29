@@ -273,7 +273,7 @@ repl_python <- function(
 
         # user intends to capture output from system command in var
         # e.g.:   x = !ls
-        if (grepl("^[[:alnum:]_.]\\s*=\\s*!", trimmed))
+        if (grepl("^[[:alnum:]_(*][[:alnum:][:blank:]()_,.*]*=\\s*!", trimmed))
           trimmed <- sub("=\\s*!", "= %system ", trimmed)
 
         # magic
@@ -290,7 +290,7 @@ repl_python <- function(
 
         # capture output from magic command in var
         #   # e.g.:   x = %env USER
-        if (grepl("^[[:alnum:][:blank:]()_,.*]+=\\s*%", trimmed)) {
+        if (grepl("^[[:alnum:]_(*][[:alnum:][:blank:]()_,.*]*=\\s*%", trimmed)) {
           s <- str_split1_on_first(trimmed, "\\s*=\\s*")
           target <- s[[1]]
           magic <- str_drop_prefix(s[2L], "%")
@@ -460,36 +460,39 @@ invoke_magic <- function(command) {
     dh
   }
 
+  unquote_path <- function(path) {
+    if (length(path) == 1L && (grepl('^"[^"]*"$', path) || grepl("^'[^']*'$", path)))
+      substr(path, 2L, nchar(path) - 1L)
+    else
+      path
+  }
+
   if (cmd == "cd") {
-     hist <- get_dhist()
+    hist <- get_dhist()
 
     if (length(args) != 1)
-       stop("%cd magic takes 1 argument, received: ", command)
+      stop("%cd magic takes 1 argument, received: ", command)
 
-     dir <- gsub("[\"']", "", args)
-     # strings auto complete as fs locations in RStudio IDE, so as a convenience
-     # we accept quoted file paths and unquote them here.
-
-     setwd2 <- function(dir) {
-       old_wd <- setwd(dir)
-       new_wd <- getwd()
-       cat(new_wd, "\n", sep = "")
-       hist$append(new_wd)
-       invisible(old_wd)
-     }
+    setwd2 <- function(dir) {
+      old_wd <- setwd(dir)
+      new_wd <- getwd()
+      cat(new_wd, "\n", sep = "")
+      hist$append(new_wd)
+      invisible(old_wd)
+    }
 
     if (startsWith(args, "-")) {
       if (args == "-") {
         dir <- hist[-2L]
-      } else if (grepl("-[0-9]+$", args)) {
+      } else if (grepl("^-[0-9]+$", args)) {
         dir <- hist[as.integer(args)]
       } else {
         # partial matching by regex
-        hist <- import_builtins()$list(hist)
+        dirs <- import_builtins()$list(hist)
         re <- str_drop_prefix(args, "-")
         if (is_windows())
           re <- gsub("[/]", "\\", re, fixed = TRUE)
-        dir <- grep(re, hist, perl = TRUE, value = TRUE)
+        dir <- grep(re, dirs, perl = TRUE, value = TRUE)
         if (!length(dir))
           stop("No matching directory found in history for ", dQuote(re), ".",
                "\nSee history with %dhist")
@@ -497,8 +500,11 @@ invoke_magic <- function(command) {
         dir <- dir[[length(dir)]] # pick most recent match
       }
       # not implemented, -b bookmarks, -q quiet
-    } else
-      dir <- args
+    } else {
+      # strings auto complete as fs locations in RStudio IDE, so as a convenience
+      # we accept quoted file paths and unquote them here.
+      dir <- unquote_path(args)
+    }
 
     return(setwd2(dir))
   }
@@ -563,7 +569,7 @@ invoke_magic <- function(command) {
     # reexecution of symbols from history,
     # reexecution of namespace objects annotated by ipython shell with original source
     # ipython extensions
-    file <- gsub("[\"']", "", args)
+    file <- unquote_path(args)
     if (!file.exists(file))
       stop("Python file not found: ", file)
     py_run_file(file, local = FALSE, convert = FALSE)
@@ -584,7 +590,7 @@ invoke_magic <- function(command) {
 # expand bare `!!` magics or `lhs = !!` where lhs is a dotted name or tuple
 repl_expand_bangbang <- function(line) {
   sub(
-    "^([[:alnum:][:blank:]()_,.*]+=\\s*)!!",
+    "^(\\s*(?:[[:alnum:]_(*][[:alnum:][:blank:]()_,.*]*=\\s*)?)!!",
     "\\1%system ",
     line,
     perl = TRUE

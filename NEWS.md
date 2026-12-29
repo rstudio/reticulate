@@ -148,6 +148,10 @@
   to numeric sparse matrices from the Matrix package. Previously, Boolean and
   most integer types raised an error (@greglum, #1987).
 
+- `PyClass()` now accepts methods named `convert`. It also no longer loses
+  methods named `bases`, `builtins`, a number such as `1`, or the same as a
+  Python object in the global environment (@greglum, #1999).
+
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.
 

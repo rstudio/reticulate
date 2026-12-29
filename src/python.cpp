@@ -4476,10 +4476,10 @@ public:
 
 template <int RTYPE, typename T>
 RObject pandas_nullable_copy(const PandasBuffer<T>& data,
-                            const PandasBuffer<npy_bool>& mask) {
+                            const PandasBuffer<npy_bool>* mask) {
   Vector<RTYPE> output = no_init(data.size());
   for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
-    if (mask[i])
+    if (mask && (*mask)[i])
       output[i] = Rcpp::traits::get_na<RTYPE>();
     else if (RTYPE == LGLSXP)
       output[i] = data[i] != 0;
@@ -4494,20 +4494,25 @@ RObject pandas_nullable_copy(const PandasBuffer<T>& data,
 template <typename T, int RTYPE = INTSXP>
 RObject pandas_nullable_values(PyObject* values, PyObject* missing) {
   PandasBuffer<T> data(values);
+  auto copy = [&](const PandasBuffer<npy_bool>* mask) {
+    // Choose the result type before allocating it. R reserves INT_MIN for NA.
+    // Missing entries were filled with zero, which is always in range.
+    if (RTYPE == INTSXP && sizeof(T) >= sizeof(int)) {
+      for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
+        double value = data[i];
+        if (value <= INT_MIN || value > INT_MAX)
+          return pandas_nullable_copy<REALSXP>(data, mask);
+      }
+    }
+    return pandas_nullable_copy<RTYPE>(data, mask);
+  };
+
+  if (!missing)
+    return copy(nullptr);
   PandasBuffer<npy_bool> mask(missing);
   if (data.size() != mask.size())
     stop("Nullable values and mask differ in length");
-
-  // Choose the result type before allocating it. R reserves INT_MIN for NA.
-  // to_numpy() filled missing entries with zero, which is always in range.
-  if (RTYPE == INTSXP && sizeof(T) >= sizeof(int)) {
-    for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
-      double value = data[i];
-      if (value <= INT_MIN || value > INT_MAX)
-        return pandas_nullable_copy<REALSXP>(data, mask);
-    }
-  }
-  return pandas_nullable_copy<RTYPE>(data, mask);
+  return copy(&mask);
 }
 
 // String Series retain the one-dimensional shape of the NumPy conversion.
@@ -4874,19 +4879,41 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       if (arrow_dtype->second == "string")
         return py_convert_arrow_strings(PyObjectRef(extension.detach(), true));
 
-      PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
-      if (nulls.is_null())
-        throw PythonException(py_fetch_error());
-      PyObjectPtr missing(PyObject_CallMethod(nulls, "to_numpy", NULL));
-      if (missing.is_null())
-        throw PythonException(py_fetch_error());
+      auto count = [&](const char* attr) {
+        PyObjectPtr value(get_attr(arrow, attr));
+        Py_ssize_t n = PyLong_AsSsize_t(value);
+        if (n == -1 && PyErr_Occurred())
+          throw PythonException(py_fetch_error());
+        return n;
+      };
+      PyObjectPtr source, missing;
+      bool has_nulls = count("null_count") != 0;
+      bool combine = !has_nulls && count("num_chunks") > 1;
+      if (has_nulls) {
+        PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+        if (nulls.is_null())
+          throw PythonException(py_fetch_error());
+        missing.assign(PyObject_CallMethod(nulls, "to_numpy", NULL));
+        if (missing.is_null())
+          throw PythonException(py_fetch_error());
 
-      // Fill nulls first. Otherwise integers with nulls become doubles.
-      PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
-      PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
-      if (filled.is_null())
+        // Fill nulls first. Otherwise integers with nulls become doubles.
+        PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
+        source.assign(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
+      } else if (combine) {
+        // Let Arrow combine the buffers. NumPy conversion of chunked floats
+        // can otherwise visit each element individually.
+        source.assign(PyObject_CallMethod(arrow, "combine_chunks", NULL));
+      } else {
+        source.assign(arrow.detach());
+      }
+      if (source.is_null())
         throw PythonException(py_fetch_error());
-      PyObjectPtr values(PyObject_CallMethod(filled, "to_numpy", NULL));
+      // Array needs zero_copy_only=False for bit-packed Booleans. Older
+      // versions of ChunkedArray.to_numpy() accept no arguments.
+      PyObjectPtr values(combine
+        ? PyObject_CallMethod(source, "to_numpy", "O", Py_False)
+        : PyObject_CallMethod(source, "to_numpy", NULL));
       if (values.is_null())
         throw PythonException(py_fetch_error());
       return nullable_dtypes.at(arrow_dtype->second)(values, missing);

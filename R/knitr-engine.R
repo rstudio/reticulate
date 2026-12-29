@@ -66,13 +66,14 @@
 #'   If `FALSE`, nothing will be written into the output document, but the code is still
 #'   evaluated and plot files are generated if there are any plots in the chunk, so you
 #'   can manually insert figures later.
-#' - *`cache`* (`FALSE`, logical) saves the chunk output. With the Python
-#'   package dill installed, it also saves Python variables for later chunks.
-#'   See [cache_eng_python()] for setup and limitations.
-#' - *`cache.vars`* (`NULL` or a character vector) replaces automatic selection
-#'   with the names to save. Use it for objects modified in place. By default,
-#'   reticulate saves new or rebound globals and names from top-level
-#'   assignments and imports.
+#' - *`cache`* (`FALSE`, logical) controls whether knitr caches the output.
+#'   To also save variables, set `knitr::opts_knit$set(reticulate.cache = TRUE)`
+#'   in an uncached R setup chunk. Restoring objects can execute arbitrary
+#'   code. See [cache_eng_python()] for setup and security considerations.
+#' - *`cache.vars`* (`NULL` or a character vector) selects the names to save
+#'   when variable caching is enabled. Use it for objects modified in place.
+#'   If omitted, reticulate saves new or rebound globals and names from
+#'   top-level assignments and imports.
 #' - `dev`: The graphical device to generate plot files. See knitr documentation for
 #'    additional information.
 #' - `base.dir` (`NULL`; character): An absolute directory under which the plots

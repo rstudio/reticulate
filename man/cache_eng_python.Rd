@@ -13,20 +13,35 @@ cache_eng_python(options)
 Invisible \code{NULL}.
 }
 \description{
-Set \code{cache = TRUE} on a Python chunk to save its variables with its output.
-When knitr reuses the output, it calls \code{cache_eng_python()} automatically
-to restore the variables. Later chunks can use them through Python or \link{py}.
+By default, \code{cache = TRUE} on a Python chunk saves only its output.
+To also save Python variables, set
+\code{knitr::opts_knit$set(reticulate.cache = TRUE)} in an uncached R setup
+chunk. This enables variable caching for subsequent cached Python chunks
+in the document. On a cache hit, knitr calls \code{cache_eng_python()} to
+restore the variables for use in Python or through \link{py} in R.
 }
 \details{
+\strong{Only use caches you trust.} Saving Python objects can run their
+serialization methods. Restoring them can start Python, import modules
+and execute arbitrary code with the permissions of the R process.
+Restoration happens on a cache hit, even with \code{include = FALSE} or
+\code{cache.lazy = TRUE} and even if no later chunk uses the variables.
+See the \href{https://docs.python.org/3/library/pickle.html}{Python pickle documentation}.
+
+The cache can contain sensitive data that never appears in the rendered
+document. Keep it private and out of version control. \code{cache.vars} limits
+what is saved. It cannot make an untrusted cache safe to load. Even with
+Python variable caching off, knitr still reads its own cache files.
+
 Caching variables requires knitr 1.21 or later and the Python package
 dill (>= 0.3.6). For a managed Python environment, call
-\code{reticulate::py_require("dill>=0.3.6")} in an
-uncached R setup chunk. For an existing environment, install dill there.
-Without dill, reticulate warns and knitr caches only the output. To request
-output-only caching throughout a document, use
-\code{knitr::opts_knit$set(reticulate.cache = FALSE)}.
+\code{reticulate::py_require("dill>=0.3.6")} in the same setup chunk.
+For an existing environment, install dill there. If dill is missing or
+too old, reticulate warns and knitr caches only the output.
+When enabling variable caching for previously cached chunks, set
+\code{cache.rebuild = TRUE} on those chunks for one render.
 
-By default, reticulate compares Python globals before and after the chunk.
+Reticulate compares Python globals before and after the chunk.
 It saves new names and names that now refer to a different object,
 including new functions and classes. It also saves names bound by
 top-level assignment statements and imports, even when the object is
@@ -57,16 +72,11 @@ refer to different definitions on a cache hit, restoration stops.
 Define named tuples in an uncached chunk or import them from a module.
 This lets you cache their instances without losing methods or annotations.
 
-A cache hit skips execution. Imported modules are loaded by name, so
+A cache hit skips the chunk body. Imported modules are loaded by name, so
 they must still be available. Changes to module attributes, file writes,
 R assignments and deletions of Python names are not replayed. Use knitr's
 \code{dependson} or \code{cache.extra} options when a result depends on other inputs.
-Set \code{cache.rebuild = TRUE} to replace an old cache, for example after
-changing Python versions or installing dill.
-}
-\note{
-Only load caches from trusted sources. Restoring pickled Python
-objects can execute code.
+Rebuild the cache after changing Python versions or installing dill.
 }
 \seealso{
 \code{\link[=eng_python]{eng_python()}}, \link[knitr:cache_engines]{knitr::cache_engines}

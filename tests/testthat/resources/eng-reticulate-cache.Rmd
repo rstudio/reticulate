@@ -1,4 +1,5 @@
-```{r setup, include=FALSE}
+```{r setup, cache=FALSE, include=FALSE}
+knitr::opts_knit$set(reticulate.cache = TRUE)
 knitr::opts_chunk$set(error = FALSE, echo = FALSE)
 offset <- 1L
 ```

@@ -1,18 +1,33 @@
 #' Cache Python variables in knitr
 #'
-#' Set `cache = TRUE` on a Python chunk to save its variables with its output.
-#' When knitr reuses the output, it calls `cache_eng_python()` automatically
-#' to restore the variables. Later chunks can use them through Python or [py].
+#' By default, `cache = TRUE` on a Python chunk saves only its output.
+#' To also save Python variables, set
+#' `knitr::opts_knit$set(reticulate.cache = TRUE)` in an uncached R setup
+#' chunk. This enables variable caching for subsequent cached Python chunks
+#' in the document. On a cache hit, knitr calls `cache_eng_python()` to
+#' restore the variables for use in Python or through [py] in R.
+#'
+#' **Only use caches you trust.** Saving Python objects can run their
+#' serialization methods. Restoring them can start Python, import modules
+#' and execute arbitrary code with the permissions of the R process.
+#' Restoration happens on a cache hit, even with `include = FALSE` or
+#' `cache.lazy = TRUE` and even if no later chunk uses the variables.
+#' See the [Python pickle documentation](https://docs.python.org/3/library/pickle.html).
+#'
+#' The cache can contain sensitive data that never appears in the rendered
+#' document. Keep it private and out of version control. `cache.vars` limits
+#' what is saved. It cannot make an untrusted cache safe to load. Even with
+#' Python variable caching off, knitr still reads its own cache files.
 #'
 #' Caching variables requires knitr 1.21 or later and the Python package
 #' dill (>= 0.3.6). For a managed Python environment, call
-#' `reticulate::py_require("dill>=0.3.6")` in an
-#' uncached R setup chunk. For an existing environment, install dill there.
-#' Without dill, reticulate warns and knitr caches only the output. To request
-#' output-only caching throughout a document, use
-#' `knitr::opts_knit$set(reticulate.cache = FALSE)`.
+#' `reticulate::py_require("dill>=0.3.6")` in the same setup chunk.
+#' For an existing environment, install dill there. If dill is missing or
+#' too old, reticulate warns and knitr caches only the output.
+#' When enabling variable caching for previously cached chunks, set
+#' `cache.rebuild = TRUE` on those chunks for one render.
 #'
-#' By default, reticulate compares Python globals before and after the chunk.
+#' Reticulate compares Python globals before and after the chunk.
 #' It saves new names and names that now refer to a different object,
 #' including new functions and classes. It also saves names bound by
 #' top-level assignment statements and imports, even when the object is
@@ -43,15 +58,11 @@
 #' Define named tuples in an uncached chunk or import them from a module.
 #' This lets you cache their instances without losing methods or annotations.
 #'
-#' A cache hit skips execution. Imported modules are loaded by name, so
+#' A cache hit skips the chunk body. Imported modules are loaded by name, so
 #' they must still be available. Changes to module attributes, file writes,
 #' R assignments and deletions of Python names are not replayed. Use knitr's
 #' `dependson` or `cache.extra` options when a result depends on other inputs.
-#' Set `cache.rebuild = TRUE` to replace an old cache, for example after
-#' changing Python versions or installing dill.
-#'
-#' @note Only load caches from trusted sources. Restoring pickled Python
-#'   objects can execute code.
+#' Rebuild the cache after changing Python versions or installing dill.
 #'
 #' @param options Chunk options supplied by knitr.
 #' @return Invisible `NULL`.
@@ -59,7 +70,7 @@
 #' @export
 cache_eng_python <- function(options) {
   # knitr has already loaded this chunk's metadata. Consume the Python entry
-  # even if the document has since opted out of restoring variables.
+  # even if the current render hasn't opted in to restoring variables.
   entries <- knitr::knit_meta("reticulate_cache")
   if (!eng_python_cache_enabled(options))
     return(invisible(NULL))
@@ -86,7 +97,7 @@ cache_eng_python <- function(options) {
 
 eng_python_cache_enabled <- function(options) {
   !is.null(options[["hash"]]) && !isFALSE(options$eval) &&
-    !isFALSE(knitr::opts_knit$get("reticulate.cache"))
+    isTRUE(knitr::opts_knit$get("reticulate.cache"))
 }
 
 eng_python_cache_available <- function() {

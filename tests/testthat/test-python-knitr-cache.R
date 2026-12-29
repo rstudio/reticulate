@@ -6,6 +6,12 @@ skip_if_no_python_cache <- function(knitr_version = "1.21") {
   skip_if(package_version(import("dill")$`__version__`) < "0.3.6")
 }
 
+local_python_cache <- function() {
+  old <- knitr::opts_knit$get()
+  withr::defer(knitr::opts_knit$restore(old), envir = parent.frame())
+  knitr::opts_knit$set(reticulate.cache = TRUE)
+}
+
 test_that("cached Python chunks restore their variables in a fresh session", {
   skip_if_no_python_cache()
 
@@ -46,6 +52,7 @@ test_that("cached Python chunks restore their variables in a fresh session", {
 test_that("cached Matplotlib imports use the current session's show hook", {
   skip_if_no_python_cache()
   skip_if_not(py_module_available("matplotlib"))
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
 
   knit <- function() knitr::knit(text = c(
@@ -64,6 +71,7 @@ test_that("cached Matplotlib imports use the current session's show hook", {
 
 test_that("a cached instance cannot silently use a different class", {
   skip_if_no_python_cache()
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
   knit <- function() knitr::knit(text = c(
     "```{python type, cache=TRUE, cache.vars='Current', include=FALSE}",
@@ -83,6 +91,7 @@ test_that("a cached instance cannot silently use a different class", {
 
 test_that("objects that cannot round-trip fail when saving the cache", {
   skip_if_no_python_cache()
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
 
   callback <- function(x) x
@@ -113,6 +122,7 @@ test_that("objects that cannot round-trip fail when saving the cache", {
 
 test_that("a manual cache load cannot supply another chunk's Python variables", {
   skip_if_no_python_cache("1.32")
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
   withr::defer(py_run_string("del cached_value"))
 
@@ -131,6 +141,7 @@ test_that("a manual cache load cannot supply another chunk's Python variables", 
 
 test_that("cached empty chunks and parse errors need no variables to restore", {
   skip_if_not_installed("knitr", "1.21")
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
 
   knit <- function() knitr::knit(text = c(
@@ -146,6 +157,7 @@ test_that("cached empty chunks and parse errors need no variables to restore", {
 
 test_that("a cached chunk saves successful assignments around displayed errors", {
   skip_if_no_python_cache()
+  local_python_cache()
   withr::local_dir(withr::local_tempdir())
   knit <- function() knitr::knit(text = c(
     "```{python, cache=TRUE, error=TRUE}",
@@ -164,21 +176,36 @@ test_that("a cached chunk saves successful assignments around displayed errors",
   expect_identical(py$live_input, 20L)
 })
 
-test_that("opting out of the Python cache keeps knitr output caching", {
+test_that("knitr caches only Python output by default, even with cache.vars", {
   skip_if_not_installed("knitr")
   withr::local_dir(withr::local_tempdir())
 
   knit <- function() knitr::knit(text = c(
-    "```{r, include=FALSE}",
-    "knitr::opts_knit$set(reticulate.cache = FALSE)",
-    "```",
-    "```{python output, cache=TRUE, echo=FALSE, error=FALSE}",
-    "cache_value = 42",
-    "print(cache_value)",
+    "```{python output, cache=TRUE, cache.vars='items', echo=FALSE, error=FALSE}",
+    "items = (x for x in range(2))",
+    "print(next(items))",
     "```"
   ), quiet = TRUE)
   first <- knit()
-  py_run_string("del cache_value")
+  py_run_string("del items")
   expect_identical(knit(), first)
-  expect_false(py_eval("'cache_value' in globals()"))
+  expect_false(py_eval("'items' in globals()"))
+})
+
+test_that("a cache hit does not start Python without an explicit opt-in", {
+  skip_if_no_python_cache()
+  withr::local_dir(withr::local_tempdir())
+  writeLines(c(
+    "```{python saved, cache=TRUE, include=FALSE}",
+    "saved_value = 42",
+    "```"
+  ), "saved.Rmd")
+  local_python_cache()
+  knitr::knit("saved.Rmd", quiet = TRUE)
+  py_run_string("del saved_value")
+
+  expect_false(in_fresh_r({
+    knitr::knit("saved.Rmd", quiet = TRUE)
+    reticulate::py_available(initialize = FALSE)
+  }, python = py_exe()))
 })

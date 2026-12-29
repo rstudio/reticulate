@@ -41,6 +41,11 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- On macOS and Linux, `conda_run2()` now stops with the activation failure
+  status when conda environment activation fails, instead of running the
+  command in the wrong environment. It also quotes the `activate` script path
+  so conda installations in paths with spaces work (@greglum).
+
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
   avoids copying references for Python-backed pandas strings and aligned,

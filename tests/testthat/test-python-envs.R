@@ -221,3 +221,157 @@ test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   withr::local_options(reticulate.virtualenv.starter = python)
   expect_identical(virtualenv_starter(), python)
 })
+
+test_that("conda_run2 stops with activation failure status on Unix", {
+  skip_on_os("windows")
+  skip_if(!nzchar(Sys.which("bash")), "bash not available")
+
+  root <- withr::local_tempdir("fake-conda-")
+  dir.create(file.path(root, "bin"), recursive = TRUE)
+  dir.create(file.path(root, "envs", "good", "bin"), recursive = TRUE)
+  dir.create(file.path(root, "envs", "good", "etc", "conda", "activate.d"), recursive = TRUE)
+
+  write_exec <- function(path, lines) {
+    writeLines(lines, path)
+    Sys.chmod(path, "0755")
+  }
+
+  write_exec(file.path(root, "bin", "python"), c("#!/bin/sh", "echo WRONG_BASE_PYTHON"))
+  write_exec(file.path(root, "envs", "good", "bin", "python"), c("#!/bin/sh", "echo GOOD_ENV_PYTHON"))
+  conda_bin <- file.path(root, "bin", "conda")
+  write_exec(conda_bin, c("#!/bin/sh", "echo stub-conda"))
+
+  # Real conda-forge activate.d hooks can execute commands that return nonzero
+  # and end with a nonzero test before __conda_hashr runs `hash -r`.
+  hook_sh <- file.path(root, "envs", "good", "etc", "conda", "activate.d", "hook.sh")
+  write_exec(hook_sh, c(
+    "false",
+    '[ -n "" ] && export UNUSED=1'
+  ))
+
+  activate_sh <- file.path(root, "bin", "activate")
+  write_exec(activate_sh, c(
+    sprintf('export PATH="%s:$PATH"', file.path(root, "bin")),
+    "conda() {",
+    '  if [ "$1" = "activate" ]; then',
+    '    case "$2" in',
+    '      good)',
+    '        echo "WARNING: activate stderr warning" >&2',
+    sprintf('        export PATH="%s:$PATH"', file.path(root, "envs", "good", "bin")),
+    sprintf('        . %s', shQuote(hook_sh)),
+    "        \\hash -r",
+    "        ;;",
+    '      warn-stdout)',
+    '        echo "WARNING: activate stdout warning"',
+    sprintf('        export PATH="%s:$PATH"', file.path(root, "envs", "good", "bin")),
+    "        \\hash -r",
+    "        ;;",
+    '      "env with spaces")',
+    sprintf('        export PATH="%s:$PATH"', file.path(root, "envs", "good", "bin")),
+    "        \\hash -r",
+    "        ;;",
+    "      *)",
+    '        echo "EnvironmentNameNotFound: $2" >&2',
+    "        return 2",
+    "        ;;",
+    "    esac",
+    "  fi",
+    "}"
+  ))
+
+  marker <- file.path(root, "ran.marker")
+
+  # Missing env stops with activation failure status and never runs cmd_line,
+  # including compound shell commands using ';' or '||'.
+  status <- conda_run2(
+    cmd_line = sprintf("touch %s; python", shQuote(marker)),
+    conda = conda_bin,
+    envname = "missing-env",
+    intern = FALSE,
+    echo = FALSE
+  )
+  expect_identical(status, 2L)
+  expect_false(file.exists(marker))
+
+  status_or <- conda_run2(
+    cmd_line = sprintf("false || touch %s", shQuote(marker)),
+    conda = conda_bin,
+    envname = "missing-env",
+    intern = FALSE,
+    echo = FALSE
+  )
+  expect_identical(status_or, 2L)
+  expect_false(file.exists(marker))
+
+  # intern = TRUE returns activation failure status and does not run wrong python.
+  out_missing <- suppressWarnings(
+    conda_run2("python", conda = conda_bin, envname = "missing-env", intern = TRUE)
+  )
+  expect_identical(attr(out_missing, "status"), 2L)
+  expect_length(out_missing, 0L)
+
+  # echo = TRUE echoes activation steps cleanly and does not echo cmd_line after failure.
+  out_echo_fail <- suppressWarnings(
+    conda_run2("python", conda = conda_bin, envname = "missing-env", intern = TRUE, echo = TRUE)
+  )
+  expect_identical(attr(out_echo_fail, "status"), 2L)
+  expect_true(any(grepl("^\\+ \\. ", out_echo_fail)))
+  expect_true(any(grepl("^\\+ conda activate ", out_echo_fail)))
+  expect_false(any(grepl("python", out_echo_fail, fixed = TRUE)))
+  expect_false(any(grepl("|| exit", out_echo_fail, fixed = TRUE)))
+
+  # Successful activation keeps stderr warnings and nonzero-ending activate.d hooks working.
+  out_good <- conda_run2("python", conda = conda_bin, envname = "good", intern = TRUE)
+  expect_null(attr(out_good, "status"))
+  expect_identical(out_good, "GOOD_ENV_PYTHON")
+
+  # Successful activation preserves stdout warnings and echo = TRUE behavior.
+  out_warn <- conda_run2("python", conda = conda_bin, envname = "warn-stdout", intern = TRUE)
+  expect_null(attr(out_warn, "status"))
+  expect_identical(out_warn, c("WARNING: activate stdout warning", "GOOD_ENV_PYTHON"))
+
+  out_echo_ok <- conda_run2("python", conda = conda_bin, envname = "good", intern = TRUE, echo = TRUE)
+  expect_null(attr(out_echo_ok, "status"))
+  expect_false(any(grepl("|| exit", out_echo_ok, fixed = TRUE)))
+  expect_identical(out_echo_ok[length(out_echo_ok)], "GOOD_ENV_PYTHON")
+
+  # Multi-command cmd_line with a failing first command still runs (no set -e leak).
+  out_multi <- conda_run2(cmd_line = "false; python", conda = conda_bin, envname = "good", intern = TRUE)
+  expect_null(attr(out_multi, "status"))
+  expect_identical(out_multi, "GOOD_ENV_PYTHON")
+
+  # Failing bin/activate itself stops before cmd_line (including envname = "base").
+  broken <- withr::local_tempdir("broken-conda-")
+  dir.create(file.path(broken, "bin"), recursive = TRUE)
+  broken_conda <- file.path(broken, "bin", "conda")
+  write_exec(broken_conda, c("#!/bin/sh", "echo stub-conda"))
+  write_exec(file.path(broken, "bin", "activate"), c("return 3"))
+  broken_marker <- file.path(broken, "ran.marker")
+
+  status_base <- conda_run2(
+    cmd_line = sprintf("touch %s", shQuote(broken_marker)),
+    conda = broken_conda,
+    envname = "base",
+    intern = FALSE,
+    echo = FALSE
+  )
+  expect_identical(status_base, 3L)
+  expect_false(file.exists(broken_marker))
+
+  # Conda installation path and envname containing spaces both work.
+  spaced <- file.path(withr::local_tempdir("spaced-conda-"), "my conda")
+  dir.create(file.path(spaced, "bin"), recursive = TRUE)
+  spaced_conda <- file.path(spaced, "bin", "conda")
+  write_exec(spaced_conda, c("#!/bin/sh", "echo stub-conda"))
+  file.copy(activate_sh, file.path(spaced, "bin", "activate"))
+  Sys.chmod(file.path(spaced, "bin", "activate"), "0755")
+
+  out_spaced <- conda_run2(
+    "python",
+    conda = spaced_conda,
+    envname = "env with spaces",
+    intern = TRUE
+  )
+  expect_null(attr(out_spaced, "status"))
+  expect_identical(out_spaced, "GOOD_ENV_PYTHON")
+})

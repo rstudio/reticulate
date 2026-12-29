@@ -1067,22 +1067,24 @@ conda_run2_nix <-
 
 
   activate <- normalizePath(file.path(dirname(conda), "activate"))
-  commands <- c(
-    paste(".", activate),
+  activate_commands <- c(
+    paste(".", shQuote(activate)),
     if (!identical(envname, "base"))
-      paste("conda activate", shQuote(envname)),
-    cmd_line
+      paste("conda activate", shQuote(envname))
   )
+  commands <- c(activate_commands, cmd_line)
+  exec_commands <- c(paste(activate_commands, "|| exit $?"), cmd_line)
 
   # set -x is too verbose, includes all the commands made by conda scripts
   # so we manually echo the top-level commands only
   if (echo)
-    commands <- as.vector(rbind(
+    exec_commands <- as.vector(rbind(
       paste("echo", shQuote(paste("+", commands))),
-      commands))
+      exec_commands
+    ))
 
-  writeLines(commands, fi)
-  system2(Sys.which("bash"), fi, stdout = stdout)
+  writeLines(exec_commands, fi)
+  system2(Sys.which("bash"), shQuote(fi), stdout = stdout)
 
 }
 

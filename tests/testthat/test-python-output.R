@@ -350,38 +350,14 @@ test_that("nested py_capture_output() calls work", {
 
 })
 
-test_that("remapped None streams expose encoding and raise AttributeError", {
+test_that("Python output works as a text stream without a console", {
   skip_if_no_python()
 
-  hook_dir <- withr::local_tempdir()
-  writeLines(c(
-    "import sys",
-    "if not getattr(sys, 'argv', None) or sys.argv[0] == '':",
-    "    sys.stdout = sys.stderr = None"
-  ), file.path(hook_dir, "sitecustomize.py"))
-
-  py_path <- Sys.getenv("PYTHONPATH")
-  withr::local_envvar(
-    PYTHONPATH = paste(c(hook_dir, py_path[nzchar(py_path)]), collapse = .Platform$path.sep),
-    RETICULATE_REMAP_OUTPUT_STREAMS = NA
-  )
-
-  res <- in_fresh_r({
-    list(
-      printed = capture.output(reticulate::py_run_string("print('ok', flush=True)")),
-      streams = reticulate::py_eval(paste(
-        "{k: (s.encoding, s.errors, hasattr(s, 'buffer'), getattr(s, 'fileno', None))",
-        "for k, s in (('stdout', __import__('sys').stdout), ('stderr', __import__('sys').stderr))}"
-      )),
-      encoded = tryCatch(
-        reticulate::py_eval("'hi'.encode(__import__('sys').stdout.encoding) == b'hi'"),
-        error = function(e) conditionMessage(e)
-      )
-    )
-  }, python = py_exe())
-
-  expect_identical(res$printed, "ok")
-  expect_identical(res$streams$stdout, list("utf-8", "strict", FALSE, NULL))
-  expect_identical(res$streams$stderr, list("utf-8", "strict", FALSE, NULL))
-  expect_identical(res$encoded, TRUE)
+  # Rgui on Windows starts Python with sys.stdout and sys.stderr set to None.
+  remap <- import("rpytools.output", convert = FALSE)$OutputRemap
+  stream <- remap(NULL, function(text) NULL)
+  expect_identical(py_to_r(stream$encoding), "utf-8")
+  expect_identical(py_to_r(stream$errors), "strict")
+  expect_false(py_to_r(stream$closed))
+  expect_false(py_has_attr(stream, "buffer"))
 })

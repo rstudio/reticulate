@@ -90,10 +90,9 @@
   `%cd` now accepts quoted paths and history searches such as `%cd -regex`
   (@greglum, #1993).
 
-- Remapped Python output streams now report `"utf-8"` for `encoding` and
-  `"strict"` for `errors`, and raise `AttributeError` for missing attributes
-  when the original `sys.stdout` or `sys.stderr` is `None`, such as in Rgui on
-  Windows. Previously, every attribute lookup returned `0` (@greglum, #1790).
+- Python's `sys.stdout` and `sys.stderr` now behave like text streams in Rgui on
+  Windows. Previously, attributes such as `encoding` were `0`, and importing
+  libraries such as `sentence_transformers` failed (@greglum, #1790).
 
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.

@@ -2605,6 +2605,13 @@ PyObject* r_vector_to_py(R_xlen_t length, Convert convert) {
   return list.detach();
 }
 
+static PyObject* r_integer_to_py(SEXP x) {
+  const int* data = INTEGER(x);
+  return r_vector_to_py(XLENGTH(x), [data](R_xlen_t i) {
+    return PyLong_FromLong(data[i]);
+  });
+}
+
 // convert an R object to a python object (the returned object
 // will have an active reference count on it)
 // the convert arg is only applicable to R functions that will being wrapped in python functions.
@@ -2638,12 +2645,8 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
   }
 
   // Atomic vectors of length 1 become scalars; other lengths become lists.
-  if (type == INTSXP) {
-    int* psexp = INTEGER(sexp);
-    return r_vector_to_py(XLENGTH(sexp), [psexp](R_xlen_t i) {
-      return PyLong_FromLong(psexp[i]);
-    });
-  }
+  if (type == INTSXP)
+    return r_integer_to_py(sexp);
 
   if (type == REALSXP) {
     double* psexp = REAL(sexp);
@@ -3760,8 +3763,34 @@ static SEXP py_convert_result(PyObjectPtr& value) {
   return py_to_r_cpp(value, true);
 }
 
-static PyObject* get_item(PyObject* x, SEXP key) {
-  PyObjectPtr py_key(r_to_py(key, false));
+// Brackets use Python integers for whole numbers. Explicit py_get_item()
+// keeps the ordinary R to Python conversion, including for whole doubles.
+static PyObject* bracket_key(SEXP key) {
+  if (Rf_isObject(key))
+    return r_to_py(key, false);
+  if (TYPEOF(key) == INTSXP)
+    return r_integer_to_py(key);
+  if (TYPEOF(key) != REALSXP)
+    return r_to_py(key, false);
+
+  // Preserve a mixed vector as a whole. Only scalar keys can use Python
+  // integers outside the range of non-missing R integers.
+  R_xlen_t n = XLENGTH(key);
+  const double* data = REAL(key);
+  for (R_xlen_t i = 0; i < n; ++i) {
+    double v = data[i];
+    if (!std::isfinite(v) || v != std::trunc(v) ||
+        (n != 1 && std::abs(v) > INT_MAX))
+      return r_to_py(key, false);
+  }
+
+  return r_vector_to_py(n, [data](R_xlen_t i) {
+    return PyLong_FromDouble(data[i]);
+  });
+}
+
+static PyObject* get_item(PyObject* x, SEXP key, bool brackets = false) {
+  PyObjectPtr py_key(brackets ? bracket_key(key) : r_to_py(key, false));
   return PyObject_GetItem(x, py_key);
 }
 
@@ -3783,7 +3812,7 @@ static PyObject* get_item_or_attr(PyObject* x, SEXP key) {
     name = NULL;
   }
 
-  PyObject* item = get_item(x, key);
+  PyObject* item = get_item(x, key, /*brackets=*/true);
   if (item)
     return item;
 

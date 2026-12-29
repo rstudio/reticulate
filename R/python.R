@@ -451,8 +451,8 @@ py_maybe_convert <- function(x, convert) {
 
 #' @export
 `[[.python.builtin.object` <- function(x, name) {
-  if (is.numeric(name))
-    name <- as_numeric_item_key(name)
+  if (is.object(name) && is.numeric(name))
+    name <- as.integer(name)
   py_get_attr_or_item(x, name, FALSE, parent.frame())
 }
 

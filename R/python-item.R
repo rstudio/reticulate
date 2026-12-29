@@ -73,8 +73,8 @@
 `[.python.builtin.object` <- function(x, ...) {
   caller <- parent.frame()
   key <- dots_to__getitem__key(..., .envir = caller)
-  if (is.numeric(key))
-    key <- as_numeric_item_key(key)
+  if (is.object(key) && is.numeric(key))
+    key <- as.integer(key)
   py_get_attr_or_item(x, key, FALSE, caller)
 }
 
@@ -158,23 +158,6 @@ is_colon_call <- function(x)
 is_missing <- function(x) identical(x, quote(expr =))
 
 parse1 <- function (text)  parse(text = text, keep.source = FALSE)[[1L]]
-
-# Convert whole numbers to Python integers. Leave other doubles alone because
-# as.integer() truncates fractions and returns NA for values out of range.
-as_numeric_item_key <- function(key) {
-  if (!is.double(key) || is.object(key))
-    return(as.integer(key))
-
-  if (!all(is.finite(key)) || !all(key == trunc(key)))
-    return(key)
-
-  if (all(abs(key) <= .Machine$integer.max))
-    as.integer(key)
-  else if (length(key) == 1L)
-    py_int(key)
-  else
-    key
-}
 
 py_int <- function(x) {
   # Python's int() needs the scalar even when the key is a one-element array.

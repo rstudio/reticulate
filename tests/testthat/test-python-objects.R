@@ -91,8 +91,10 @@ x = Echo()
   expect_key(c(1, 2), "[1, 2]")
   expect_key(.Machine$integer.max, "2147483647")
   expect_key(2^31, "2147483648")
+  expect_key(2^80, "1208925819614629174706176")
   expect_key(-1e10, "-10000000000")
   expect_key(array(1e10), "10000000000")
+  expect_key(array(1:2), "[1, 2]")
 
   # other doubles are unchanged
   expect_key(0.5, "0.5")
@@ -105,6 +107,10 @@ x = Echo()
   expect_key(c(1, NA), "[1.0, nan]")
   expect_key(c(1e10, 2e10), "[10000000000.0, 20000000000.0]")
   expect_key(numeric(), "[]")
+
+  # Classed numeric keys and explicit item access keep their usual coercions.
+  expect_key(structure(1.5, class = "key"), "1")
+  expect_identical(py_to_r(py_get_item(x, 2)), "2.0")
 
   # tuples and slices
   expect_identical(x[0, 0.5], "(0, 0.5)")

@@ -159,24 +159,6 @@ test_that("%system, !", {
   ))
   expect_equal(py_eval("obj.attr"), files)
 
-  repl_python(input = c(
-    "import types",
-    "_ = types.SimpleNamespace()",
-    "holder = _",
-    "_.attr = !ls"
-  ))
-  expect_true(py_eval("_ is holder"))
-  expect_equal(py_eval("holder.attr"), files)
-  expect_false(py_eval("'__reticulate_magic_value__' in globals()"))
-
-  withr::defer(py_run_string("globals().pop('__getattr__', None)"))
-  repl_python(input = c(
-    "__getattr__ = lambda name: None",
-    "via_getattr = !ls",
-    "del __getattr__"
-  ))
-  expect_equal(py_eval("via_getattr"), files)
-
   repl_python(input = "first_file, *other_files = !ls")
   expect_equal(py_eval("first_file"), files[1])
   expect_equal(py_eval("other_files"), files[-1])

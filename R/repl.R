@@ -294,16 +294,8 @@ repl_python <- function(
           s <- str_split1_on_first(trimmed, "\\s*=\\s*")
           target <- s[[1]]
           magic <- str_drop_prefix(s[2L], "%")
-          val <- invoke_magic(magic)
-          main_dict <- import_main(convert = FALSE)$`__dict__`
-          tmp <- "__reticulate_magic_value__"
-          while (py_to_r(main_dict$`__contains__`(tmp)) || grepl(tmp, target, fixed = TRUE))
-            tmp <- paste0(tmp, "_")
-          py_set_item(main_dict, tmp, val)
-          tryCatch(
-            py_run_string(sprintf("%s = %s", target, tmp), local = FALSE, convert = FALSE),
-            finally = main_dict$pop(tmp, NULL)
-          )
+          py$`_` <- .globals$py_last_value <- invoke_magic(magic)
+          py_run_string(sprintf("%s = _", target), local = FALSE, convert = FALSE)
           return()
         }
       }

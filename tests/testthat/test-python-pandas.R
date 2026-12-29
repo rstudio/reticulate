@@ -158,6 +158,21 @@ test_that("converted pandas data.frames can be modified independently", {
   expect_identical(py_to_r(after$iloc[0L, 0L]), 99)
 })
 
+test_that("character vectors select pandas data frame columns", {
+  skip_if_no_pandas()
+
+  df <- r_to_py(data.frame(a = 1:2, b = 3:4, c = 5:6))
+  expect_named(py_to_r(df[c("c", "a")]), c("c", "a"))
+  expect_named(py_to_r(df[[c("c", "a")]]), c("c", "a"))
+  expect_identical(dim(df[character()]), c(2L, 0L))
+  expect_error(df[c("a", "missing")], class = "python.builtin.KeyError")
+
+  # A single name still selects a Series, or an attribute if there is no column.
+  expect_identical(py_to_r(df["a"]$tolist()), 1:2)
+  expect_identical(py_to_r(df[["a"]]$tolist()), 1:2)
+  expect_identical(py_to_r(df["shape"]), list(2L, 3L))
+})
+
 test_that("Ordered factors are preserved", {
   skip_if_no_pandas()
 

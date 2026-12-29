@@ -370,43 +370,93 @@ test_that("pandas data frames respect R Markdown's df_print", {
   expect_match(render(function(x) invisible(NULL)), "## before\n## after")
 })
 
-test_that("Quarto HTML uses pandas notebook representations", {
+test_that("only Quarto uses pandas notebook representations by default", {
   skip_if_no_pandas()
   skip_if_not_installed("rmarkdown")
 
-  chunk <- c(
-    "```{python, echo=FALSE}",
-    "import pandas as pd",
-    "with pd.option_context('display.max_rows', 2):",
-    "    pd.DataFrame({'city': ['Lima', 'Oslo', 'Tokyo']})",
-    "with pd.option_context('display.notebook_repr_html', False):",
-    "    print('before', end=': '); pd.DataFrame({'city': ['Perth']})",
-    "class Cities(pd.DataFrame):",
-    "    def _repr_markdown_(self):",
-    "        if self.empty:",
-    "            return '| city |\\n|:-----|\\n| empty |', {'isolated': True}",
-    "Cities({'city': ['Berlin']})",
-    "```",
-    "",
-    "```{python, echo=FALSE, results='asis'}",
-    "Cities(); Cities()",
-    "```"
-  )
+  chunk <- glue::trim("
+    ```{python, echo=FALSE}
+    import pandas as pd
+
+    with pd.option_context('display.max_rows', 2):
+        pd.DataFrame({'city': ['Lima', 'Oslo', 'Tokyo'], 'n': [3, 5, 8]})
+
+    with pd.option_context('display.max_rows', 2, 'display.large_repr', 'info'):
+        pd.DataFrame({'count': range(3)})
+
+    with pd.option_context('display.notebook_repr_html', False):
+        print('before', end=': '); pd.DataFrame({'city': ['Perth']})
+
+    class Cities(pd.DataFrame):
+        def _repr_markdown_(self):
+            if self.empty:
+                return '| city |\\n|:-----|\\n| empty |', {'isolated': True}
+
+        def _repr_html_(self):
+            print('Rendering HTML')
+            return super()._repr_html_()
+
+    Cities({'city': ['Berlin']})
+
+    class Custom(pd.DataFrame):
+        def _repr_html_(self): return self.html
+
+    def custom(city, start, end='</table>'):
+        df = Custom({'city': [city]})
+        df.html = f'{start}<tr><td>{city}</td></tr>{end}'
+        return df
+
+    custom('Rome', '<table title=\"n > 2\" data-quarto-disable-processing=\"true\" aria-label=\"n < 5\">')
+    custom('Dublin', '<table quarto-disable-processing=\"true\">')
+    custom('Paris', '<!--| quarto-html-table-processing: none --><table>')
+    custom('Kyoto', '<TABLE>', '</TABLE>')
+    ```
+
+    ```{python, echo=FALSE, results='asis'}
+    Cities(); Cities()
+    ```
+    ")
+
   expect_match(knitr::knit(text = chunk, quiet = TRUE), "## 0 +Lima")
 
-  render <- function(to) {
+  render <- function(to, code = chunk) {
     knitr::knit(text = c(
       "```{r, include=FALSE}",
       sprintf("knitr::opts_knit$set(quarto.version = '1.0', rmarkdown.pandoc.to = '%s')", to),
-      "```", chunk
+      "```", code
     ), quiet = TRUE)
   }
-  expect_match(render("latex"), "## 0 +Lima")
-  out <- render("html")
-  expect_match(out, "<td>Lima</td>")
-  expect_no_match(out, "Oslo")
-  expect_match(out, "## before: +city\n## 0 +Perth")
-  expect_match(out, "[|] empty [|]\n\n+[|] city [|]")
-  expect_no_match(out, "isolated")
-  expect_match(out, "<td>Berlin</td>")
+  for (to in c("html", "latex", "docx")) {
+    out <- render(to)
+    expect_match(out, "<td>Lima</td>")
+    expect_no_match(out, "Oslo")
+    expect_match(out, "## before: +city\n## 0 +Perth")
+    expect_match(out, "[|] empty [|]\n\n+[|] city [|]")
+    expect_no_match(out, "isolated")
+    expect_match(out, "<td>Berlin</td>")
+    pattern <- if (to == "html") "<td>%s</td>" else "## 0 +%s"
+    for (city in c("Rome", "Dublin", "Paris", "Kyoto"))
+      expect_match(out, sprintf(pattern, city))
+    if (to == "html") {
+      expect_match(out, "<pre>.*RangeIndex: 3 entries")
+    } else {
+      expect_match(out, "## RangeIndex: 3 entries")
+      expect_match(out, "\n3 rows \u00d7 2 columns\n")
+    }
+  }
+
+  disabled <- sub("\n", "\n#| html-table-processing: none\n", chunk)
+  out <- render("docx", disabled)
+  expect_match(out, "## 0 +Lima")
+  expect_no_match(out, "Rendering HTML")
+
+  info <- withr::local_tempfile(
+    lines = '{"format":{"render":{"html-table-processing":"none"}}}'
+  )
+  withr::local_envvar(QUARTO_EXECUTE_INFO = info)
+  out <- render("latex")
+  expect_match(out, "## 0 +Lima")
+  expect_no_match(out, "Rendering HTML")
+  expect_match(out, "[|] empty [|]")
+  expect_match(render("html"), "<td>Lima</td>")
 })

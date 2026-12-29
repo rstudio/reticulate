@@ -44,5 +44,9 @@ Other contributors:
 
 - Ryan Hafen <rhafen@gmail.com> \[contributor, copyright holder\]
 
+- Timothy Mastny \[contributor\]
+
+- Leonardo Gama \[contributor\]
+
 - Marcus Geelnard (TinyThread library,
   http://tinythreadpp.bitsnbites.eu/) \[contributor, copyright holder\]

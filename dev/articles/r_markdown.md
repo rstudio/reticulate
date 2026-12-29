@@ -51,6 +51,57 @@ Here’s an R Markdown document that demonstrates this:
 v1.2](https://docs.posit.co/ide/user/#rstudio-ide-oss-downloads) or
 greater for reticulate IDE support.
 
+## Caching Python chunks
+
+Suppose one chunk reads a large file and another summarizes it. By
+default, `cache = TRUE` saves only the first chunk’s output. To reuse
+the data frame in a fresh session, enable Python variable caching in an
+uncached R setup chunk. This requires knitr 1.39 or later.
+
+**Only enable this for caches you trust.** Saving objects can run their
+serialization methods. On a cache hit, reticulate can start Python,
+import modules and execute arbitrary code while restoring objects, even
+if no later chunk uses them. Cached objects can contain sensitive data
+that the report never displays. Use a private cache directory, keep it
+out of version control and avoid sharing it with untrusted jobs.
+
+This example uses a managed Python environment. If you use an existing
+environment, install dill and pandas there and omit the
+[`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
+call.
+
+```` markdown
+```{r setup, cache=FALSE, include=FALSE}
+knitr::opts_knit$set(reticulate.cache = TRUE)
+reticulate::py_require(c("dill>=0.3.6", "pandas"))
+```
+
+```{python read, cache=TRUE, cache.extra=file.mtime("sales.csv")}
+import pandas as pd
+sales = pd.read_csv("sales.csv")
+```
+
+```{python}
+print(sales.groupby("region")["amount"].sum())
+```
+````
+
+Here `cache.extra` tells knitr to run the first Python chunk again when
+the file’s modification time changes. Otherwise knitr restores `pd` and
+`sales` from the cache. If you previously cached only the output, set
+`cache.rebuild = TRUE` on the Python chunk for one render.
+
+With variable caching enabled, reticulate saves new or rebound globals
+and names from top-level assignments and imports. If a later cached
+chunk modifies `sales` in place, for example with
+`sales["tax"] = sales["amount"] * 0.05`, use `cache.vars = "sales"` on
+that chunk. This replaces automatic selection. If the chunk also creates
+`total` and you need both, use `cache.vars = c("sales", "total")`.
+
+See
+[`?reticulate::cache_eng_python`](https://rstudio.github.io/reticulate/dev/reference/cache_eng_python.md)
+for details and limitations.
+
 ## Calling Python from R
 
 All objects created within Python chunks are available to R using the

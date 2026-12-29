@@ -21,6 +21,10 @@
 
 - **Ryan Hafen**. Contributor, copyright holder.
 
+- **Timothy Mastny**. Contributor.
+
+- **Leonardo Gama**. Contributor.
+
 - **Marcus Geelnard**. Contributor, copyright holder.  
   TinyThread library, http://tinythreadpp.bitsnbites.eu/
 

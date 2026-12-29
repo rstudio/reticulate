@@ -89,6 +89,18 @@ modified behavior.
   generated if there are any plots in the chunk, so you can manually
   insert figures later.
 
+- *`cache`* (`FALSE`, logical) controls whether knitr caches the output.
+  To also save variables, set
+  `knitr::opts_knit$set(reticulate.cache = TRUE)` in an uncached R setup
+  chunk. Restoring objects can execute arbitrary code. See
+  [`cache_eng_python()`](https://rstudio.github.io/reticulate/dev/reference/cache_eng_python.md)
+  for setup and security considerations.
+
+- *`cache.vars`* (`NULL` or a character vector) selects the names to
+  save when variable caching is enabled. Use it for objects modified in
+  place. If omitted, reticulate saves new or rebound globals and names
+  from top-level assignments and imports.
+
 - `dev`: The graphical device to generate plot files. See knitr
   documentation for additional information.
 

@@ -125,6 +125,14 @@ will be suppressed. Doesn't support indices.</p></li>
 If <code>FALSE</code>, nothing will be written into the output document, but the code is still
 evaluated and plot files are generated if there are any plots in the chunk, so you
 can manually insert figures later.</p></li>
+<li><p><em><code>cache</code></em> (<code>FALSE</code>, logical) controls whether knitr caches the output.
+To also save variables, set <code>knitr::opts_knit$set(reticulate.cache = TRUE)</code>
+in an uncached R setup chunk. Restoring objects can execute arbitrary
+code. See <code><a href="cache_eng_python.html">cache_eng_python()</a></code> for setup and security considerations.</p></li>
+<li><p><em><code>cache.vars</code></em> (<code>NULL</code> or a character vector) selects the names to save
+when variable caching is enabled. Use it for objects modified in place.
+If omitted, reticulate saves new or rebound globals and names from
+top-level assignments and imports.</p></li>
 <li><p><code>dev</code>: The graphical device to generate plot files. See knitr documentation for
 additional information.</p></li>
 <li><p><code>base.dir</code> (<code>NULL</code>; character): An absolute directory under which the plots

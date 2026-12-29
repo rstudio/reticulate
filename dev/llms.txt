@@ -398,6 +398,8 @@ new breed of project that weaves together the two languages.
 - [`py_save_object()`](https://rstudio.github.io/reticulate/dev/reference/py_save_object.md)
   [`py_load_object()`](https://rstudio.github.io/reticulate/dev/reference/py_save_object.md)
   : Save and Load Python Objects
+- [`cache_eng_python()`](https://rstudio.github.io/reticulate/dev/reference/cache_eng_python.md)
+  : Cache Python variables in knitr
 
 ## Low-Level Interface
 

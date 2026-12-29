@@ -118,6 +118,52 @@ access to all objects created in previous chunks. Chunk options like
 v1.2</a> or greater for reticulate IDE support.</p>
 </div>
 <div class="section level2">
+<h2 id="caching-python-chunks">Caching Python chunks<a class="anchor" aria-label="anchor" href="#caching-python-chunks"></a>
+</h2>
+<p>Suppose one chunk reads a large file and another summarizes it. By
+default, <code>cache = TRUE</code> saves only the first chunk’s output.
+To reuse the data frame in a fresh session, enable Python variable
+caching in an uncached R setup chunk. This requires knitr 1.39 or
+later.</p>
+<p><strong>Only enable this for caches you trust.</strong> Saving
+objects can run their serialization methods. On a cache hit, reticulate
+can start Python, import modules and execute arbitrary code while
+restoring objects, even if no later chunk uses them. Cached objects can
+contain sensitive data that the report never displays. Use a private
+cache directory, keep it out of version control and avoid sharing it
+with untrusted jobs.</p>
+<p>This example uses a managed Python environment. If you use an
+existing environment, install dill and pandas there and omit the
+<code><a href="../reference/py_require.html">py_require()</a></code> call.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode markdown"><code class="sourceCode markdown"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="in">```{r setup, cache=FALSE, include=FALSE}</span></span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="in">knitr::opts_knit$set(reticulate.cache = TRUE)</span></span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a><span class="in">reticulate::py_require(c("dill&gt;=0.3.6", "pandas"))</span></span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="in">```</span></span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a></span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="in">```{python read, cache=TRUE, cache.extra=file.mtime("sales.csv")}</span></span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a><span class="in">import pandas as pd</span></span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a><span class="in">sales = pd.read_csv("sales.csv")</span></span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a><span class="in">```</span></span>
+<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a><span class="in">```{python}</span></span>
+<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a><span class="in">print(sales.groupby("region")["amount"].sum())</span></span>
+<span id="cb1-13"><a href="#cb1-13" tabindex="-1"></a><span class="in">```</span></span></code></pre></div>
+<p>Here <code>cache.extra</code> tells knitr to run the first Python
+chunk again when the file’s modification time changes. Otherwise knitr
+restores <code>pd</code> and <code>sales</code> from the cache. If you
+previously cached only the output, set <code>cache.rebuild = TRUE</code>
+on the Python chunk for one render.</p>
+<p>With variable caching enabled, reticulate saves new or rebound
+globals and names from top-level assignments and imports. If a later
+cached chunk modifies <code>sales</code> in place, for example with
+<code>sales["tax"] = sales["amount"] * 0.05</code>, use
+<code>cache.vars = "sales"</code> on that chunk. This replaces automatic
+selection. If the chunk also creates <code>total</code> and you need
+both, use <code>cache.vars = c("sales", "total")</code>.</p>
+<p>See <code><a href="../reference/cache_eng_python.html">?reticulate::cache_eng_python</a></code> for details and
+limitations.</p>
+</div>
+<div class="section level2">
 <h2 id="calling-python-from-r">Calling Python from R<a class="anchor" aria-label="anchor" href="#calling-python-from-r"></a>
 </h2>
 <p>All objects created within Python chunks are available to R using the

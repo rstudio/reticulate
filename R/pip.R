@@ -45,8 +45,8 @@ pip_install <- function(python,
     wrapped <- trimws(packages)
     keep <- grepl(word, wrapped) & grepl("\\", wrapped, fixed = TRUE)
     plain <- sub("^\\s*(['\"])(.*)\\1\\s*$", "\\2", packages[!keep])
-    packages[keep] <- wrapped[keep]
-    packages[!keep] <- maybe_shQuote(plain)
+    wrapped[!keep] <- maybe_shQuote(plain)
+    packages <- wrapped
     args <- c(args, packages)
   }
 

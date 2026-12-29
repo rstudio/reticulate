@@ -28,10 +28,15 @@ default when executing Python chunks within an R Markdown document.
 }
 \section{Printing pandas data frames}{
 
-In Quarto formats that support HTML, a data frame displayed by a Python
-expression uses its Markdown representation if available, or its notebook
-HTML representation. Pandas display settings such as \code{display.max_rows}
-apply. PDF and Word documents keep Python's text output.
+In Quarto, a data frame displayed by a Python expression uses its Markdown
+representation if available, or its notebook HTML representation. Pandas
+display options such as \code{display.max_rows} apply to the HTML output.
+
+For PDF and Word, Quarto converts HTML tables. Other HTML representations,
+such as a pandas summary, fall back to plain text. Tables also fall back
+to plain text when a cell sets \code{html-table-processing: none}. With Quarto
+1.8 or later, this also applies to project, document and format settings.
+If only a surrounding div disables table processing, use \code{print(df)}.
 
 In R Markdown, the default is Python's text representation. If the document
 specifies a different \code{df_print} method, reticulate converts the data frame

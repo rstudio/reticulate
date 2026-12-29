@@ -182,10 +182,13 @@ class OutputRemap(object):
         return self.tty
 
     def __getattr__(self, attr):
-        if self.target:
+        if self.target is not None:
             return getattr(self.target, attr)
-        else:
-            return 0
+        if attr == "encoding":
+            return "utf-8"
+        if attr == "errors":
+            return "strict"
+        raise AttributeError(attr)
 
     def close(self):
         return None

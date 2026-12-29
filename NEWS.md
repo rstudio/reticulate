@@ -214,6 +214,10 @@
 - reticulate now warns when the selected Python virtual environment does not
   satisfy `py_require(python_version = )` (@greglum, #1867).
 
+- `py_require()` now matches package names per PEP 503 when checking
+  already-declared requirements after Python has initialized and when warning
+  about missing packages in a selected virtual environment (@greglum, #1997).
+
 # reticulate 1.48.0
 
 ## Python versions and environments

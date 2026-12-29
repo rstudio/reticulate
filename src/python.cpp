@@ -2159,7 +2159,8 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     if (og_typenum == NPY_DATETIME)
       return numpy_temporal_to_r(x, IntegerVector());
     int typenum = narrow_array_typenum(og_typenum);
-    if (typenum == -1) {
+    // Leave void scalars, such as structured array elements, to S3 methods.
+    if (typenum == -1 || typenum == NPY_VOID) {
       simple = false;
       goto cant_convert;
     }
@@ -2393,7 +2394,7 @@ static SEXP py_get_formals(PyObject* callable)
   return CDR(r_args);
 }
 
-bool is_convertible_to_numpy(RObject x) {
+bool is_convertible_to_numpy(SEXP x) {
 
   if (!haveNumPy())
     return false;
@@ -2443,21 +2444,17 @@ void r_strings_to_py(SEXP x, Set set) {
   }
 }
 
-PyObject* r_to_py_numpy(RObject x, bool convert) {
+PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
+  int type = TYPEOF(sexp);
 
-  int type = x.sexp_type();
-  SEXP sexp = x.get__();
-
-  // figure out dimensions for resulting array
-  SEXP dim_sexp = Rf_getAttrib(sexp, R_DimSymbol);
-  IntegerVector dimensions = (dim_sexp != R_NilValue)
-    ? IntegerVector(dim_sexp)
-    : IntegerVector::create(Rf_xlength(x));
-
-  int nd = dimensions.length();
+  int nd = dim == R_NilValue ? 1 : Rf_length(dim);
   std::vector<npy_intp> dims(nd);
-  for (int i = 0; i < nd; i++)
-    dims[i] = dimensions[i];
+  if (dim == R_NilValue) {
+    dims[0] = XLENGTH(sexp);
+  } else {
+    for (int i = 0; i < nd; i++)
+      dims[i] = INTEGER_ELT(dim, i);
+  }
 
   // get pointer + type for underlying data
   int typenum;
@@ -2543,7 +2540,7 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
   } else {
     // wrap the R object in a capsule that's tied to the lifetime of the matrix
     // (so the R doesn't deallocate the memory while python is still pointing to it)
-    PyObjectPtr capsule(py_capsule_new(x));
+    PyObjectPtr capsule(py_capsule_new(sexp));
 
     // set base object using correct version of the API (detach since this
     // effectively steals a reference to the provided base object)
@@ -2561,7 +2558,7 @@ PyObject* r_to_py_numpy(RObject x, bool convert) {
 
 }
 
-PyObject* r_to_py_cpp(RObject x, bool convert);
+PyObject* r_to_py_cpp(const RObject& x, bool convert);
 
 // returns a new reference
 PyObject* r_to_py(RObject x, bool convert) {
@@ -2610,45 +2607,18 @@ PyObject* r_vector_to_py(R_xlen_t length, Convert convert) {
   return list.detach();
 }
 
-// convert an R object to a python object (the returned object
-// will have an active reference count on it)
-// the convert arg is only applicable to R functions that will being wrapped in python functions.
-PyObject* r_to_py_cpp(RObject x, bool convert) {
-  GILScope _gil;
+static PyObject* r_integer_to_py(SEXP x) {
+  const int* data = INTEGER(x);
+  return r_vector_to_py(XLENGTH(x), [data](R_xlen_t i) {
+    return PyLong_FromLong(data[i]);
+  });
+}
 
-  int type = x.sexp_type();
-  SEXP sexp = x.get__();
-
-  // NULL becomes python None
-  // (Py_IncRef since PyTuple_SetItem will steal the passed reference)
-  if (x.isNULL()) {
-    Py_IncRef(Py_None);
-    return Py_None;
-  }
-
-  // pass python objects straight through (Py_IncRef since returning this
-  // creates a new reference from the caller)
-  // This will also initialize python if sexp is an R module proxy
-  if (is_py_object(sexp)) {
-    PyObject* pyobj = PyObjectRef(sexp).get();
-    Py_IncRef(pyobj);
-    return pyobj;
-    // should we update convert to the new value?
-  }
-
-  // convert arrays and matrixes to numpy (throw error if numpy not available)
-  if (Rf_getAttrib(sexp, R_DimSymbol) != R_NilValue &&
-      requireNumPy()) {
-    return r_to_py_numpy(x, convert);
-  }
-
-  // Atomic vectors of length 1 become scalars; other lengths become lists.
-  if (type == INTSXP) {
-    int* psexp = INTEGER(sexp);
-    return r_vector_to_py(XLENGTH(sexp), [psexp](R_xlen_t i) {
-      return PyLong_FromLong(psexp[i]);
-    });
-  }
+// Convert the elements of an atomic vector without consulting its dimensions.
+static PyObject* r_atomic_vector_to_py(SEXP sexp) {
+  int type = TYPEOF(sexp);
+  if (type == INTSXP)
+    return r_integer_to_py(sexp);
 
   if (type == REALSXP) {
     double* psexp = REAL(sexp);
@@ -2686,19 +2656,37 @@ PyObject* r_to_py_cpp(RObject x, bool convert) {
     return list.detach();
   }
 
-  // bytes
-  if (type == RAWSXP) {
+  // Raw vectors always become bytearrays, regardless of length.
+  R_xlen_t n = XLENGTH(sexp);
+  const char* data = n ? reinterpret_cast<const char*>(RAW(sexp)) : nullptr;
+  return PyByteArray_FromStringAndSize(data, n);
+}
 
-    Rcpp::RawVector raw(sexp);
-    if (raw.size() == 0)
-      return PyByteArray_FromStringAndSize(NULL, 0);
+// Return a new reference. The convert flag applies to R functions wrapped in Python.
+PyObject* r_to_py_cpp(const RObject& x, bool convert) {
+  GILScope _gil;
+  SEXP sexp = x.get__();
 
-    return PyByteArray_FromStringAndSize(
-      (const char*) RAW(raw),
-      raw.size());
-
+  if (x.isNULL()) {
+    Py_IncRef(Py_None);
+    return Py_None;
   }
 
+  // Pass Python objects through, resolving module proxies if necessary.
+  if (is_py_object(sexp)) {
+    PyObject* pyobj = PyObjectRef(sexp).get();
+    Py_IncRef(pyobj);
+    return pyobj;
+  }
+
+  SEXP dim = Rf_getAttrib(sexp, R_DimSymbol);
+  if (dim != R_NilValue && requireNumPy())
+    return r_to_py_numpy(sexp, dim);
+
+  if (Rf_isVectorAtomic(sexp))
+    return r_atomic_vector_to_py(sexp);
+
+  int type = TYPEOF(sexp);
   // list
   if (type == VECSXP) {
 
@@ -3765,8 +3753,34 @@ static SEXP py_convert_result(PyObjectPtr& value) {
   return py_to_r_cpp(value, true);
 }
 
-static PyObject* get_item(PyObject* x, SEXP key) {
-  PyObjectPtr py_key(r_to_py(key, false));
+// Brackets use Python integers for whole numbers. Explicit py_get_item()
+// keeps the ordinary R to Python conversion, including for whole doubles.
+static PyObject* bracket_key(SEXP key) {
+  if (Rf_isObject(key))
+    return r_to_py(key, false);
+  if (TYPEOF(key) == INTSXP)
+    return r_integer_to_py(key);
+  if (TYPEOF(key) != REALSXP)
+    return r_to_py(key, false);
+
+  // Preserve a mixed vector as a whole. Only scalar keys can use Python
+  // integers outside the range of non-missing R integers.
+  R_xlen_t n = XLENGTH(key);
+  const double* data = REAL(key);
+  for (R_xlen_t i = 0; i < n; ++i) {
+    double v = data[i];
+    if (!std::isfinite(v) || v != std::trunc(v) ||
+        (n != 1 && std::abs(v) > INT_MAX))
+      return r_to_py(key, false);
+  }
+
+  return r_vector_to_py(n, [data](R_xlen_t i) {
+    return PyLong_FromDouble(data[i]);
+  });
+}
+
+static PyObject* get_item(PyObject* x, SEXP key, bool brackets = false) {
+  PyObjectPtr py_key(brackets ? bracket_key(key) : r_to_py(key, false));
   return PyObject_GetItem(x, py_key);
 }
 
@@ -3790,7 +3804,7 @@ static PyObject* get_item_or_attr(PyObject* x, SEXP key) {
     name = NULL;
   }
 
-  PyObject* item = get_item(x, key);
+  PyObject* item = get_item(x, key, /*brackets=*/true);
   if (item)
     return item;
 
@@ -4941,7 +4955,7 @@ PyObject* na_mask (SEXP x) {
   return mask;
 }
 
-PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool convert) {
+PyObject* r_to_py_pandas_nullable_series(const RObject& column, SEXP dim) {
 
   PyObject* constructor;
   switch (TYPEOF(column)) {
@@ -4983,14 +4997,14 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
       "to disable this warning."
     );
 
-    return r_to_py_numpy(column, convert);
+    return r_to_py_numpy(column, dim);
   }
 
   // strings are not built using np array + mask. Instead they take a
   // np array with OBJECT type, with None's in the place of NA's
   if (TYPEOF(column) == STRSXP) {
     PyObjectPtr args(PyTuple_New(1));
-    PyTuple_SetItem(args, 0, (PyObject*)r_to_py_numpy(column, convert));
+    PyTuple_SetItem(args, 0, (PyObject*)r_to_py_numpy(column, dim));
 
     PyObject* pd_col(PyObject_Call(constructor, args, NULL));
 
@@ -5004,7 +5018,7 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
         "to disable this warning."
       );
 
-      return r_to_py_numpy(column, convert);
+      return r_to_py_numpy(column, dim);
     }
 
     return pd_col;
@@ -5012,12 +5026,14 @@ PyObject* r_to_py_pandas_nullable_series (const RObject& column, const bool conv
 
   // tuples own the objects - thus we don't leak the value and mask
   PyObjectPtr args(PyTuple_New(3));
-  PyTuple_SetItem(args, 0, (PyObject*)r_to_py_numpy(column, convert)); // value
+  PyTuple_SetItem(args, 0, (PyObject*)r_to_py_numpy(column, dim)); // value
   PyTuple_SetItem(args, 1, (PyObject*)na_mask(column));                // mask
   Py_IncRef(Py_False); // PyTuple_SetItem steals a reference.
   PyTuple_SetItem(args, 2, Py_False);                                  // copy=False
 
   PyObject* pd_col(PyObject_Call(constructor, args, NULL));
+  if (!pd_col)
+    throw PythonException(py_fetch_error());
   return pd_col;
 }
 
@@ -5067,6 +5083,17 @@ SEXP numpy_datetime64(NumericVector seconds, bool zoned = false,
   return py_ref(values.detach(), false);
 }
 
+static bool is_single_column_matrix(SEXP x, SEXP dim) {
+  if (dim == R_NilValue || Rf_length(dim) != 2 ||
+      INTEGER_ELT(dim, 1) != 1 || !Rf_isVectorAtomic(x))
+    return false;
+
+  // I() alone can use the vector conversion, including nullable dtypes.
+  // Preserve S3 dispatch for matrix subclasses, even when wrapped in I().
+  return !Rf_isObject(x) ||
+    (Rf_length(Rf_getAttrib(x, R_ClassSymbol)) == 1 && Rf_inherits(x, "AsIs"));
+}
+
 // [[Rcpp::export]]
 PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
   GILScope _gil;
@@ -5089,7 +5116,12 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
 
     int status = 0;
 
-    if (Rf_isObject(column) != 0) {
+    // pandas needs a 1-D column. Give it a vector view of e.g. scale(x)
+    // without changing or copying the R matrix.
+    SEXP dim = Rf_getAttrib(column, R_DimSymbol);
+    if (is_single_column_matrix(column, dim)) {
+      dim = R_NilValue;
+    } else if (Rf_isObject(column)) {
       // An object with a class attribute, we dispatch to the S3 method
       // and continue to the next column.
       // see comment in r_to_py() for why indirection in constructor is needed.
@@ -5103,25 +5135,18 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
     }
 
     if (!is_convertible_to_numpy(column)) {
-      // Not an atomic type supported by numpy, thus we use the default
-      // cast engine and continue to the next column.
-      PyObjectPtr value(r_to_py_cpp(column, convert));
+      // Raw columns and columns converted without NumPy use the vector
+      // conversion directly so a one-column matrix stays one-dimensional.
+      PyObjectPtr value(dim == R_NilValue && Rf_isVectorAtomic(column)
+                        ? r_atomic_vector_to_py(column)
+                        : r_to_py_cpp(column, convert));
       status = PyDict_SetItem(dict, name, value);
-
-      if (status != 0)
-        throw PythonException(py_fetch_error());
-
-      continue;
-    }
-
-    // We are sure it's an atomic vector:
-    // Atomic values STRSXP, INTSXP, REALSXP and CPLSXP
-    if (!nullable_dtypes || TYPEOF(column) == CPLXSXP) {
-      PyObjectPtr value(r_to_py_numpy(column, convert));
+    } else if (!nullable_dtypes || TYPEOF(column) == CPLXSXP) {
+      PyObjectPtr value(r_to_py_numpy(column, dim));
       status = PyDict_SetItem(dict, name, value);
     } else {
       // use Pandas nullable data types.
-      PyObjectPtr value(r_to_py_pandas_nullable_series(column, convert));
+      PyObjectPtr value(r_to_py_pandas_nullable_series(column, dim));
       status = PyDict_SetItem(dict, name, value);
     }
 

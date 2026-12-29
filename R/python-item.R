@@ -73,7 +73,7 @@
 `[.python.builtin.object` <- function(x, ...) {
   caller <- parent.frame()
   key <- dots_to__getitem__key(..., .envir = caller)
-  if (is.numeric(key))
+  if (is.object(key) && is.numeric(key))
     key <- as.integer(key)
   py_get_attr_or_item(x, key, FALSE, caller)
 }
@@ -160,5 +160,6 @@ is_missing <- function(x) identical(x, quote(expr =))
 parse1 <- function (text)  parse(text = text, keep.source = FALSE)[[1L]]
 
 py_int <- function(x) {
-  py_get_attr(import("builtins", convert = FALSE), "int")(x)
+  # Python's int() needs the scalar even when the key is a one-element array.
+  py_get_attr(import("builtins", convert = FALSE), "int")(x[[1L]])
 }

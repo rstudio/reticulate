@@ -39,3 +39,29 @@ test_that("nameOfClass()", {
   expect_true(f$closed)
 
 })
+
+
+if(getRversion() >= "4.3.0")
+test_that("nameOfClass() matches builtin classes", {
+  skip_if_no_python()
+
+  builtins <- import_builtins()
+  OrderedDict <- import("collections", convert = FALSE)$OrderedDict
+
+  x <- dict(a = 1)
+  expect_true(inherits(x, builtins$dict))
+  expect_true(inherits(x, "python.builtin.dict"))
+  expect_false(inherits(x, builtins$list))
+  expect_false(inherits(x, OrderedDict))
+
+  # a non-builtin class that extends a builtin class
+  x <- OrderedDict()
+  expect_true(inherits(x, OrderedDict))
+  expect_true(inherits(x, builtins$dict))
+
+  e <- tryCatch(py_eval("[][0]"), error = identity)
+  expect_true(inherits(e, builtins$IndexError))
+  expect_true(inherits(e, builtins$LookupError))
+  expect_true(inherits(e, "python.builtin.IndexError"))
+  expect_false(inherits(e, builtins$KeyError))
+})

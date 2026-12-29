@@ -1249,8 +1249,13 @@ std::string conditionMessage_from_py_exception(PyObject* exc) {
     if (head.size() > budget)
       head.clear();
 
-    std::string tail(error.substr(error.size() - (budget - head.size())));
-    error = head + trunc + tail;
+    std::size_t tail_start(error.size() - (budget - head.size()));
+    // Don't start the tail in the middle of a UTF-8 character.
+    while (tail_start < error.size() &&
+           (static_cast<unsigned char>(error[tail_start]) & 0xC0) == 0x80)
+      tail_start++;
+
+    error = head + trunc + error.substr(tail_start);
   }
 
   return error;
@@ -2553,10 +2558,14 @@ PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
 
 }
 
-PyObject* r_to_py_cpp(const RObject& x, bool convert);
+PyObject* r_to_py_cpp(SEXP sexp, bool convert);
 
 // returns a new reference
-PyObject* r_to_py(RObject x, bool convert) {
+PyObject* r_to_py(SEXP x, bool convert) {
+  // VECTOR_ELT() can produce a fresh value. Protect it across callbacks
+  // without allocating an RObject preservation cell for every element.
+  Shield<SEXP> shield(x);
+
   // if the object bit is not set, we can skip R dispatch
   if (Rf_isObject(x) == 0)
     return r_to_py_cpp(x, convert);
@@ -2657,12 +2666,13 @@ static PyObject* r_atomic_vector_to_py(SEXP sexp) {
   return PyByteArray_FromStringAndSize(data, n);
 }
 
+// The caller protects sexp during conversion. Capsules preserve R objects
+// that Python retains, including functions and shared NumPy buffers.
 // Return a new reference. The convert flag applies to R functions wrapped in Python.
-PyObject* r_to_py_cpp(const RObject& x, bool convert) {
+PyObject* r_to_py_cpp(SEXP sexp, bool convert) {
   GILScope _gil;
-  SEXP sexp = x.get__();
 
-  if (x.isNULL()) {
+  if (sexp == R_NilValue) {
     Py_IncRef(Py_None);
     return Py_None;
   }
@@ -2688,12 +2698,13 @@ PyObject* r_to_py_cpp(const RObject& x, bool convert) {
     R_xlen_t len = XLENGTH(sexp);
 
     // create a dict for names
-    if (x.hasAttribute("names")) {
+    Shield<SEXP> names(Rf_getAttrib(sexp, R_NamesSymbol));
+    if (names != R_NilValue) {
       PyObjectPtr dict(PyDict_New());
-      CharacterVector names = x.attr("names");
-      SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
-        const char* name = as_python_dict_key(STRING_ELT(namesSEXP, i));
+        // The translated name may borrow a string from a deferred vector.
+        Shield<SEXP> key(STRING_ELT(names, i));
+        const char* name = as_python_dict_key(key);
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());
@@ -2720,11 +2731,12 @@ PyObject* r_to_py_cpp(const RObject& x, bool convert) {
   if (type == CLOSXP) {
 
     // create an R object capsule for the R function
-    PyObjectPtr capsule(py_capsule_new(x));
+    PyObjectPtr capsule(py_capsule_new(sexp));
     PyCapsule_SetContext(capsule, (void*)convert);
 
     // check for a py_function_name attribute
-    PyObjectPtr pyFunctionName(r_to_py(x.attr("py_function_name"), convert));
+    SEXP name = Rf_getAttrib(sexp, Rf_install("py_function_name"));
+    PyObjectPtr pyFunctionName(r_to_py(name, convert));
 
     static PyObject* make_python_function = NULL;
     if (make_python_function == NULL) {
@@ -4471,6 +4483,8 @@ RObject pandas_nullable_copy(const PandasBuffer<T>& data,
       output[i] = Rcpp::traits::get_na<RTYPE>();
     else if (RTYPE == LGLSXP)
       output[i] = data[i] != 0;
+    else if (RTYPE == REALSXP && data[i] != data[i])
+      output[i] = R_NaN; // One NaN payload is reserved for R's NA.
     else
       output[i] = data[i];
   }
@@ -4692,6 +4706,24 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   };
   auto nullable = nullable_dtypes.find(name);
 
+  // Arrow dtypes and the nullable dtype with the same conversion to R.
+  static const std::map<std::string, std::string> arrow_dtypes = {
+    {"int8[pyarrow]", "Int8"},
+    {"int16[pyarrow]", "Int16"},
+    {"int32[pyarrow]", "Int32"},
+    {"int64[pyarrow]", "Int64"},
+    {"uint8[pyarrow]", "UInt8"},
+    {"uint16[pyarrow]", "UInt16"},
+    {"uint32[pyarrow]", "UInt32"},
+    {"uint64[pyarrow]", "UInt64"},
+    {"float[pyarrow]", "Float32"},
+    {"double[pyarrow]", "Float64"},
+    {"bool[pyarrow]", "boolean"},
+    {"string[pyarrow]", "string"},
+    {"large_string[pyarrow]", "string"}
+  };
+  auto arrow_dtype = arrow_dtypes.find(name);
+
   // special treatment for pd.Categorical
   if (name == "category") {
 
@@ -4830,6 +4862,35 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     PyObjectPtr storage(get_optional_attr(dtype, "storage"));
     if (storage.is_null() || as_std_string(storage) == "python")
       return pandas_python_strings(series);
+
+  } else if (arrow_dtype != arrow_dtypes.end()) {
+    PyObjectPtr extension(get_attr(series, "array"));
+    PyObjectPtr arrow(PyObject_CallMethod(extension, "__arrow_array__", NULL));
+    if (arrow.is_null())
+      throw PythonException(py_fetch_error());
+
+    // pandas uses chunked arrays. Keep subclasses that don't as Python objects.
+    if (py_has_attr(arrow, "iterchunks")) {
+      if (arrow_dtype->second == "string")
+        return py_convert_arrow_strings(PyObjectRef(extension.detach(), true));
+
+      PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+      if (nulls.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr missing(PyObject_CallMethod(nulls, "to_numpy", NULL));
+      if (missing.is_null())
+        throw PythonException(py_fetch_error());
+
+      // Fill nulls first. Otherwise integers with nulls become doubles.
+      PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
+      PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
+      if (filled.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr values(PyObject_CallMethod(filled, "to_numpy", NULL));
+      if (values.is_null())
+        throw PythonException(py_fetch_error());
+      return nullable_dtypes.at(arrow_dtype->second)(values, missing);
+    }
 
   } else {
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));

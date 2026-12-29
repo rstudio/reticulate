@@ -110,7 +110,13 @@ call_r_function <- function(fn, args, named_args) {
 
     withCallingHandlers(
 
-      return(list(do.call(fn, c(args, named_args)), NULL)),
+      return(list(
+        if (typeof(fn) == "special")
+          (function() do.call(fn, c(args, named_args)))()
+        else
+          do.call(fn, c(args, named_args)),
+        NULL
+      )),
 
       python.builtin.BaseException = function(e) {
         # check if rethrowing an exception that we've already seen

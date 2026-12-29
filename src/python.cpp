@@ -2731,7 +2731,7 @@ PyObject* r_to_py_cpp(RObject x, bool convert, SEXP dim) {
 
   }
 
-  if (type == CLOSXP) {
+  if (type == CLOSXP || type == BUILTINSXP || type == SPECIALSXP) {
 
     // create an R object capsule for the R function
     PyObjectPtr capsule(py_capsule_new(x));

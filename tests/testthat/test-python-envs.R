@@ -411,8 +411,9 @@ test_that("python_munge_path falls back when conda activation fails", {
 
   env_warn <- file.path(root, "envs", "fail-warn")
   env_silent <- file.path(root, "envs", "fail-silent")
+  env_127 <- file.path(root, "envs", "fail-127")
   env_ok <- file.path(root, "envs", "ok")
-  for (env in c(env_warn, env_silent, env_ok)) {
+  for (env in c(env_warn, env_silent, env_127, env_ok)) {
     dir.create(file.path(env, "bin"), recursive = TRUE)
     dir.create(file.path(env, "conda-meta"), recursive = TRUE)
     write_exec(file.path(env, "bin", "python"), c("#!/bin/sh", 'echo "$PATH"'))
@@ -422,6 +423,7 @@ test_that("python_munge_path falls back when conda activation fails", {
 
   norm_warn <- normalizePath(env_warn)
   norm_silent <- normalizePath(env_silent)
+  norm_127 <- normalizePath(env_127)
   norm_ok <- normalizePath(env_ok)
   ok_bin <- normalizePath(file.path(env_ok, "bin"))
 
@@ -435,6 +437,9 @@ test_that("python_munge_path falls back when conda activation fails", {
     "        ;;",
     sprintf('      %s)', shQuote(norm_silent)),
     "        return 2",
+    "        ;;",
+    sprintf('      %s)', shQuote(norm_127)),
+    "        return 127",
     "        ;;",
     sprintf('      %s)', shQuote(norm_ok)),
     '        echo "WARNING: harmless stdout warning"',
@@ -468,6 +473,14 @@ test_that("python_munge_path falls back when conda activation fails", {
   parts2 <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1L]]
   expect_identical(parts2[[1L]], normalizePath(file.path(env_silent, "bin")))
   expect_true(all(orig_norm %in% parts2))
+  Sys.setenv(PATH = orig_path)
+
+  # Activation exiting 127 causes system2(stdout = TRUE) to error; must fall back.
+  old127 <- suppressWarnings(python_munge_path(file.path(env_127, "bin", "python")))
+  expect_true(all(orig_norm %in% strsplit(old127, .Platform$path.sep, fixed = TRUE)[[1L]]))
+  parts127 <- strsplit(Sys.getenv("PATH"), .Platform$path.sep, fixed = TRUE)[[1L]]
+  expect_identical(parts127[[1L]], normalizePath(file.path(env_127, "bin")))
+  expect_true(all(orig_norm %in% parts127))
   Sys.setenv(PATH = orig_path)
 
   # Successful activation still applies the activated PATH and discards stdout warnings.

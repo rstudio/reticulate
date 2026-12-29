@@ -95,6 +95,13 @@
   columns in bulk using `to_numpy()` and `isna()`. It allocates the R
   vector once, even when large integers require doubles.
 
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts Arrow-backed pandas integer, 32-bit and 64-bit
+  floating-point, Boolean, and string columns, such as those from
+  `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
+  ([@greglum](https://github.com/greglum),
+  [\#1998](https://github.com/rstudio/reticulate/issues/1998)).
+
 - Automatic conversion of Python function results now skips a temporary
   R wrapper for values such as scalars, lists, and NumPy arrays. This
   speeds up short calls and lets Python release large results without

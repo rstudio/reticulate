@@ -1,102 +1,117 @@
-#' A reticulate cache engine for Knitr
+#' Cache Python variables in knitr
 #'
-#' This provides caching of Python variables to the `reticulate` engine for
-#' `knitr`. The cache allows `knitr` to save and load the state of Python
-#' variables between cached chunks.  The cache engine depends on the `dill`
-#' Python module. Therefore, you must have a recent version of `dill` installed
-#' in your Python environment.
+#' Set `cache = TRUE` on a Python chunk to save its variables with its output.
+#' When knitr reuses the output, it calls `cache_eng_python()` automatically
+#' to restore the variables. Later chunks can use them through Python or [py].
 #'
-#' The Python cache is activated the same way as the R cache, by setting the
-#' `cache` chunk option to `TRUE`.  To _deactivate_ the Python cache globally
-#' while keeping the R cache active, one may set the option `reticulate.cache`
-#' to `FALSE`.  For example:
+#' Caching variables requires knitr 1.21 or later and the Python package
+#' dill (>= 0.3.6). For a managed Python environment, call
+#' `reticulate::py_require("dill>=0.3.6")` in an
+#' uncached R setup chunk. For an existing environment, install dill there.
+#' Without dill, reticulate warns and knitr caches only the output. To request
+#' output-only caching throughout a document, use
+#' `knitr::opts_knit$set(reticulate.cache = FALSE)`.
 #'
-#' ```
-#' knitr::opts_knit$set(reticulate.cache = FALSE)
-#' ```
+#' By default, reticulate compares Python globals before and after the chunk.
+#' It saves new names and names that now refer to a different object,
+#' including new functions and classes. It also saves names bound by
+#' top-level assignment statements and imports, even when the object is
+#' unchanged. This covers repeated assignments like `x = 0` and dotted
+#' imports like `import urllib.robotparser`. With `error = TRUE`, put
+#' expected errors on separate lines. If any statement on a line fails,
+#' reticulate relies only on changes to globals for that line.
 #'
-#' @note Different from `knitr`'s R cache, the Python cache is capable of saving
-#' most, but not all types of Python objects.  Some Python objects are
-#' "unpickleable" and will rise an error when attepmted to be saved.
+#' `cache.vars` replaces automatic selection. List **all** the names you
+#' want to restore, for example `cache.vars = c("sales", "total")`. Use it
+#' when a chunk modifies an existing object in place (`sales["tax"] = ...`)
+#' or may assign the same object inside a loop, conditional or expression
+#' (`print(x := 0)`). For a dotted import inside a conditional, bind the
+#' submodule directly (`import urllib.robotparser as parser`) and save
+#' `parser`. Only top-level imports are checked for submodules.
 #'
+#' You can also use `cache.vars` to exclude objects that cannot be saved,
+#' such as file handles, generators and R callbacks. After reading `data`
+#' with `with open(...) as f:`, use `cache.vars = "data"` to exclude `f`.
+#' On Python 3.14 and later, dill may evaluate deferred type annotations
+#' when saving a function. If a type is only imported for type checking,
+#' quote the annotation or define the function in an uncached chunk.
+#'
+#' Each chunk is serialized separately. If two names must refer to the same
+#' object after loading, save them together. Keep earlier class and function
+#' definitions available to later chunks that use them. If their aliases
+#' refer to different definitions on a cache hit, restoration stops.
+#' Define named tuples in an uncached chunk or import them from a module.
+#' This lets you cache their instances without losing methods or annotations.
+#'
+#' A cache hit skips execution. Imported modules are loaded by name, so
+#' they must still be available. Changes to module attributes, file writes,
+#' R assignments and deletions of Python names are not replayed. Use knitr's
+#' `dependson` or `cache.extra` options when a result depends on other inputs.
+#' Set `cache.rebuild = TRUE` to replace an old cache, for example after
+#' changing Python versions or installing dill.
+#'
+#' @note Only load caches from trusted sources. Restoring pickled Python
+#'   objects can execute code.
+#'
+#' @param options Chunk options supplied by knitr.
+#' @return Invisible `NULL`.
+#' @seealso [eng_python()], [knitr::cache_engines]
 #' @export
-cache_eng_python <- (function() {
-  closure <- environment()
-  dill <- NULL
+cache_eng_python <- function(options) {
+  # knitr has already loaded this chunk's metadata. Consume the Python entry
+  # even if the document has since opted out of restoring variables.
+  entries <- knitr::knit_meta("reticulate_cache")
+  if (!eng_python_cache_enabled(options))
+    return(invisible(NULL))
 
-  cache_path <- function(path) {
-    paste(path, "pkl", sep=".")
+  # load_cache() can leave earlier chunks' metadata in the same list.
+  entry <- if (length(entries)) entries[[length(entries)]]
+  if (!identical(entry$hash, options$hash)) {
+    warning("No Python variables cached for chunk '", options$label,
+            "'. Rebuild the cache with cache.rebuild = TRUE.", call. = FALSE)
+    return(invisible(NULL))
   }
+  # Empty chunks and displayed syntax errors ran no Python code.
+  if (is.null(entry$data))
+    return(invisible(NULL))
 
-  check_cache_available <- function(options) {
-    MINIMUM_PYTHON_VERSION <- "3.7"
-    MINIMUM_DILL_VERSION <- "0.3.6"
+  # knitr runs the engine in the chunk's directory but calls the cache
+  # engine from the render directory. Restore local imports from the former.
+  withr::local_dir(yoink("knitr", "input_dir")())
+  eng_python_initialize(options)
+  if (eng_python_cache_available())
+    import("rpytools.knitr_cache")$load_chunk(entry$data)
+  invisible(NULL)
+}
 
-    eng_python_initialize(options)
+eng_python_cache_enabled <- function(options) {
+  !is.null(options[["hash"]]) && !isFALSE(options$eval) &&
+    !isFALSE(knitr::opts_knit$get("reticulate.cache"))
+}
 
-    # does the python version is supported by 'dill'?
-    if (py_version() < MINIMUM_PYTHON_VERSION) {
-      warning("Python cache requires Python version >= ", MINIMUM_PYTHON_VERSION)
-      return(FALSE)
-    }
+eng_python_cache_available <- function() {
+  dill <- tryCatch(import("dill"), python.builtin.ImportError = clear_error_handler(NULL))
+  if (!is.null(dill) && numeric_version(clean_version(dill$`__version__`)) >= "0.3.6")
+    return(TRUE)
 
-    # is the module 'dill' loadable and recent enough?
-    closure$dill <- tryCatch(import("dill"), error = identity)
-    if (!inherits(dill, "error")) {
-      dill_version <- numeric_version(clean_version(dill$`__version__`))
-      if (dill_version >= MINIMUM_DILL_VERSION)
-        return(TRUE)
-    } else {
-      # handle non-import error
-      error <- reticulate::py_last_error()
-      if (!error$type %in% c("ImportError", "ModuleNotFoundError"))
-        stop(error$value, call. = FALSE)
-    }
+  warning("Caching Python variables requires dill >= 0.3.6. ",
+          "Only the chunk output will be cached.", call. = FALSE)
+  FALSE
+}
 
-    # 'dill' isn't available
-    warning("Python cache requires module dill>=", MINIMUM_DILL_VERSION)
-    FALSE
+eng_python_cache_save <- function(options, bindings) {
+  data <- if (!is.null(bindings)) {
+    vars <- options$cache.vars
+    if (!is.null(vars))
+      vars <- as.list(unname(vars))
+    bindings$dump(vars)
   }
+  entry <- structure(list(hash = options$hash, data = data), class = "reticulate_cache")
 
-  cache_available <- function(options) {
-    if (is.null(closure$.cache_available))
-      closure$.cache_available <- check_cache_available(options)
-    .cache_available
-  }
-
-  cache_exists <- function(options) {
-    file.exists(cache_path(options$hash))
-  }
-
-  cache_load <- function(options) {
-    if (!cache_available(options)) return()
-    dill$load_module(filename = cache_path(options$hash), module = "__main__")
-  }
-
-  cache_save <- function(options) {
-    if (!cache_available(options)) return()
-
-    # remove injected 'r' object before saving session (and after executing block)
-    main <- import_main(convert = FALSE)
-    if (py_has_attr(main, "r")) {
-      builtins <- import_builtins(convert = TRUE)
-      if (builtins$isinstance(main$r, builtins[["__R__"]]))
-        py_del_attr(main, "r")
-    }
-
-    tryCatch({
-      # refimported: save imported objects by reference when possible
-      dill$dump_module(cache_path(options$hash), refimported = TRUE)
-    }, error = function(e) {
-      cache_purge(options$hash)
-      stop(e)
-    })
-  }
-
-  cache_purge <- function(glob_path) {
-    unlink(cache_path(glob_path))
-  }
-
-  list(available = cache_available, exists = cache_exists, load = cache_load, save = cache_save,
-       purge = cache_purge)
-})()
+  # knitr purges <hash>.* after the engine returns. Append to the chunk's
+  # metadata after rendering so knitr saves and invalidates both together.
+  env <- knitr::knit_global()
+  key <- yoink("knitr", "cache_meta_name")(options$hash)
+  meta <- get0(key, envir = env, inherits = FALSE)
+  assign(key, c(meta, list(entry)), envir = env)
+}

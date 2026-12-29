@@ -1,40 +1,66 @@
----
-title: "Using reticulate's Python Engine with cache enabled"
----
-
-```{r setup, include = FALSE}
-knitr::opts_chunk$set(cache = TRUE)
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(error = FALSE, echo = FALSE)
+offset <- 1L
 ```
-
-Cache can handle changes to second chunk:
 
 ```{python}
-# define a variable
-x = 1
-
-# empty file that flags the chunk was executed
-open('py_chunk_executed', 'w').close()
+current = 10
+unrelated = (i for i in range(2))
+if current == 10:  # Preload the optional dependency only on the first render.
+    import local_data.optional
+del r
 ```
 
-```{python, cache = FALSE}
-print(x + 1)
+```{python define, cache=TRUE}
+from math import *
+import local_data
+if "current" not in globals():
+    current = 0
+lookup = {}
+lookup[tuple(current for current in range(2))] = local_data.value
+bridge = r
+def calculate():
+    return sqrt(lookup[(0, 1)]) + current + r.offset
+def optional():
+    import local_data.optional
+open('ran', 'w').close()
+print('cached output')
 ```
 
-The special "`r` object" is _deleted_ before saving the session, but a custom
-user-defined `r` variable should be kept.
-
-```{python custom-r-obj}
-# overwrites the special 'r' object
-r = 'awesome'
+```{r}
+cat("from R:", reticulate::py$calculate())
 ```
 
-In a second execution of the document, the `r` variable should be loaded from cache.
+```{python type, cache=TRUE, cache.vars=c('Box', 'web')}
+class Box: pass
+alias = Box
+import urllib as web
+import urllib.robotparser
+```
 
-```{python, cache = FALSE}
-def print_globals():
-    # avoid 'dictionary changed size during iteration' error
-    for name, value in globals().items():
-        if not name.startswith('__'):
-            print(name, ": ", value, sep="")
-print_globals()
+```{python update, cache=TRUE, cache.vars='Box'}
+Box.value = 20
+```
+
+```{python select, cache=TRUE, cache.vars=c('y', 'session'), include=FALSE}
+import __main__ as session
+y = Box()
+excluded = (i for i in range(2))
+```
+
+```{python}
+assert web.robotparser.RobotFileParser
+assert isinstance(y, Box)
+assert session is __import__('__main__')
+print('result:', calculate() + y.value)
+print('live bridge:', bridge is r)
+print('excluded:', 'excluded' in globals())
+```
+
+```{python custom-r, cache=TRUE}
+r = 'custom'
+```
+
+```{python}
+print('r:', r)
 ```

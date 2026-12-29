@@ -66,6 +66,13 @@
 #'   If `FALSE`, nothing will be written into the output document, but the code is still
 #'   evaluated and plot files are generated if there are any plots in the chunk, so you
 #'   can manually insert figures later.
+#' - *`cache`* (`FALSE`, logical) saves the chunk output. With the Python
+#'   package dill installed, it also saves Python variables for later chunks.
+#'   See [cache_eng_python()] for setup and limitations.
+#' - *`cache.vars`* (`NULL` or a character vector) replaces automatic selection
+#'   with the names to save. Use it for objects modified in place. By default,
+#'   reticulate saves new or rebound globals and names from top-level
+#'   assignments and imports.
 #' - `dev`: The graphical device to generate plot files. See knitr documentation for
 #'    additional information.
 #' - `base.dir` (`NULL`; character): An absolute directory under which the plots
@@ -97,30 +104,23 @@ eng_python <- function(options) {
   # check for unsupported knitr options
   options <- eng_python_validate_options(options)
 
+  cache <- eng_python_cache_enabled(options)
+  bindings <- NULL
+  finish <- function(outputs) {
+    wrap <- getOption("reticulate.engine.wrap", eng_python_wrap)
+    output <- wrap(outputs, options)
+    if (cache)
+      eng_python_cache_save(options, bindings)
+    output
+  }
+
   # when 'eval = FALSE', we can just return the source code verbatim
   # (skip any other per-chunk work)
   if (identical(options$eval, FALSE)) {
     outputs <- list()
     if (!identical(options$echo, FALSE))
       outputs[[1]] <- structure(list(src = options$code), class = "source")
-    wrap <- getOption("reticulate.engine.wrap", eng_python_wrap)
-    return(wrap(outputs, options))
-  }
-
-  # if the user has requested a custom Python, attempt to honor that request
-  eng_python_initialize(options)
-
-  # double-check that we've loaded the requested Python (warn if Python already
-  # initialized to a different version)
-  if (is.character(engine.path <- get_engine_path(options))) {
-    conf <- py_config()
-    requestedPython <- normalizePath(engine.path)
-    actualPython <- normalizePath(conf$python)
-    if (requestedPython != actualPython) {
-      fmt <- "cannot honor request to use Python %s [%s already loaded]"
-      msg <- sprintf(fmt, requestedPython, actualPython)
-      warning(msg, immediate. = TRUE, call. = FALSE)
-    }
+    return(finish(outputs))
   }
 
   # environment tracking the labels assigned to newly-created altair charts
@@ -133,6 +133,8 @@ eng_python <- function(options) {
   previous_show <- .engine_context$show
   .engine_context$show <- NULL
   on.exit(.engine_context$show <- previous_show, add = TRUE)
+
+  eng_python_initialize(options)
 
   # helper function for extracting range of code, dropping blank lines
   extract <- function(code, range) {
@@ -147,7 +149,7 @@ eng_python <- function(options) {
   code <- options$code
   n <- length(code)
   if (n == 0)
-    return(list())
+    return(finish(list()))
 
   # use 'ast.parse()' to parse Python code and collect line numbers, so we
   # can split source code into statements
@@ -161,8 +163,7 @@ eng_python <- function(options) {
         structure(list(src = code), class = "source"),
         paste(error$value, collapse = "\n")
       )
-      wrap <- getOption("reticulate.engine.wrap", eng_python_wrap)
-      return(wrap(outputs, options))
+      return(finish(outputs))
     } else {
       stop(error$value, call. = FALSE)
     }
@@ -227,8 +228,11 @@ eng_python <- function(options) {
   # Outputs to be appended to; these depend on the "hold" option.
   outputs_target <- if (is_hold) held_outputs else outputs
 
-  # synchronize state R -> Python
-  eng_python_synchronize_before(options)
+  # set up figure dimensions
+  if (isTRUE(.globals$matplotlib_initialized)) {
+    plt <- import("matplotlib.pyplot")
+    plt$rc("figure", figsize = tuple(options$fig.width, options$fig.height))
+  }
 
   # determine if we should capture errors
   # (don't capture errors during knit)
@@ -288,6 +292,10 @@ eng_python <- function(options) {
     capture$collect_output()
   }
 
+  cache <- cache && eng_python_cache_available()
+  if (cache)
+    bindings <- import("rpytools.knitr_cache")$Chunk(parsed)
+
   for (i in seq_along(ranges)) {
 
     # extract range
@@ -309,6 +317,9 @@ eng_python <- function(options) {
       tryCatch(
         py_compile_eval(snippet, compile_mode, capture = capture_output),
         error = function(e) {
+
+          if (cache)
+            bindings$failed(range[1], range[2])
 
           # if the chunk option is error = FALSE (the default).
           # we'll need to bail and not evaluate to the next python expression.
@@ -407,30 +418,35 @@ eng_python <- function(options) {
     outputs$push(output)
   }
 
-  eng_python_synchronize_after()
+  finish(outputs$data())
 
-  wrap <- getOption("reticulate.engine.wrap", eng_python_wrap)
-  wrap(outputs$data(), options)
-
-}
-
-get_engine_path <- function(options) {
-  option <- options[["engine.path"]]
-  engine.path <- if (is.list(option)) option[["python"]] else option
-  if (is.character(engine.path))
-    stopifnot(length(engine.path) == 1L)
-  engine.path
 }
 
 eng_python_initialize <- function(options) {
 
+  engine.path <- options[["engine.path"]]
+  if (is.list(engine.path))
+    engine.path <- engine.path[["python"]]
+
   # if Python has not yet been loaded, then try
   # to load it with the requested version of Python
-  engine.path <- get_engine_path(options)
-  if (is.character(engine.path) && !py_available())
-    use_python(engine.path, required = TRUE)
+  if (is.character(engine.path)) {
+    if (!py_available())
+      use_python(engine.path, required = TRUE)
+
+    # double-check that we've loaded the requested Python
+    conf <- py_config()
+    requestedPython <- normalizePath(engine.path)
+    actualPython <- normalizePath(conf$python)
+    if (requestedPython != actualPython) {
+      fmt <- "cannot honor request to use Python %s [%s already loaded]"
+      msg <- sprintf(fmt, requestedPython, actualPython)
+      warning(msg, immediate. = TRUE, call. = FALSE)
+    }
+  }
 
   ensure_python_initialized()
+  py_inject_r()
   eng_python_initialize_hooks(options)
 
 }
@@ -636,6 +652,16 @@ eng_python_matplotlib_backend <- function() {
   ""
 }
 
+eng_python_set_show <- function(module, show) {
+  # Give the hook its importable name so a cached "from ... import show"
+  # resolves to the current session's hook without pickling the R callback.
+  show <- r_to_py(show)
+  show$`__module__` <- module$`__name__`
+  show$`__name__` <- "show"
+  show$`__qualname__` <- "show"
+  module$show <- show
+}
+
 eng_python_initialize_matplotlib <- function(options) {
 
   # early exit if we already initialized
@@ -674,7 +700,7 @@ eng_python_initialize_matplotlib <- function(options) {
   plt$rc("figure", figsize = tuple(options$fig.width, options$fig.height))
 
   # override show implementation
-  plt$show <- function(...) {
+  eng_python_set_show(plt, function(...) {
 
     # get current chunk options
     options <- knitr::opts_current$get()
@@ -691,7 +717,7 @@ eng_python_initialize_matplotlib <- function(options) {
     # plot as a side effect)
     py_none()
 
-  }
+  })
 
   .globals$matplotlib_initialized <- TRUE
 
@@ -708,27 +734,13 @@ eng_python_initialize_plotly <- function(options) {
   # override the figure 'show' method to just return the plot object itself
   # the auto-printer will then handle rendering the image as appropriate
   io <- import("plotly.io", convert = FALSE)
-  io$show <- function(self, ...) self
+  eng_python_set_show(io, function(self, ...) self)
 
   renderers <- io$renderers
   if (!py_bool(renderers$default))
     renderers$default <- "plotly_mimetype+notebook"
 
 }
-
-# synchronize objects R -> Python
-eng_python_synchronize_before <- function(options) {
-  py_inject_r()
-  if(isTRUE(.globals$matplotlib_initialized)) {
-
-    # set up figure dimensions
-    plt <- import("matplotlib.pyplot")
-    plt$rc("figure", figsize = tuple(options$fig.width, options$fig.height))
-  }
-}
-
-# synchronize objects Python -> R
-eng_python_synchronize_after <- function() {}
 
 eng_python_wrap <- function(outputs, options) {
   if (package_version(getNamespaceVersion("knitr")) < "1.53")

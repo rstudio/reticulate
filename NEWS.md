@@ -1,5 +1,14 @@
 # reticulate (development version)
 
+- With the Python package dill installed, `cache = TRUE` in knitr now
+  restores Python variables along with chunk output. Later chunks can
+  use those variables even when rendering in a fresh session. Use
+  `cache.vars` to select which variables to save (@tmastny, #167,
+  @leogama, #1210).
+
+- Nested calls to `py_capture_output()` now work with Python loggers that
+  read directly from `sys.stderr`, including dill's logger.
+
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character (@greglum, #1994).
 

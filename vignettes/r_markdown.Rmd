@@ -38,6 +38,44 @@ Here's an R Markdown document that demonstrates this:
 
 [RStudio v1.2](https://docs.posit.co/ide/user/#rstudio-ide-oss-downloads) or greater for reticulate IDE support.
 
+## Caching Python chunks
+
+Suppose one chunk reads a large file and another summarizes it. With
+`cache = TRUE` on the first chunk, you can edit the summary and render
+the document in a fresh R session without reading the file again.
+
+For a managed Python environment, declare dill and pandas in an uncached
+R setup chunk. If you use an existing environment, install them there.
+
+````markdown
+```{`r ''`r setup, include=FALSE}
+reticulate::py_require(c("dill>=0.3.6", "pandas"))
+```
+
+```{`r ''`python read, cache=TRUE, cache.extra=file.mtime("sales.csv")}
+import pandas as pd
+sales = pd.read_csv("sales.csv")
+```
+
+```{`r ''`python}
+print(sales.groupby("region")["amount"].sum())
+```
+````
+
+Here `cache.extra` tells knitr to run the first Python chunk again when
+the file's modification time changes. Otherwise knitr restores `pd` and
+`sales` from the cache.
+
+By default, reticulate saves new or rebound Python globals and names
+from top-level assignments and imports. If a later cached chunk modifies
+`sales` in place, for example with `sales["tax"] = sales["amount"] * 0.05`,
+use `cache.vars = "sales"` on that chunk. This replaces automatic
+selection. If the chunk also creates `total` and you need both, use
+`cache.vars = c("sales", "total")`.
+
+Only use caches you trust. Loading a pickle can execute Python code.
+See `?reticulate::cache_eng_python` for details and limitations.
+
 ## Calling Python from R
 
 All objects created within Python chunks are available to R using the `py` object exported by the reticulate package. For example, the following code demonstrates reading and filtering a CSV file using Pandas then plotting the resulting data frame using ggplot2:

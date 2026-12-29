@@ -2,31 +2,72 @@
 % Please edit documentation in R/knitr-cache.R
 \name{cache_eng_python}
 \alias{cache_eng_python}
-\title{A reticulate cache engine for Knitr}
+\title{Cache Python variables in knitr}
 \usage{
 cache_eng_python(options)
 }
 \arguments{
-\item{options}{List of chunk options provided by \code{knitr} during chunk execution.
-Contains the caching path.}
+\item{options}{Chunk options supplied by knitr.}
+}
+\value{
+Invisible \code{NULL}.
 }
 \description{
-This provides caching of Python variables to the \code{reticulate} engine for
-\code{knitr}. The cache allows \code{knitr} to save and load the state of Python
-variables between cached chunks.  The cache engine depends on the \code{dill}
-Python module. Therefore, you must have a recent version of \code{dill} installed
-in your Python environment.
+Set \code{cache = TRUE} on a Python chunk to save its variables with its output.
+When knitr reuses the output, it calls \code{cache_eng_python()} automatically
+to restore the variables. Later chunks can use them through Python or \link{py}.
 }
 \details{
-The Python cache is activated the same way as the R cache, by setting the
-\code{cache} chunk option to \code{TRUE}.  To \emph{deactivate} the Python cache globally
-while keeping the R cache active, one may set the option \code{reticulate.cache}
-to \code{FALSE}.  For example:
+Caching variables requires knitr 1.21 or later and the Python package
+dill (>= 0.3.6). For a managed Python environment, call
+\code{reticulate::py_require("dill>=0.3.6")} in an
+uncached R setup chunk. For an existing environment, install dill there.
+Without dill, reticulate warns and knitr caches only the output. To request
+output-only caching throughout a document, use
+\code{knitr::opts_knit$set(reticulate.cache = FALSE)}.
 
-\preformatted{knitr::opts_knit$set(reticulate.cache = FALSE)}
+By default, reticulate compares Python globals before and after the chunk.
+It saves new names and names that now refer to a different object,
+including new functions and classes. It also saves names bound by
+top-level assignment statements and imports, even when the object is
+unchanged. This covers repeated assignments like \code{x = 0} and dotted
+imports like \verb{import urllib.robotparser}. With \code{error = TRUE}, put
+expected errors on separate lines. If any statement on a line fails,
+reticulate relies only on changes to globals for that line.
+
+\code{cache.vars} replaces automatic selection. List \strong{all} the names you
+want to restore, for example \code{cache.vars = c("sales", "total")}. Use it
+when a chunk modifies an existing object in place (\code{sales["tax"] = ...})
+or may assign the same object inside a loop, conditional or expression
+(\code{print(x := 0)}). For a dotted import inside a conditional, bind the
+submodule directly (\verb{import urllib.robotparser as parser}) and save
+\code{parser}. Only top-level imports are checked for submodules.
+
+You can also use \code{cache.vars} to exclude objects that cannot be saved,
+such as file handles, generators and R callbacks. After reading \code{data}
+with \verb{with open(...) as f:}, use \code{cache.vars = "data"} to exclude \code{f}.
+On Python 3.14 and later, dill may evaluate deferred type annotations
+when saving a function. If a type is only imported for type checking,
+quote the annotation or define the function in an uncached chunk.
+
+Each chunk is serialized separately. If two names must refer to the same
+object after loading, save them together. Keep earlier class and function
+definitions available to later chunks that use them. If their aliases
+refer to different definitions on a cache hit, restoration stops.
+Define named tuples in an uncached chunk or import them from a module.
+This lets you cache their instances without losing methods or annotations.
+
+A cache hit skips execution. Imported modules are loaded by name, so
+they must still be available. Changes to module attributes, file writes,
+R assignments and deletions of Python names are not replayed. Use knitr's
+\code{dependson} or \code{cache.extra} options when a result depends on other inputs.
+Set \code{cache.rebuild = TRUE} to replace an old cache, for example after
+changing Python versions or installing dill.
 }
 \note{
-Different from \code{knitr}'s R cache, the Python cache is capable of saving
-most, but not all types of Python objects.  Some Python objects are
-"unpickleable" and will rise an error when attepmted to be saved.
+Only load caches from trusted sources. Restoring pickled Python
+objects can execute code.
+}
+\seealso{
+\code{\link[=eng_python]{eng_python()}}, \link[knitr:cache_engines]{knitr::cache_engines}
 }

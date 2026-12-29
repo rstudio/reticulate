@@ -1403,41 +1403,30 @@ py_inject_r <- function() {
   if (py_has_attr(main, "r"))
     return(FALSE)
 
-  builtins <- import_builtins(convert = FALSE)
-  if (!py_has_attr(builtins, "__R__")) {
+  # Keep the proxy in an importable module, separate from user names.
+  module <- import("rpytools.call", convert = FALSE)
+  R <- module$R
 
-    # define our 'R' class
-    py_run_string("class R(object): pass")
-    R <- main$R
-
-    # copy it to 'builtins'
-    py_set_attr(builtins, "__R__", R)
-
-    # remove the 'R' class object from '__main__'
-    py_del_attr(main, "R")
-
-    # define the getters, setters we'll attach to the Python class
-    getter <- function(self, code) {
-      envir <- py_resolve_envir()
-      object <- eval(parse(text = as_r_value(code)), envir = envir)
-      r_to_py(object, convert = is.function(object))
-    }
-
-    setter <- function(self, name, value) {
-      envir <- py_resolve_envir()
-      name  <- as_r_value(name)
-      value <- as_r_value(value)
-      assign(name, value, envir = envir)
-    }
-
-    py_set_attr(R, "__getattr__", getter)
-    py_set_attr(R, "__setattr__", setter)
-    py_set_attr(R, "__getitem__", getter)
-    py_set_attr(R, "__setitem__", setter)
+  # define the getters, setters we'll attach to the Python class
+  getter <- function(self, code) {
+    envir <- py_resolve_envir()
+    object <- eval(parse(text = as_r_value(code)), envir = envir)
+    r_to_py(object, convert = is.function(object))
   }
 
-  # now define the R object
-  py_run_string("r = __R__()")
+  setter <- function(self, name, value) {
+    envir <- py_resolve_envir()
+    name  <- as_r_value(name)
+    value <- as_r_value(value)
+    assign(name, value, envir = envir)
+  }
+
+  py_set_attr(R, "__getattr__", getter)
+  py_set_attr(R, "__setattr__", setter)
+  py_set_attr(R, "__getitem__", getter)
+  py_set_attr(R, "__setitem__", setter)
+
+  py_set_attr(main, "r", module$r)
 
   # indicate success
   TRUE

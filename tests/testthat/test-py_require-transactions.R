@@ -251,9 +251,11 @@ test_that("py_require() matches PEP 503 equivalent requirements after init", {
   archives <- r_session(force_managed_python = FALSE, echo = FALSE, {
     library(reticulate)
     expect_err <- function(expr) stopifnot(tryCatch({ expr; FALSE }, error = function(e) TRUE))
-    files <- c("pip-26.3.1-py3-none-any.whl", "pip-26.3.1.tar", "my_dir\\ok-1.0-py3-none-any.whl")
-    other <- c("pip-26.3-1-py3-none-any.whl", "pip-26.3-1.tar", "my-dir\\ok-1.0-py3-none-any.whl")
-    declared <- c(files, "stream.zip>=0.0.70")
+    files <- c("pip-26.3.1-py3-none-any.whl", "pip-26.3.1.tar",
+               "my_dir\\ok-1.0-py3-none-any.whl", "my_dir[old]/pkg-1.0-py3-none-any.whl")
+    other <- c("pip-26.3-1-py3-none-any.whl", "pip-26.3-1.tar",
+               "my-dir\\ok-1.0-py3-none-any.whl", "my-dir[old]/pkg-1.0-py3-none-any.whl")
+    declared <- c(files, "stream.zip>=0.0.70", "pkg_name[extra]>=1")
     py_require(declared, action = "set")
     activated <- character()
     testthat::with_mocked_bindings({
@@ -262,6 +264,7 @@ test_that("py_require() matches PEP 503 equivalent requirements after init", {
         tryCatch(py_require(other[i]), error = function(e) NULL)
       }
       py_require("Stream_Zip>=0.0.70")
+      py_require("pkg-name[extra]>=1")
       expect_err(py_require("stream.zip>=0.0.80"))
     },
     is_ephemeral_venv_initialized = function(...) TRUE,

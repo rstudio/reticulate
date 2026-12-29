@@ -104,6 +104,10 @@
   convert to doubles if any value falls outside R's non-missing integer range
   (@greglum, #1968).
 
+- `py_to_r()` now converts SciPy sparse matrices with Boolean or integer values
+  to numeric sparse matrices from the Matrix package. Previously, Boolean and
+  most integer types raised an error (@greglum, #1987).
+
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.
 

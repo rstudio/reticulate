@@ -86,11 +86,14 @@ test_that("Python plots use the file extension of the knitr device", {
   skip_if_not_installed("knitr")
   withr::local_dir(withr::local_tempdir())
 
+  # knitr reads the size of PNG files, so copy a real one.
+  png <- system.file("img", "Rlogo.png", package = "png")
   chunk <- function(options) c(
     sprintf("```{python, %s}", options),
+    "import shutil",
     "type('Grid', (), {",
     "  '__module__': 'seaborn.axisgrid',",
-    "  'savefig': lambda self, path: open(path, 'w').close()",
+    sprintf("  'savefig': lambda self, path: shutil.copy('%s', path)", png),
     "})()",
     "```"
   )
@@ -98,10 +101,10 @@ test_that("Python plots use the file extension of the knitr device", {
     chunk("a, dev='ragg_png'"),
     chunk("b, dev=c('cairo_pdf', 'svglite')"),
     chunk("c, dev='webp'"),
-    chunk("d, dev='png', fig.ext='jpg'")
+    chunk("d, dev='png', fig.ext='svg'")
   ))
   files <- sub("-[0-9]+[.]", ".", list.files("figure"))
-  expect_setequal(files, c("a.png", "b.pdf", "b.svg", "c.webp", "d.jpg"))
+  expect_setequal(files, c("a.png", "b.pdf", "b.svg", "c.webp", "d.svg"))
 })
 
 test_that("An R Markdown document can be rendered using reticulate", {

@@ -93,15 +93,7 @@ test_that("%cd handles quoted paths, spaces, and history regexes", {
   repl_python(input = "%cd O'Brien")
   expect_equal(norm(getwd()), norm(d_apos))
 
-  # a directory whose name includes the quotes takes precedence
-  d_quoted <- file.path(td, "'my dir'")
-  dir.create(d_quoted)
   repl_python(input = "%cd ..")
-  repl_python(input = "%cd 'my dir'")
-  expect_equal(norm(getwd()), norm(d_quoted))
-  unlink(d_quoted, recursive = TRUE)
-
-  setwd(td)
   repl_python(input = '%cd "-dashdir"')
   expect_equal(norm(getwd()), norm(d_dash))
 
@@ -124,6 +116,12 @@ test_that("%cd handles quoted paths, spaces, and history regexes", {
   setwd(td)
   repl_python(input = '%run "my dir"/script.py')
   expect_identical(py_eval("run_magic_ok"), 42L)
+
+  # a directory whose name includes the quotes takes precedence
+  d_quoted <- file.path(td, "'my dir'")
+  dir.create(d_quoted)
+  repl_python(input = "%cd 'my dir'")
+  expect_equal(norm(getwd()), norm(d_quoted))
 
 })
 

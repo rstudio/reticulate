@@ -682,19 +682,26 @@ python_munge_path <- function(python) {
   if (is_conda_python(python)) {
     conda_info <- get_python_conda_info(python)
 
-    new_path <- conda_run2(
-      "python",
-      c("-c", shQuote("import os; print(os.environ['PATH'])")),
-      conda = conda_info$conda,
-      envname = conda_info$root,
-      intern = TRUE
+    new_path <- tryCatch(
+      conda_run2(
+        "python",
+        c("-c", shQuote("import os; print(os.environ['PATH'])")),
+        conda = conda_info$conda,
+        envname = conda_info$root,
+        intern = TRUE
+      ),
+      error = function(e) NULL
     )
-    # maybe discard unsilenceable warnings, see issue #1303
-    new_path <- new_path[length(new_path)]
-
-    old_path <- Sys.getenv("PATH")
-    Sys.setenv("PATH" = new_path)
-    return(old_path)
+    status <- attr(new_path, "status") %||% 0L
+    if (!is.null(new_path) && status == 0L && length(new_path) > 0L) {
+      # maybe discard unsilenceable warnings, see issue #1303
+      new_path <- new_path[length(new_path)]
+      if (!is.na(new_path) && nzchar(new_path)) {
+        old_path <- Sys.getenv("PATH")
+        Sys.setenv("PATH" = new_path)
+        return(old_path)
+      }
+    }
   }
 
   if (is_windows()) {

@@ -380,6 +380,55 @@ def raise_long_first_lines(n):
 })
 
 
+test_that("truncated multibyte exception messages remain valid UTF-8", {
+  skip_if_no_python()
+
+  old <- options(warning.length = 1000)
+  on.exit(options(old), add = TRUE)
+
+  raise_value_error <- py_run_string("
+def raise_value_error(msg):
+    raise ValueError(msg)
+", local = TRUE)$raise_value_error
+  error_message <- function(msg) {
+    msg <- conditionMessage(tryCatch(raise_value_error(msg), error = identity))
+    Encoding(msg) <- "UTF-8"
+    msg
+  }
+
+  # Leave room for the error hint, which can include a hyperlink in RStudio.
+  chars <- c("\u00e9", "\u65e5", "\U0001f600")
+  for (char in chars) {
+    msg <- error_message(strrep(char, 5))
+    expect_true(validUTF8(msg))
+    expect_match(msg, strrep(char, 5), fixed = TRUE)
+    expect_no_match(msg, "<...truncated...>", fixed = TRUE)
+  }
+
+  for (limit in c(1000L, 100L)) {
+    options(warning.length = limit)
+
+    # 2, 3 and 4 byte characters. The padding moves the start of the tail
+    # through the bytes of a character.
+    for (char in chars) {
+      for (padding in 0:3) {
+        msg <- error_message(paste0(strrep(char, limit), strrep("x", padding)))
+        expect_true(validUTF8(msg))
+        expect_no_error(nchar(msg))
+        expect_lte(nchar(msg, type = "bytes"), limit)
+        expect_match(msg, "<...truncated...>", fixed = TRUE)
+      }
+    }
+
+    # The first two lines fill the budget exactly, so the tail is empty.
+    budget <- limit - nchar("<...truncated...>") - 20L
+    first_lines <- paste0(strrep("y", budget - nchar("ValueError: \n\n")), "\n\n")
+    msg <- error_message(paste0(first_lines, strrep("\u00e9", 50)))
+    expect_identical(msg, paste0("ValueError: ", first_lines, "<...truncated...>"))
+  }
+})
+
+
 test_that("initializing Python and formatting an error do not recompute the error hint", {
   skip_if_no_python()
 

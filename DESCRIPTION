@@ -20,6 +20,8 @@ Authors@R: c(
          email = "sigrid@posit.co"),
   person("Ryan", "Hafen", role = c("ctb", "cph"),
          email = "rhafen@gmail.com"),
+  person("Timothy", "Mastny", role = "ctb"),
+  person("Leonardo", "Gama", role = "ctb"),
   person("Marcus", "Geelnard", role = c("ctb", "cph"),
          comment = "TinyThread library, http://tinythreadpp.bitsnbites.eu/")
   )

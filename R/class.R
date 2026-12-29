@@ -85,7 +85,8 @@ PyClass <- function(classname, defs = list(), inherit = NULL) {
   type <- builtins$type(
     classname,
     bases,
-    do.call(reticulate::dict, defs)
+    # dict() has a `convert` argument, and looks up names in this environment.
+    py_dict(as.list(names(defs)), defs)
   )
 
   # we add a reference to the type here. so it can be accessed without needing

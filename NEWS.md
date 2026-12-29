@@ -123,6 +123,11 @@
 - `py_to_r()` no longer crashes when converting NumPy `bytes_` scalars on
   their own or in lists and object arrays.
 
+- `py_to_r()` now returns elements of structured NumPy arrays and other NumPy
+  `void` scalars as Python objects instead of raising an error. This lets you
+  access their fields from R and use `iterate()` on structured arrays
+  (@greglum, #1991).
+
 - `py_to_r()` now reads NumPy `bytes_` scalars and byte string arrays as UTF-8
   in every locale. Invalid UTF-8 raises an error. Use `convert = FALSE` to
   keep the Python object, then use `as.character(x, encoding = "latin1")`

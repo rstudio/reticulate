@@ -87,13 +87,13 @@ test_that("Python plots use the file extension of the knitr device", {
   withr::local_dir(withr::local_tempdir())
 
   # knitr reads the size of PNG files, so copy a real one.
-  png <- system.file("img", "Rlogo.png", package = "png")
+  file.copy(system.file("img", "Rlogo.png", package = "png"), "logo.png")
   chunk <- function(options) c(
     sprintf("```{python, %s}", options),
     "import shutil",
     "type('Grid', (), {",
     "  '__module__': 'seaborn.axisgrid',",
-    sprintf("  'savefig': lambda self, path: shutil.copy('%s', path)", png),
+    "  'savefig': lambda self, path: shutil.copy('logo.png', path)",
     "})()",
     "```"
   )

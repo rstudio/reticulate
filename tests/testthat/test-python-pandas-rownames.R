@@ -9,6 +9,7 @@ test_that("integer pandas indexes retain integer R row names", {
     actual
   }
   row_names <- function(...) as.vector(attr(convert(...), "row.names"))
+  expect_identical(row_names(integer(), "int64"), integer())
   expect_identical(row_names(c(1L, 2L, 4L), "int32"), c(1L, 2L, 4L))
   expect_identical(row_names(c(3, 7), "uint64"), c(3L, 7L))
 

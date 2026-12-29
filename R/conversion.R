@@ -343,9 +343,10 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
   pd <- import("pandas", convert = FALSE)
 
   # columns are collected in a dict, so repeated names need temporary keys
-  # (paste0() because a missing name becomes "NA")
-  labels <- names(x)
-  repeated <- anyDuplicated(paste0(labels)) > 0L
+  # (a missing name becomes "NA")
+  labels <- unname(names(x))
+  repeated <- anyDuplicated(labels) > 0L ||
+    (anyNA(labels) && "NA" %in% labels)
   if (repeated)
     attr(x, "names") <- as.character(seq_along(x))
 

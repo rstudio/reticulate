@@ -131,6 +131,13 @@
   [\#1968](https://github.com/rstudio/reticulate/issues/1968)).
 
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts SciPy sparse matrices with Boolean or integer values to
+  numeric sparse matrices from the Matrix package. Previously, Boolean
+  and most integer types raised an error
+  ([@greglum](https://github.com/greglum),
+  [\#1987](https://github.com/rstudio/reticulate/issues/1987)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reports an error when converting NumPy strings with embedded NULs
   to R character arrays. Previously, it truncated them at the first NUL.
 

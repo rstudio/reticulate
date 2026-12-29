@@ -23,10 +23,15 @@
 #'   Chunk options, as provided by `knitr` during chunk execution.
 #'
 #' @section Printing pandas data frames:
-#' In Quarto formats that support HTML, a data frame displayed by a Python
-#' expression uses its Markdown representation if available, or its notebook
-#' HTML representation. Pandas display settings such as `display.max_rows`
-#' apply. PDF and Word documents keep Python's text output.
+#' In Quarto, a data frame displayed by a Python expression uses its Markdown
+#' representation if available, or its notebook HTML representation. Pandas
+#' display options such as `display.max_rows` apply to the HTML output.
+#'
+#' For PDF and Word, Quarto converts HTML tables. Other HTML representations,
+#' such as a pandas summary, fall back to plain text. Tables also fall back
+#' to plain text when a cell sets `html-table-processing: none`. With Quarto
+#' 1.8 or later, this also applies to project, document and format settings.
+#' If only a surrounding div disables table processing, use `print(df)`.
 #'
 #' In R Markdown, the default is Python's text representation. If the document
 #' specifies a different `df_print` method, reticulate converts the data frame
@@ -437,14 +442,11 @@ eng_python_pandas_printer <- function(options, show) {
     return(NULL)
 
   if (!is.null(knitr::opts_knit$get("quarto.version"))) {
-    if (!knitr::is_html_output())
-      return(NULL)
-
     return(r_to_py(function(frame) {
-      repr <- import("rpytools.knitr")$notebook_repr(frame, "markdown", "html")
-      if (is.null(repr))
+      output <- eng_python_quarto_pandas_output(frame, options)
+      if (is.null(output))
         return(FALSE)
-      show(eng_python_notebook_output(repr[[1L]], repr[[2L]]))
+      show(output)
       TRUE
     }))
   }
@@ -465,6 +467,53 @@ eng_python_pandas_printer <- function(options, show) {
       show(result$value)
     TRUE
   })
+}
+
+eng_python_quarto_table_processing_disabled <- function(options) {
+  key <- "html-table-processing"
+  if (identical(options[[key]], "none"))
+    return(TRUE)
+
+  # Quarto 1.8+ exposes the resolved format settings separately from cell options.
+  info <- Sys.getenv("QUARTO_EXECUTE_INFO")
+  file.exists(info) &&
+    identical(jsonlite::read_json(info)$format$render[[key]], "none")
+}
+
+eng_python_quarto_pandas_output <- function(frame, options) {
+  html_output <- knitr::is_html_output()
+  notebook_repr <- import("rpytools.knitr")$notebook_repr
+  repr <- if (!html_output && eng_python_quarto_table_processing_disabled(options))
+    notebook_repr(frame, "markdown")
+  else
+    notebook_repr(frame, "markdown", "html")
+  if (is.null(repr))
+    return(NULL)
+
+  kind <- repr[[1L]]
+  data <- repr[[2L]]
+  if (kind != "html" || html_output)
+    return(eng_python_notebook_output(kind, data))
+
+  # Prefer text if the HTML contains a Quarto opt-out. Comments can be
+  # outside the table and quoted attributes can contain '<' or '>'.
+  if (grepl("<!--\\| +quarto-html-table-processing *: +none *-->", data) ||
+      grepl("\\s(?:data-)?quarto-disable-processing\\s*=\\s*['\"]?true\\b",
+            data, ignore.case = TRUE, perl = TRUE))
+    return(NULL)
+
+  # Quarto extracts lowercase table tags and drops other raw HTML.
+  # Keep pandas' optional dimensions in a separate Markdown paragraph.
+  pattern <- paste0("(?s)(<table\\b.*</table>)",
+                    "(?:\\s*<p>(\\d+ rows \u00d7 \\d+ columns)</p>)?")
+  parts <- regmatches(data, regexec(pattern, data, perl = TRUE))[[1L]]
+  if (!length(parts))
+    return(NULL)
+
+  table <- knitr::raw_html(parts[[2L]])
+  if (!nzchar(parts[[3L]]))
+    return(table)
+  knitr::asis_output(paste0(table, "\n", parts[[3L]], "\n\n"))
 }
 
 eng_python_knit_include_graphics <-

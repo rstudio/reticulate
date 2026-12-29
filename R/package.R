@@ -429,17 +429,15 @@ check_virtualenv_required_packages <- function(config) {
     # subset the py_require()$packages vector to keep only those that
     # match output from `uv pip install`.
 
-    # keep lines that list package versions like " + docutils==1.2.3"
-    would_install_pkgs <- grep("==", pip_output, fixed = TRUE, value = TRUE)
+    # keep lines that list packages like " + docutils==1.2.3" or " + pkg @ ..."
+    would_install_pkgs <- grep("^ \\+ [^=@]+(==|@)", pip_output, value = TRUE)
 
     # extract just the package name like "docutils"
-    would_install_pkgs <- sub("(...)([^=]+)(==.*)", "\\2", would_install_pkgs)
+    would_install_pkgs <- sub("^ \\+ ([^=@]+)(==|@).*", "\\1", would_install_pkgs)
 
     # subset packages to keep only entries found in `uv pip` output.
-    would_install_pkgs <- packages[
-      vapply(packages, function(pkg) any(startsWith(pkg, would_install_pkgs)), TRUE,
-             USE.NAMES = FALSE)
-    ]
+    would_install_names <- py_requirement_name(would_install_pkgs)
+    would_install_pkgs <- packages[py_requirement_name(packages) %in% would_install_names]
     warning_or_startup_message(
       "Some Python package requirements declared via `py_require()` are not",
       " installed in the selected Python environment: (", config$python, ")\n",

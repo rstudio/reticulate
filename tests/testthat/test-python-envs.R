@@ -38,7 +38,7 @@ test_that("conda_create distinguishes Python from packages with a python prefix"
   }
 })
 
-test_that("virtualenv_install() keeps quotes inside a requirement", {
+test_that("pip installs keep quotes inside a requirement", {
   skip_on_cran()
   skip_if_no_python()
 
@@ -48,16 +48,30 @@ test_that("virtualenv_install() keeps quotes inside a requirement", {
   skip_if(status != 0L, "can't create a virtual environment")
 
   # pip is already installed, so these need no network.
-  for (package in c(
+  opts <- c("--quiet", "--no-index")
+  packages <- c(
     'pip; python_version >= "3.0"',
     "pip; python_version >= '3.0'",
     'pip; platform_machine != "o\'brien"',
     # Callers can quote the whole requirement.
     " 'pip>=1' ",
-    shQuote('pip>=1; python_version >= "3.0"', type = "sh")
-  )) {
+    '"pip; python_version >= "3.0""',
+    shQuote('pip>=1; python_version >= "3.0"'),
+    shQuote('pip; platform_machine != "o\'brien"')
+  )
+  expect_no_error(virtualenv_install(venv, packages, pip_options = opts))
+
+  if (is_windows()) {
+    # Exercise the Conda batch file with the same offline pip.
+    conda <- file.path(venv, "conda.bat")
+    writeLines("@exit /b 0", conda)
+    testthat::local_mocked_bindings(
+      local_conda_paths = function(...) NULL,
+      conda_python = function(...) virtualenv_python(venv)
+    )
     expect_no_error(
-      virtualenv_install(venv, package, pip_options = c("--quiet", "--no-index"))
+      conda_install(venv, 'pip; platform_version != "x&y"', pip = TRUE,
+                    pip_options = opts, conda = conda)
     )
   }
 })

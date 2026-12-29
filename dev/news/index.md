@@ -2,6 +2,10 @@
 
 ## reticulate (development version)
 
+- Long Python error messages are no longer cut in the middle of a UTF-8
+  character ([@greglum](https://github.com/greglum),
+  [\#1994](https://github.com/rstudio/reticulate/issues/1994)).
+
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error
   ([@greglum](https://github.com/greglum),

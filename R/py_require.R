@@ -332,10 +332,14 @@ py_reqs_plan <- function(current, request, initialized) {
   if (!is.null(request$packages)) {
     switch(request$action,
       add = {
-        added <- unique(request$packages[
-          !py_requirement_name(request$packages, keep_spec = TRUE) %in%
-            py_requirement_name(current$packages, keep_spec = TRUE)
-        ])
+        # Repeated declarations usually match without normalizing either side.
+        added <- setdiff(request$packages, current$packages)
+        if (length(added)) {
+          added <- added[
+            !py_requirement_name(added, keep_spec = TRUE) %in%
+              py_requirement_name(current$packages, keep_spec = TRUE)
+          ]
+        }
         if (length(added)) {
           added_names <- py_requirement_name(added)
           current_names <- py_requirement_name(current$packages)
@@ -358,10 +362,9 @@ py_reqs_plan <- function(current, request, initialized) {
           stop("After Python has initialized, only `action = 'add'` is supported.")
       },
       set = {
-        if (!setequal(
-          py_requirement_name(request$packages, keep_spec = TRUE),
-          py_requirement_name(current$packages, keep_spec = TRUE)
-        ))
+        if (!setequal(request$packages, current$packages) &&
+            !setequal(py_requirement_name(request$packages, keep_spec = TRUE),
+                      py_requirement_name(current$packages, keep_spec = TRUE)))
           stop("After Python has initialized, only `action = 'add'` is supported.")
       }
     )

@@ -108,6 +108,57 @@ class Example(metaclass=Meta):
   expect_identical(cls[["key"]], 1L)
 })
 
+test_that("brackets preserve the value of numeric keys", {
+  skip_if_no_python()
+  x <- py_run_string("
+class Echo:
+    def __getitem__(self, key):
+        return repr(key)
+x = Echo()
+", local = TRUE)$x
+
+  expect_key <- function(key, expected) {
+    expect_no_warning(actual <- c(x[key], x[[key]]))
+    expect_identical(actual, c(expected, expected))
+  }
+
+  # whole numbers become Python integers
+  expect_key(2L, "2")
+  expect_key(2, "2")
+  expect_key(0, "0")
+  expect_key(-0.0, "0")
+  expect_key(-1, "-1")
+  expect_key(c(0L, 2L), "[0, 2]")
+  expect_key(c(1, 2), "[1, 2]")
+  expect_key(.Machine$integer.max, "2147483647")
+  expect_key(2^31, "2147483648")
+  expect_key(2^80, "1208925819614629174706176")
+  expect_key(-1e10, "-10000000000")
+  expect_key(array(1e10), "10000000000")
+  expect_key(array(1:2), "[1, 2]")
+
+  # other doubles are unchanged
+  expect_key(0.5, "0.5")
+  expect_key(-1.5, "-1.5")
+  expect_key(c(1, 1.5), "[1.0, 1.5]")
+  expect_key(NA_real_, "nan")
+  expect_key(NaN, "nan")
+  expect_key(Inf, "inf")
+  expect_key(-Inf, "-inf")
+  expect_key(c(1, NA), "[1.0, nan]")
+  expect_key(c(1e10, 2e10), "[10000000000.0, 20000000000.0]")
+  expect_key(numeric(), "[]")
+
+  # Classed numeric keys and explicit item access keep their usual coercions.
+  expect_key(structure(1.5, class = "key"), "1")
+  expect_identical(py_to_r(py_get_item(x, 2)), "2.0")
+
+  # tuples and slices
+  expect_identical(x[0, 0.5], "(0, 0.5)")
+  expect_identical(x[, 1], "(slice(None, None, None), 1)")
+  expect_identical(x[0:2], "slice(0, 2, None)")
+})
+
 test_that("py_list_attributes() marks non-ASCII names as UTF-8", {
   skip_if_no_python()
   obj <- py_eval("type('Example', (), {'__dir__': lambda self: ['caf\\u00e9']})()")

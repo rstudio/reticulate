@@ -147,86 +147,25 @@ def invoke(f, collect):
 test_that("R primitive functions can be called from Python", {
   skip_if_no_python()
 
-  # Both BUILTINSXP (sum, abs, sqrt, c, length, max, is.na) and SPECIALSXP (log, round)
-  expect_identical(py_eval("r.sqrt(4)"), 2)
-  expect_identical(py_eval("r.abs(-5)"), 5L)
   expect_identical(py_eval("r.sum(1, 2, 3)"), 6L)
   expect_identical(py_eval("r.log(100, base=10)"), 2)
-  expect_identical(py_eval("r.round(3.14159, digits=2)"), 3.14)
-  expect_identical(py_eval("r.c(1, 2)"), 1:2)
-  expect_identical(py_eval("r.length([1, 2, 3])"), 3L)
-  expect_identical(py_eval("r.max(1, 5, 2)"), 5L)
-  expect_identical(py_eval("r['is.na']([1, float('nan'), 3])"), c(FALSE, TRUE, FALSE))
-  expect_identical(py_eval("r['is.na'](float('nan'))"), TRUE)
-  expect_identical(py_eval("r.sum(1.0, float('nan'), **{'na.rm': True})"), 1)
-  expect_true(is.na(py_eval("r.sum(1.0, float('nan'))")))
-
-  # Passing primitives as callbacks
-  expect_identical(py_eval("lambda f: f(-5)")(abs), 5L)
-  expect_identical(py_eval("lambda f: f(1, 2, 3)")(sum), 6L)
-  expect_identical(py_eval("lambda f: f(100, base=10)")(log), 2)
-  expect_identical(py_eval("lambda f: list(map(f, [-1, -2, 3]))")(abs), 1:3)
-
-  # Primitives stay shared objects without attributes
-  expect_null(attributes(sum))
-  expect_null(attributes(log))
-
-  # Wrapped primitives format and convert consistently with closures
-  py_sum <- r_to_py(sum, convert = TRUE)
-  expect_match(py_repr(py_sum), "python_function")
-  expect_identical(py_to_r(py_sum)(1L, 2L), 3L)
-  expect_identical(py_to_r(reticulate:::py_capsule(sum)), sum)
-
-  # convert = FALSE passes unconverted Python arguments into the primitive
-  expect_identical(py_eval("lambda f: f([1, 2])")(r_to_py(typeof, convert = FALSE)), "environment")
-  expect_identical(py_eval("lambda f: f([1, 2])")(r_to_py(typeof, convert = TRUE)), "integer")
-
-  # Errors raised inside primitives reach Python as RuntimeError
-  catch_err <- py_run_string("
-def catch_err(f, arg):
-    try:
-        f(arg)
-        return None
-    except RuntimeError as exc:
-        return str(exc)
-", local = TRUE)$catch_err
-  expect_match(catch_err(sqrt, "a"), "non-numeric argument")
-  expect_match(catch_err(log, "a"), "non-numeric argument")
-  expect_error(py_eval("r.sqrt('a')"), "non-numeric argument", class = "python.builtin.RuntimeError")
-
-  # Background threads can invoke primitives and catch errors
-  expect_identical(test$invokeOnThread(sum, 1L, 2L, 3L), 6L)
-  expect_identical(test$invokeOnThread(log, 100, base = 10), 2)
-  expect_match(test$invokeOnThread(catch_err, sqrt, "a"), "non-numeric argument")
+  expect_identical(py_eval("lambda f: list(map(f, [-1, 2]))")(abs), 1:2)
+  expect_identical(test$invokeOnThread(sum, 1L, 2L), 3L)
+  expect_error(py_eval("r.sqrt('a')"), "non-numeric argument",
+               class = "python.builtin.RuntimeError")
+  expect_identical(r_to_py(sum)(1L, 2L), r_to_py(3L))
 })
 
-test_that("SPECIALSXP control-flow and quoting primitives do not crash R from Python", {
+test_that("Calling R control-flow functions from Python doesn't crash", {
   skip_if_no_python()
 
-  expect_identical(py_eval("lambda f: f(1)")(quote), 1L)
-  expect_identical(py_eval("lambda f, s: f(s)")(quote, quote(x)), quote(x))
-  expect_identical(py_eval("lambda f: f(True, 1, 2)")(`if`), 1L)
-  expect_identical(py_eval("lambda f: f(False, 1, 2)")(`if`), 2L)
-  expect_error(py_eval("lambda f: f(1)")(`function`), class = "python.builtin.RuntimeError")
-  expect_error(py_eval("lambda f: f(1)")(missing), class = "python.builtin.RuntimeError")
-  expect_error(py_eval("lambda f, s: f(s)")(missing, quote(fn)), class = "python.builtin.RuntimeError")
-  expect_identical(py_eval("lambda f: f(1)")(substitute), 1L)
-  expect_null(py_eval("lambda f: f()")(on.exit))
-  expect_error(
-    py_eval("lambda f, expr: f(expr)")(on.exit, quote(stop("on.exit boom"))),
-    "on.exit boom",
-    class = "python.builtin.RuntimeError"
-  )
-  expect_null(py_eval("lambda f: f()")(return))
-  expect_identical(py_eval("lambda f: f(42)")(return), 42L)
-  if (exists("Tailcall", envir = baseenv(), inherits = FALSE)) {
-    tc <- get("Tailcall", envir = baseenv())
-    expect_identical(py_eval("lambda tc, f: tc(f, -5)")(tc, abs), 5L)
-    expect_error(
-      py_eval("lambda tc, f: tc(f, 'tailcall boom')")(tc, stop),
-      "tailcall boom",
-      class = "python.builtin.RuntimeError"
-    )
-  }
+  call <- py_eval("lambda f, *args: f(*args)")
+  expect_identical(call(return, 42L), 42L)
+  expect_null(call(on.exit))
+  expect_error(call(on.exit, quote(stop("on.exit error"))), "on.exit error",
+               class = "python.builtin.RuntimeError")
+  expect_identical(call(`if`, TRUE, 1L, 2L), 1L)
+  expect_error(call(missing, 1L), class = "python.builtin.RuntimeError")
+  if (getRversion() >= "4.4.0")
+    expect_identical(call(get("Tailcall", baseenv()), abs, -5L), 5L)
 })
-

@@ -111,6 +111,7 @@ call_r_function <- function(fn, args, named_args) {
     withCallingHandlers(
 
       return(list(
+        # Special functions such as `return` act on the calling function.
         if (typeof(fn) == "special")
           (function() do.call(fn, c(args, named_args)))()
         else

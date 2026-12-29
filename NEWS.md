@@ -40,9 +40,9 @@
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
 
-- `r_to_py()` now wraps R primitive functions (such as `sum`, `abs`, `sqrt`,
-  and `log`) as callable Python functions instead of uncallable `PyCapsule`
-  objects, so `r.sum()` and primitive callbacks work from Python (@greglum).
+- Python can now call R primitive functions such as `sum`, `sqrt`, and `log`,
+  for example with `r.sum(1, 2)` or as a callback. Previously, these calls
+  failed with "'PyCapsule' object is not callable" (@greglum).
 
 - Automatic conversion of a Python function's return value now finds
   `py_to_r()` methods defined in the caller's environment.

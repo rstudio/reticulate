@@ -1,5 +1,8 @@
 # reticulate (development version)
 
+- Restoring an error with `py_last_error(last_err)` no longer breaks the
+  report of the next Python error (@greglum, #1986).
+
 - Attribute access is much faster now. Reading scalar Python attributes
   with `$` or `[[` took about 70% less time in local benchmarks. The default
   `$`, `[[`, and `[` methods for Python objects and `$` for modules now skip a
@@ -17,6 +20,11 @@
   try item lookup first for string keys. They read the corresponding
   attribute only if item lookup fails, evaluating a fallback property once
   instead of twice.
+
+- The default `[[` and `[` methods for Python objects now accept character
+  vectors of any length as item keys. For example, `df[c("a", "b")]` selects
+  two columns of a pandas data frame. Previously, only a single string worked
+  (@greglum, #1988).
 
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
@@ -105,6 +113,10 @@
   `Int64` or `boolean`. Nullable integer Series and data frame columns now
   convert to doubles if any value falls outside R's non-missing integer range
   (@greglum, #1968).
+
+- `py_to_r()` now converts SciPy sparse matrices with Boolean or integer values
+  to numeric sparse matrices from the Matrix package. Previously, Boolean and
+  most integer types raised an error (@greglum, #1987).
 
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.

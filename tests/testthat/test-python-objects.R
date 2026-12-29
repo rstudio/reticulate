@@ -52,6 +52,47 @@ x = Example()
   expect_error(x[["missing"]], class = "python.builtin.KeyError")
 })
 
+test_that("brackets pass character vectors to Python as item keys", {
+  skip_if_no_python()
+  x <- py_run_string("
+class Example:
+    reads = 0
+    @property
+    def value(self):
+        self.reads += 1
+        return self.reads
+    def __getitem__(self, key):
+        if 'value' in key:
+            raise KeyError(key)
+        return repr(key)
+x = Example()
+", local = TRUE)$x
+
+  expect_identical(x[c("a", "b")], "['a', 'b']")
+  expect_identical(x[[c("a", "b")]], "['a', 'b']")
+  expect_identical(x[c(first = "a", second = "b")], "['a', 'b']")
+  expect_identical(x[[c(first = "a", second = "b")]], "['a', 'b']")
+  expect_identical(x[character()], "[]")
+  expect_identical(x[[character()]], "[]")
+
+  # A single string, including NA, stays a scalar key.
+  expect_identical(x["a"], "'a'")
+  expect_identical(x[["a"]], "'a'")
+  expect_identical(x[NA_character_], "'NA'")
+  expect_identical(x[[NA_character_]], "'NA'")
+
+  # Only a single string can fall back to an attribute.
+  expect_error(x[c("value", "a")], class = "python.builtin.KeyError")
+  expect_error(x[[c("value", "a")]], class = "python.builtin.KeyError")
+  expect_identical(x$reads, 0L)
+  expect_identical(x["value"], 1L)
+  expect_identical(x[["value"]], 2L)
+
+  object <- py_eval("object()")
+  expect_error(object[c("a", "b")], class = "python.builtin.TypeError")
+  expect_error(object[[c("a", "b")]], class = "python.builtin.TypeError")
+})
+
 test_that("indexing a Python class binds its item getter once", {
   skip_if_no_python()
   cls <- py_run_string("

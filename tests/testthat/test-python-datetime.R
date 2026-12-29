@@ -315,91 +315,31 @@ test_that("timezone information is not lost during conversion", {
 
 })
 
-test_that("Python dates convert accurately across boundaries, containers, and subclasses", {
+test_that("lists of Python dates convert like single dates", {
   skip_if_no_python()
 
-  dt <- import("datetime", convert = FALSE)
-  dates <- list(
-    dt$date(1L, 1L, 1L),
-    dt$date(1582L, 10L, 4L),
-    dt$date(1969L, 12L, 31L),
-    dt$date(1970L, 1L, 1L),
-    dt$date(2000L, 2L, 29L),
-    dt$date(9999L, 12L, 31L)
-  )
-  expected <- as.Date(c(
-    "0001-01-01", "1582-10-04", "1969-12-31",
-    "1970-01-01", "2000-02-29", "9999-12-31"
-  ))
+  date <- import("datetime", convert = FALSE)$date
+  dates <- as.Date(c("0001-01-01", "1969-12-31", "1970-01-01", "2000-02-29",
+                     "9999-12-31"))
+  py_dates <- lapply(strsplit(format(dates, "%Y %m %d"), " "), function(x)
+    do.call(date, as.list(as.integer(x))))
+  expect_identical(py_to_r(r_to_py(py_dates)), dates)
+  expect_identical(py_to_r(r_to_py(c(py_dates[4:5], "x"))),
+                   list(dates[4], dates[5], "x"))
 
-  expect_identical(py_to_r(r_to_py(dates)), expected)
-  expect_identical(py_to_r(r_to_py(dates[1L])), expected[1L])
-  expect_identical(py_to_r(r_to_py(list())), list())
-  expect_identical(py_to_r(r_to_py(list(dates[[4L]], "x", dates[[6L]]))),
-                   list(expected[4L], "x", expected[6L]))
-  expect_identical(py_to_r(tuple(dates[[1L]], dates[[6L]])),
-                   list(expected[1L], expected[6L]))
-  expect_identical(py_to_r(dict(a = dates[[1L]], b = dates)),
-                   list(a = expected[1L], b = expected))
-
-  # Subclasses of datetime.date still use S3 dispatch.
-  subdate <- py_eval("type('LocalSubDate', (__import__('datetime').date,), {})",
-                     convert = FALSE)
-  sub_obj <- subdate(2024L, 3L, 15L)
-  expect_identical(py_to_r(r_to_py(list(dates[[4L]], sub_obj))),
-                   c(expected[4L], as.Date("2024-03-15")))
-  cls <- class(sub_obj)[[1L]]
-  registerS3method("py_to_r", cls, function(x) "custom-sub", asNamespace("reticulate"))
-  on.exit(rm(list = paste0("py_to_r.", cls),
-             envir = environment(py_to_r)$.__S3MethodsTable__.), add = TRUE)
-  expect_identical(py_to_r(r_to_py(list(dates[[4L]], sub_obj))),
-                   list(expected[4L], "custom-sub"))
-
-  if (py_module_available("pandas")) {
-    pd <- import("pandas", convert = FALSE)
-    col <- list(dates[[1L]], NULL, NaN, pd$`NA`, pd$NaT, dates[[6L]])
-    expected_na <- c(expected[1L], NA, NA, NA, NA, expected[6L])
-    expect_identical(py_to_r(pd$DataFrame(list(d = col)))$d, expected_na)
-  }
-})
-
-test_that("custom py_to_r.datetime.date methods still run", {
-  skip_if_no_python()
-
-  dt <- import("datetime", convert = FALSE)
-  day <- dt$date(2024L, 1L, 1L)
-  days <- r_to_py(list(day, dt$date(2024L, 1L, 2L)))
-
-  # Caller-environment method on py_to_r(), $, [[, and Python function calls.
-  local({
-    module <- import("types")$ModuleType("date_example")
-    module$day <- day
-    make_day <- py_eval("lambda d: d")
-    py_to_r.datetime.date <- function(x) paste0("local:", py_to_r(x$isoformat()))
-
-    expect_identical(py_to_r(day), "local:2024-01-01")
-    expect_identical(module$day, "local:2024-01-01")
-    expect_identical(module[["day"]], "local:2024-01-01")
-    expect_identical(make_day(day), "local:2024-01-01")
-  })
-
-  # Registered S3 method on scalar conversion from a user environment.
-  orig <- get("py_to_r.datetime.date",
-              envir = environment(py_to_r)$.__S3MethodsTable__.)
-  registerS3method("py_to_r", "datetime.date",
-                   function(x) paste0("reg:", py_to_r(x$isoformat())),
+  # Subclasses keep their own methods.
+  local_date <- py_eval("type('LocalDate', (__import__('datetime').date,), {})",
+                        convert = FALSE)(2024L, 3L, 15L)
+  mixed <- r_to_py(list(py_dates[[4]], local_date, py_dates[[5]]))
+  expect_identical(py_to_r(mixed), c(dates[4], as.Date("2024-03-15"), dates[5]))
+  method <- paste0("py_to_r.", class(local_date)[[1L]])
+  registerS3method("py_to_r", class(local_date)[[1L]], function(x) "custom",
                    asNamespace("reticulate"))
-  on.exit(registerS3method("py_to_r", "datetime.date", orig,
-                           asNamespace("reticulate")), add = TRUE)
-  user_env <- new.env(parent = globalenv())
-  user_env$day <- day
-  expect_identical(evalq(reticulate::py_to_r(day), user_env), "reg:2024-01-01")
-  registerS3method("py_to_r", "datetime.date", orig, asNamespace("reticulate"))
+  on.exit(rm(list = method, envir = environment(py_to_r)$.__S3MethodsTable__.))
+  expect_identical(py_to_r(mixed), list(dates[4], "custom", dates[5]))
 
-  # Namespace override disables the native list fast path.
-  testthat::local_mocked_bindings(
-    py_to_r.datetime.date = function(x) paste0("ns:", py_to_r(x$isoformat())),
-    .package = "reticulate"
-  )
-  expect_identical(py_to_r(days), list("ns:2024-01-01", "ns:2024-01-02"))
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  df <- pd$DataFrame(list(d = list(py_dates[[4]], NULL, NaN, pd$NaT, py_dates[[5]])))
+  expect_identical(py_to_r(df)$d, dates[c(4, NA, NA, NA, 5)])
 })

@@ -2560,11 +2560,9 @@ PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
 
 PyObject* r_to_py_cpp(SEXP sexp, bool convert);
 
-// returns a new reference
-PyObject* r_to_py(SEXP x, bool convert) {
-  // VECTOR_ELT() can produce a fresh value. Protect it across callbacks
-  // without allocating an RObject preservation cell for every element.
-  Shield<SEXP> shield(x);
+// Return a new Python reference. Keep the input protected across R dispatch.
+static PyObject* r_to_py_protected(const Shield<SEXP>& shield, bool convert) {
+  SEXP x = shield;
 
   // if the object bit is not set, we can skip R dispatch
   if (Rf_isObject(x) == 0)
@@ -2596,6 +2594,11 @@ PyObject* r_to_py(SEXP x, bool convert) {
   return obj;
 }
 
+PyObject* r_to_py(SEXP x, bool convert) {
+  // VECTOR_ELT() can produce a fresh value. Protect it across callbacks
+  // without allocating an RObject preservation cell for every element.
+  return r_to_py_protected(Shield<SEXP>(x), convert);
+}
 
 template <typename Convert>
 PyObject* r_vector_to_py(R_xlen_t length, Convert convert) {
@@ -2734,9 +2737,9 @@ PyObject* r_to_py_cpp(SEXP sexp, bool convert) {
     PyObjectPtr capsule(py_capsule_new(sexp));
     PyCapsule_SetContext(capsule, (void*)convert);
 
-    // check for a py_function_name attribute
+    // Protect the attribute here so rchk can see it is safe across conversion.
     SEXP name = Rf_getAttrib(sexp, Rf_install("py_function_name"));
-    PyObjectPtr pyFunctionName(r_to_py(name, convert));
+    PyObjectPtr pyFunctionName(r_to_py_protected(Shield<SEXP>(name), convert));
 
     static PyObject* make_python_function = NULL;
     if (make_python_function == NULL) {
@@ -5180,7 +5183,7 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
     } else if (Rf_isObject(column)) {
       // An object with a class attribute, we dispatch to the S3 method
       // and continue to the next column.
-      // see comment in r_to_py() for why indirection in constructor is needed.
+      // See r_to_py_protected() for why we preserve the result first.
       RObject ref_(r_convert_dataframe_column(column, columns, i + 1));
       PyObjectRef ref(ref_);
       status = PyDict_SetItem(dict, name, ref.get());

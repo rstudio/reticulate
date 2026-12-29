@@ -384,7 +384,7 @@ py_requirement_name <- function(requirement, keep_spec = FALSE) {
   )
   matched <- substring(requirement, 1L, pmax(match_length, 0L))
   has_spec <- grepl("^[[:space:]]*(\\[[^]]*\\][[:space:]]*)?[@(<>=!~]", remainder)
-  named <- named & grepl("^$|^[[:space:]\\[(@<>=!~;]", remainder) &
+  named <- named & grepl("^[[:space:]]*($|\\[|[(@<>=!~;])", remainder) &
     (has_spec | !grepl("\\.(whl|zip|tar|tgz|tar\\.gz)$", matched))
 
   name <- requirement

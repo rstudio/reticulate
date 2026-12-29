@@ -247,17 +247,20 @@ test_that("py_require() matches PEP 503 equivalent requirements after init", {
   })
   expect_null(attr(session, "status", exact = TRUE), info = paste(session, collapse = "\n"))
 
-  # Distinct bare archive filenames stay distinct; named .zip specs normalize.
+  # Archive names and paths are literal. Named .zip specs normalize.
   archives <- r_session(force_managed_python = FALSE, echo = FALSE, {
     library(reticulate)
     expect_err <- function(expr) stopifnot(tryCatch({ expr; FALSE }, error = function(e) TRUE))
-    py_require(c("pip-26.3.1-py3-none-any.whl", "pip-26.3.1.tar", "stream.zip>=0.0.70"), action = "set")
+    files <- c("pip-26.3.1-py3-none-any.whl", "pip-26.3.1.tar", "my_dir\\ok-1.0-py3-none-any.whl")
+    other <- c("pip-26.3-1-py3-none-any.whl", "pip-26.3-1.tar", "my-dir\\ok-1.0-py3-none-any.whl")
+    declared <- c(files, "stream.zip>=0.0.70")
+    py_require(declared, action = "set")
     activated <- character()
     testthat::with_mocked_bindings({
-      expect_err(py_require(c("pip-26.3-1-py3-none-any.whl", "pip-26.3.1.tar", "stream.zip>=0.0.70"), action = "set"))
-      expect_err(py_require(c("pip-26.3.1-py3-none-any.whl", "pip-26.3-1.tar", "stream.zip>=0.0.70"), action = "set"))
-      tryCatch(py_require("pip-26.3-1-py3-none-any.whl"), error = function(e) NULL)
-      tryCatch(py_require("pip-26.3-1.tar"), error = function(e) NULL)
+      for (i in seq_along(other)) {
+        expect_err(py_require(replace(declared, i, other[i]), action = "set"))
+        tryCatch(py_require(other[i]), error = function(e) NULL)
+      }
       py_require("Stream_Zip>=0.0.70")
       expect_err(py_require("stream.zip>=0.0.80"))
     },
@@ -266,7 +269,7 @@ test_that("py_require() matches PEP 503 equivalent requirements after init", {
       activated <<- c(activated, manifest$packages[[1L]])
       stop("activation triggered")
     }, .package = "reticulate")
-    stopifnot(identical(activated, c("pip-26.3-1-py3-none-any.whl", "pip-26.3-1.tar")))
+    stopifnot(identical(activated, other))
   })
   expect_null(attr(archives, "status", exact = TRUE), info = paste(archives, collapse = "\n"))
 })
@@ -308,18 +311,22 @@ test_that("py_require() virtualenv warning uses exact PEP 503 package names", {
   expr_direct <- bquote({
     library(reticulate)
     use_virtualenv(.(venv), required = TRUE)
-    py_require("pip @ file:///tmp/pip-26.3.1-py3-none-any.whl", action = "set")
+    named <- "pip @ file:///tmp/pip-26.3.1-py3-none-any.whl"
+    py_require(c(named, "widget-1.0-py3-none-any.whl"), action = "set")
     msgs <- character()
     testthat::with_mocked_bindings(
       withCallingHandlers(py_config(), warning = function(w) {
         msgs <<- c(msgs, conditionMessage(w)); invokeRestart("muffleWarning")
       }),
       uv_binary = function(...) "/fake/uv",
-      uv_exec = function(...) c("Would install 1 package", " - pip==26.2", " + pip @ file:///tmp/pip-26.3.1-py3-none-any.whl"),
+      uv_exec = function(...) c("Would install 2 packages", " - pip==26.2",
+                                " + pip @ file:///tmp/pip-26.3.1-py3-none-any.whl",
+                                " + widget @ file:///tmp/widget-1.0-py3-none-any.whl"),
       .package = "reticulate"
     )
     stopifnot(length(msgs) == 1L)
-    stopifnot(identical(trimws(strsplit(msgs, "\n", fixed = TRUE)[[1L]][[2L]]), "pip @ file:///tmp/pip-26.3.1-py3-none-any.whl"))
+    listed <- trimws(strsplit(msgs, "\n", fixed = TRUE)[[1L]][[2L]])
+    stopifnot(identical(listed, paste(named, "widget")))
   })
   res_direct <- do.call(r_session, list(force_managed_python = FALSE, echo = FALSE, exprs = expr_direct))
   expect_null(attr(res_direct, "status", exact = TRUE), info = paste(res_direct, collapse = "\n"))

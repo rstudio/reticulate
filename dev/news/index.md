@@ -71,6 +71,18 @@
   `python-dateutil` ([@greglum](https://github.com/greglum),
   [\#1981](https://github.com/rstudio/reticulate/issues/1981)).
 
+- On macOS and Linux,
+  [`conda_run2()`](https://rstudio.github.io/reticulate/dev/reference/conda_run2.md)
+  now stops with the activation failure status when conda environment
+  activation fails, instead of running the command in the wrong
+  environment. It also quotes the `activate` script path so conda
+  installations in paths with spaces work.
+  [`conda_run2()`](https://rstudio.github.io/reticulate/dev/reference/conda_run2.md)
+  also restores `PATH` on exit on every platform. If finding a conda
+  environment’s `PATH` fails, reticulate adds the environment’s Python
+  directories to `PATH` instead ([@greglum](https://github.com/greglum),
+  [\#1996](https://github.com/rstudio/reticulate/issues/1996)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reads Arrow-backed pandas strings directly from Arrow buffers,
   avoiding an intermediate array of Python strings. It also avoids

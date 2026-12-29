@@ -1021,7 +1021,7 @@ conda_run2_windows <-
     }
 
   fi <- tempfile(fileext = ".bat")
-  on.exit(unlink(fi))
+  on.exit(unlink(fi), add = TRUE)
   writeLines(c(
     if (!echo) "@echo off",
     activate_cmd,
@@ -1045,7 +1045,7 @@ conda_run2_nix <-
   }
 
   fi <- tempfile(fileext = ".sh")
-  on.exit(unlink(fi))
+  on.exit(unlink(fi), add = TRUE)
 
   stdout <- if (identical(intern, FALSE)) "" else intern
 
@@ -1067,22 +1067,29 @@ conda_run2_nix <-
 
 
   activate <- normalizePath(file.path(dirname(conda), "activate"))
-  commands <- c(
-    paste(".", activate),
+  activate_commands <- c(
+    paste(".", shQuote(activate)),
     if (!identical(envname, "base"))
-      paste("conda activate", shQuote(envname)),
-    cmd_line
+      paste("conda activate", shQuote(envname))
   )
+  commands <- c(activate_commands, cmd_line)
+  check_status <- paste(
+    '_reticulate_status=$?;',
+    'if [ "$_reticulate_status" -ne 0 ]; then exit "$_reticulate_status"; fi;',
+    'unset _reticulate_status'
+  )
+  exec_commands <- c(paste(activate_commands, check_status, sep = "\n"), cmd_line)
 
   # set -x is too verbose, includes all the commands made by conda scripts
   # so we manually echo the top-level commands only
   if (echo)
-    commands <- as.vector(rbind(
+    exec_commands <- as.vector(rbind(
       paste("echo", shQuote(paste("+", commands))),
-      commands))
+      exec_commands
+    ))
 
-  writeLines(commands, fi)
-  system2(Sys.which("bash"), fi, stdout = stdout)
+  writeLines(exec_commands, fi)
+  system2(Sys.which("bash"), shQuote(fi), stdout = stdout)
 
 }
 
@@ -1208,7 +1215,8 @@ conda_bin_paths <- function(conda = "auto") {
 }
 
 
-local_conda_paths <- function(conda, action = "prefix",
-                              .local_envir = parent.frame()) {
-  withr::local_path(conda_bin_paths(conda), action, .local_envir)
+local_conda_paths <- function(conda, .local_envir = parent.frame()) {
+  # local_path() normalizes relative paths and symlinks on restoration.
+  path <- paste(c(conda_bin_paths(conda), Sys.getenv("PATH")), collapse = .Platform$path.sep)
+  withr::local_envvar(PATH = path, .local_envir = .local_envir)
 }

@@ -458,6 +458,18 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
       }
     }
 
+    # int64 labels arrive as doubles, and as.character(100000) is "1e+05".
+    if (is.double(converted) && !is.object(converted) &&
+        (is_range ||
+         isTRUE(tryCatch(py_to_r(index$dtype$kind) %in% c("i", "u"),
+                         error = function(e) FALSE))) &&
+        isTRUE(all(abs(converted) <= .Machine$integer.max))) {
+      converted <- as.integer(converted)
+      # Shifted range labels stay text, so they don't return as other integers.
+      if (is_range)
+        converted <- as.character(converted)
+    }
+
     if (is.character(converted) || is.numeric(converted) ||
         inherits(converted, "POSIXct")) {
       # Check for missing values before formatting turns NaN into "NaN".

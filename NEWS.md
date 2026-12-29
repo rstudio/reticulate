@@ -89,6 +89,9 @@
   `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
   (@greglum, #1998).
 
+- Converting a pandas DataFrame with an integer index now keeps the labels
+  as integer row names. Previously, label 100000 became "1e+05" (@greglum, #2001).
+
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
   short calls and lets Python release large results without waiting for R's

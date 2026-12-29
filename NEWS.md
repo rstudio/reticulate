@@ -90,7 +90,7 @@
 
 - Plots in Python chunks now work with knitr devices whose name isn't a file
   extension, such as `dev = "ragg_png"`, `"cairo_pdf"`, or `"svglite"`
-  (@greglum).
+  (@greglum, #2004).
 
 - `py_to_r()` now uses a compact R sequence for pandas Series names and
   DataFrame column names when the index is a contiguous `RangeIndex` and

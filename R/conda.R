@@ -1045,7 +1045,7 @@ conda_run2_nix <-
   }
 
   fi <- tempfile(fileext = ".sh")
-  on.exit(unlink(fi))
+  on.exit(unlink(fi), add = TRUE)
 
   stdout <- if (identical(intern, FALSE)) "" else intern
 
@@ -1073,7 +1073,12 @@ conda_run2_nix <-
       paste("conda activate", shQuote(envname))
   )
   commands <- c(activate_commands, cmd_line)
-  exec_commands <- c(paste(activate_commands, "|| exit $?"), cmd_line)
+  check_status <- paste(
+    '_reticulate_status=$?;',
+    'if [ "$_reticulate_status" -ne 0 ]; then exit "$_reticulate_status"; fi;',
+    'unset _reticulate_status'
+  )
+  exec_commands <- c(paste(activate_commands, check_status, sep = "\n"), cmd_line)
 
   # set -x is too verbose, includes all the commands made by conda scripts
   # so we manually echo the top-level commands only

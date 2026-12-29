@@ -689,12 +689,16 @@ python_munge_path <- function(python) {
       envname = conda_info$root,
       intern = TRUE
     )
-    # maybe discard unsilenceable warnings, see issue #1303
-    new_path <- new_path[length(new_path)]
-
-    old_path <- Sys.getenv("PATH")
-    Sys.setenv("PATH" = new_path)
-    return(old_path)
+    status <- attr(new_path, "status") %||% 0L
+    if (status == 0L && length(new_path) > 0L) {
+      # maybe discard unsilenceable warnings, see issue #1303
+      new_path <- new_path[length(new_path)]
+      if (!is.na(new_path) && nzchar(new_path)) {
+        old_path <- Sys.getenv("PATH")
+        Sys.setenv("PATH" = new_path)
+        return(old_path)
+      }
+    }
   }
 
   if (is_windows()) {

@@ -27,6 +27,49 @@ test_that("py_last_error() returns R strings", {
 })
 
 
+test_that("restoring an error with py_last_error() keeps later errors intact", {
+  skip_if_no_python()
+  withr::defer(py_clear_last_error())
+
+  # Both errors must come from calling a Python function. py_eval() does not
+  # reuse the R trace of the previous error.
+  fns <- py_run_string("
+def raise_first():
+    raise ValueError('first error')
+
+def raise_second():
+    raise KeyError('second error')
+", local = TRUE)
+
+  expect_second_error <- function() {
+    e <- tryCatch(fns$raise_second(), error = identity)
+    expect_s3_class(e, "python.builtin.KeyError")
+    expect_match(conditionMessage(e), "second error", fixed = TRUE)
+    expect_identical(py_last_error()$type, "KeyError")
+  }
+
+  tryCatch(fns$raise_first(), error = identity)
+  first <- py_last_error()
+
+  missing_trace <- first
+  missing_trace$r_trace <- NULL
+  null_trace <- first
+  null_trace["r_trace"] <- list(NULL)
+
+  for (last_err in list(first, missing_trace, null_trace,
+                        attr(first, "exception"))) {
+    py_last_error(last_err)
+    expect_identical(py_last_error()$type, "ValueError")
+    expect_identical(py_last_error()$value, "first error")
+    expect_second_error()
+  }
+
+  py_last_error(NULL)
+  expect_null(py_last_error())
+  expect_second_error()
+})
+
+
 test_that("py_last_error() returns the R error condition object", {
     skip_if_no_python()
 

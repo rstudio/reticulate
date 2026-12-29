@@ -51,9 +51,10 @@
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.
 
-- `py_to_r()` now converts Arrow-backed pandas integer, floating-point,
-  Boolean, and string columns, such as those from
-  `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors (@greglum).
+- `py_to_r()` now converts Arrow-backed pandas integer, 32-bit and 64-bit
+  floating-point, Boolean, and string columns, such as those from
+  `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
+  (@greglum, #1998).
 
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up

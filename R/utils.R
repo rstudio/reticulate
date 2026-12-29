@@ -111,8 +111,9 @@ call_r_function <- function(fn, args, named_args) {
     withCallingHandlers(
 
       return(list(
-        # Special functions such as `return` act on the calling function.
-        if (typeof(fn) == "special")
+        # A primitive such as `return`, or a quoted argument to any primitive,
+        # is evaluated in the calling function.
+        if (is.primitive(fn))
           (function() do.call(fn, c(args, named_args)))()
         else
           do.call(fn, c(args, named_args)),

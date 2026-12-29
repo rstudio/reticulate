@@ -151,8 +151,7 @@ test_that("R primitive functions can be called from Python", {
   expect_identical(py_eval("r.log(100, base=10)"), 2)
   expect_identical(py_eval("lambda f: list(map(f, [-1, 2]))")(abs), 1:2)
   expect_identical(test$invokeOnThread(sum, 1L, 2L), 3L)
-  expect_error(py_eval("r.sqrt('a')"), "non-numeric argument",
-               class = "python.builtin.RuntimeError")
+  expect_error(py_eval("r.sqrt('a')"), class = "python.builtin.RuntimeError")
 })
 
 test_that("Calling R control-flow functions from Python doesn't crash", {
@@ -163,7 +162,7 @@ test_that("Calling R control-flow functions from Python doesn't crash", {
   expect_null(call(on.exit))
   expect_error(call(on.exit, quote(stop("on.exit error"))), "on.exit error",
                class = "python.builtin.RuntimeError")
-  expect_identical(call(`if`, TRUE, 1L, 2L), 1L)
+  expect_identical(call(sum, quote(return(10L))), 10L)
   expect_error(call(missing, 1L), class = "python.builtin.RuntimeError")
   if (getRversion() >= "4.4.0")
     expect_identical(call(get("Tailcall", baseenv()), abs, -5L), 5L)

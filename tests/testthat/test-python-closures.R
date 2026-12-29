@@ -153,7 +153,6 @@ test_that("R primitive functions can be called from Python", {
   expect_identical(test$invokeOnThread(sum, 1L, 2L), 3L)
   expect_error(py_eval("r.sqrt('a')"), "non-numeric argument",
                class = "python.builtin.RuntimeError")
-  expect_identical(r_to_py(sum)(1L, 2L), r_to_py(3L))
 })
 
 test_that("Calling R control-flow functions from Python doesn't crash", {

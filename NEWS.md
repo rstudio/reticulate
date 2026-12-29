@@ -1,9 +1,5 @@
 # reticulate (development version)
 
-- `PyClass()` now accepts methods named `convert`. It also no longer loses
-  methods named `bases`, `builtins`, a number such as `1`, or the same as a
-  Python object in the global environment (@greglum).
-
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 
@@ -116,6 +112,10 @@
 - `py_to_r()` now converts SciPy sparse matrices with Boolean or integer values
   to numeric sparse matrices from the Matrix package. Previously, Boolean and
   most integer types raised an error (@greglum, #1987).
+
+- `PyClass()` now accepts methods named `convert`. It also no longer loses
+  methods named `bases`, `builtins`, a number such as `1`, or the same as a
+  Python object in the global environment (@greglum, #1999).
 
 - `py_to_r()` now reports an error when converting NumPy strings with embedded
   NULs to R character arrays. Previously, it truncated them at the first NUL.

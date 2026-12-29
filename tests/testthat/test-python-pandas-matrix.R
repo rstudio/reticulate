@@ -66,7 +66,7 @@ test_that("other two-dimensional data frame columns are not flattened", {
   on.exit({
     rm(list = "r_to_py.reticulate_test_matrix",
        envir = environment(r_to_py)$.__S3MethodsTable__.)
-  })
+  }, add = TRUE)
   df <- data.frame(id = 1L)
   df$x <- structure(matrix(1), class = "reticulate_test_matrix")
   expect_identical(py_to_r(r_to_py(df))$x, "1x1")

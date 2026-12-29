@@ -1249,8 +1249,13 @@ std::string conditionMessage_from_py_exception(PyObject* exc) {
     if (head.size() > budget)
       head.clear();
 
-    std::string tail(error.substr(error.size() - (budget - head.size())));
-    error = head + trunc + tail;
+    std::size_t tail_start(error.size() - (budget - head.size()));
+    // Don't start the tail in the middle of a UTF-8 character.
+    while (tail_start < error.size() &&
+           (static_cast<unsigned char>(error[tail_start]) & 0xC0) == 0x80)
+      tail_start++;
+
+    error = head + trunc + error.substr(tail_start);
   }
 
   return error;

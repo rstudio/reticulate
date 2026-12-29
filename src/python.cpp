@@ -4821,8 +4821,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     return py_convert_arrow_strings(PyObjectRef(get_attr(series, "array"), true));
 
   } else if ((kind == "i" || kind == "u" || kind == "f" || kind == "b") &&
-             py_has_attr(dtype, "pyarrow_dtype")) {
-    // Use the converter for the matching nullable pandas dtype.
+             name.find("[pyarrow]") != std::string::npos) {
+    // Use the converter for the matching nullable pandas dtype. Checking the
+    // name keeps ordinary columns from paying for a failed attribute lookup.
     PyObjectPtr extension(get_attr(series, "array"));
     PyObjectPtr arrow(PyObject_CallMethod(extension, "__arrow_array__", NULL));
     if (arrow.is_null())

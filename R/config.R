@@ -284,9 +284,10 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   }
 
   # Environment names supplied by import("bar", delay_load = list(environment = ...)).
-  for (envname in c(use_environment, .globals$delay_load_imports$environment)) {
-    if (is.na(envname))
-      next
+  explicit_envs <- unique(c(use_environment, .globals$delay_load_imports$environment))
+  if (length(explicit_envs))
+    explicit_envs <- explicit_envs[!is.na(explicit_envs)]
+  for (envname in explicit_envs) {
     config <- optional_config(py_resolve(envname), sprintf('import("%s")', required_module))
     if (!is.null(config))
       return(config)
@@ -305,8 +306,10 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
 
   # look in virtual environments that have a required module derived name,
   # e.g., given a call to import("bar"), look for an environment named "r-bar"
-  for (module in c(required_module, .globals$delay_load_imports$module)) {
+  for (module in unique(c(required_module, .globals$delay_load_imports$module))) {
     envname <- paste0("r-", module)
+    if (envname %in% explicit_envs)
+      next
     config <- optional_config(py_resolve(envname), sprintf('import("%s")', required_module))
     if (!is.null(config))
       return(config)

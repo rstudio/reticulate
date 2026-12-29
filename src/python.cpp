@@ -4476,6 +4476,8 @@ RObject pandas_nullable_copy(const PandasBuffer<T>& data,
       output[i] = Rcpp::traits::get_na<RTYPE>();
     else if (RTYPE == LGLSXP)
       output[i] = data[i] != 0;
+    else if (RTYPE == REALSXP && data[i] != data[i])
+      output[i] = R_NaN; // One NaN payload is reserved for R's NA.
     else
       output[i] = data[i];
   }
@@ -4697,6 +4699,24 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
   };
   auto nullable = nullable_dtypes.find(name);
 
+  // Arrow dtypes and the nullable dtype with the same conversion to R.
+  static const std::map<std::string, std::string> arrow_dtypes = {
+    {"int8[pyarrow]", "Int8"},
+    {"int16[pyarrow]", "Int16"},
+    {"int32[pyarrow]", "Int32"},
+    {"int64[pyarrow]", "Int64"},
+    {"uint8[pyarrow]", "UInt8"},
+    {"uint16[pyarrow]", "UInt16"},
+    {"uint32[pyarrow]", "UInt32"},
+    {"uint64[pyarrow]", "UInt64"},
+    {"float[pyarrow]", "Float32"},
+    {"double[pyarrow]", "Float64"},
+    {"bool[pyarrow]", "boolean"},
+    {"string[pyarrow]", "string"},
+    {"large_string[pyarrow]", "string"}
+  };
+  auto arrow_dtype = arrow_dtypes.find(name);
+
   // special treatment for pd.Categorical
   if (name == "category") {
 
@@ -4835,6 +4855,35 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     PyObjectPtr storage(get_optional_attr(dtype, "storage"));
     if (storage.is_null() || as_std_string(storage) == "python")
       return pandas_python_strings(series);
+
+  } else if (arrow_dtype != arrow_dtypes.end()) {
+    PyObjectPtr extension(get_attr(series, "array"));
+    PyObjectPtr arrow(PyObject_CallMethod(extension, "__arrow_array__", NULL));
+    if (arrow.is_null())
+      throw PythonException(py_fetch_error());
+
+    // pandas uses chunked arrays. Keep subclasses that don't as Python objects.
+    if (py_has_attr(arrow, "iterchunks")) {
+      if (arrow_dtype->second == "string")
+        return py_convert_arrow_strings(PyObjectRef(extension.detach(), true));
+
+      PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+      if (nulls.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr missing(PyObject_CallMethod(nulls, "to_numpy", NULL));
+      if (missing.is_null())
+        throw PythonException(py_fetch_error());
+
+      // Fill nulls first. Otherwise integers with nulls become doubles.
+      PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
+      PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
+      if (filled.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr values(PyObject_CallMethod(filled, "to_numpy", NULL));
+      if (values.is_null())
+        throw PythonException(py_fetch_error());
+      return nullable_dtypes.at(arrow_dtype->second)(values, missing);
+    }
 
   } else {
     PyObjectPtr pandas(PyImport_ImportModule("pandas"));

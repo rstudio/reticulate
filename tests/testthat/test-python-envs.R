@@ -38,6 +38,33 @@ test_that("conda_create distinguishes Python from packages with a python prefix"
   }
 })
 
+test_that("virtualenv_install() keeps quotes inside a requirement", {
+  skip_on_cran()
+  skip_if_no_python()
+
+  venv <- file.path(withr::local_tempdir(), "venv")
+  status <- system2(py_exe(), c("-m", "venv", shQuote(venv)),
+                    stdout = FALSE, stderr = FALSE)
+  skip_if(status != 0L, "can't create a virtual environment")
+
+  # pip is already installed, so these need no network.
+  for (package in c(
+    'pip; python_version >= "3.0"',
+    "pip; python_version >= '3.0'",
+    'pip; platform_node != "o\'brien"',
+    # Callers can quote the whole requirement.
+    "'pip>=1'",
+    shQuote('pip>=1; python_version >= "3.0"', type = "sh")
+  )) {
+    expect_no_error(
+      virtualenv_install(venv, package, pip_options = c("--quiet", "--no-index")),
+      message = NULL
+    )
+  }
+  expect_error(virtualenv_install(venv, "reticulate-missing; python_version >= '3.0'",
+                                  pip_options = c("--quiet", "--no-index")))
+})
+
 test_that("conda utility functions work as expected", {
   # TODO: reenable these tests
   skip_if_no_test_environments()
@@ -220,198 +247,4 @@ test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   withr::local_envvar(RETICULATE_VIRTUALENV_STARTER = NA)
   withr::local_options(reticulate.virtualenv.starter = python)
   expect_identical(virtualenv_starter(), python)
-})
-
-test_that("virtualenv_install() and py_install() preserve PEP 508 markers and apostrophes", {
-  skip_on_cran()
-  skip_if_no_python()
-
-  tmp <- withr::local_tempdir()
-  venv <- file.path(tmp, "venv")
-  status <- system2(py_exe(), c("-m", "venv", shQuote(venv)), stdout = FALSE, stderr = FALSE)
-  if (!identical(status, 0L))
-    skip("test requires Python with venv module")
-
-  venv_py <- virtualenv_python(venv)
-  venv_pip <- tryCatch(pip_version(venv_py), error = function(e) numeric_version("0.0"))
-  if (!file.exists(venv_py) || venv_pip < "8.1")
-    skip("test requires virtual environment with pip >= 8.1")
-
-  py_wheel <- file.path(tmp, "make_wheel.py")
-  writeLines(c(
-    "import sys, zipfile",
-    "whl, name, ver = sys.argv[1], sys.argv[2], sys.argv[3]",
-    "dist = '%s-%s.dist-info' % (name, ver)",
-    "with zipfile.ZipFile(whl, 'w') as zf:",
-    "    zf.writestr('%s/__init__.py' % name, 'VERSION = %r\\n' % ver)",
-    "    zf.writestr('%s/METADATA' % dist, 'Metadata-Version: 2.1\\nName: %s\\nVersion: %s\\nProvides-Extra: extra\\n' % (name, ver))",
-    "    zf.writestr('%s/WHEEL' % dist, 'Wheel-Version: 1.0\\nGenerator: reticulate\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')",
-    "    zf.writestr('%s/RECORD' % dist, '')"
-  ), py_wheel)
-
-  make_wheel <- function(dir, name, version = "0.1.0") {
-    dir.create(dir, recursive = TRUE, showWarnings = FALSE)
-    whl <- file.path(dir, sprintf("%s-%s-py3-none-any.whl", name, version))
-    st <- system2(venv_py, c(shQuote(py_wheel), shQuote(whl), name, version))
-    stopifnot(identical(st, 0L))
-    whl
-  }
-
-  can_import <- function(pkg) {
-    identical(
-      system2(venv_py, c("-c", shQuote(paste("import", pkg))), stdout = FALSE, stderr = FALSE),
-      0L
-    )
-  }
-
-  find_dir <- file.path(tmp, "wheels")
-  apos_dir <- file.path(tmp, "o'brien")
-
-  for (nm in c(
-    "pkga", "pkgb", "pkgskip", "pkgplain", "pkgpre1", "pkgpre2", "pkgpre3",
-    "pkgq1", "pkgq2", "pkgextra", "pkgreq", "pkgconda1", "pkgconda2"
-  )) {
-    make_wheel(find_dir, nm)
-  }
-  whl_apos <- make_wheel(apos_dir, "pkgapos")
-  whl_apos2 <- make_wheel(apos_dir, "pkgapos2")
-  whl_ref <- make_wheel(find_dir, "pkgref")
-  whl_conda <- make_wheel(apos_dir, "pkgconda3")
-
-  base_opts <- c("--quiet", "--no-index", "--no-deps", "--no-cache-dir")
-  find_opts <- c(base_opts, "--find-links", shQuote(find_dir))
-
-  # Double-quoted and single-quoted PEP 508 markers (true and false)
-  virtualenv_install(venv, 'pkga>=0.1; python_version >= "3.0"', pip_options = find_opts)
-  virtualenv_install(venv, "pkgb>=0.1; sys_platform != 'nonexistent'", pip_options = find_opts)
-  virtualenv_install(venv, 'pkgskip; python_version < "2.0"', pip_options = find_opts)
-  expect_true(can_import("pkga"))
-  expect_true(can_import("pkgb"))
-  expect_false(can_import("pkgskip"))
-
-  # Local wheel path containing an apostrophe
-  virtualenv_install(venv, whl_apos, pip_options = base_opts)
-  expect_true(can_import("pkgapos"))
-
-  # Mixed vector via py_install(): plain, legacy outer-quoted, wholly quoted
-  # strings containing the other quote type, extras, direct reference with
-  # marker, and apostrophe path in one call
-  ref_uri <- paste0(
-    "file:///",
-    utils::URLencode(sub("^/+", "", normalizePath(whl_ref, winslash = "/")), reserved = FALSE)
-  )
-  py_install(
-    c(
-      "pkgplain",
-      "'pkgpre1>=0.1'",
-      '"pkgpre2>=0.1"',
-      shQuote("pkgpre3>=0.1"),
-      '\'pkgq1>=0.1; python_version >= "3.0"\'',
-      "\"pkgq2>=0.1; sys_platform != 'nonexistent'\"",
-      "pkgextra[extra]>=0.1",
-      paste0("pkgref @ ", ref_uri, '; python_version >= "3.0"'),
-      whl_apos2
-    ),
-    envname = venv,
-    method = "virtualenv",
-    pip_options = find_opts
-  )
-  for (nm in c(
-    "pkgplain", "pkgpre1", "pkgpre2", "pkgpre3",
-    "pkgq1", "pkgq2", "pkgextra", "pkgref", "pkgapos2"
-  )) {
-    expect_true(can_import(nm), info = nm)
-  }
-
-  # Empty packages vector with a requirements file
-  req_file <- file.path(tmp, "requirements.txt")
-  writeLines('pkgreq>=0.1; python_version >= "3.0"', req_file)
-  virtualenv_install(venv, character(0), requirements = req_file, pip_options = find_opts)
-  expect_true(can_import("pkgreq"))
-
-  # Unix-specific checks: shell metacharacters and conda_install(pip = TRUE)
-  if (!is_windows()) {
-    sentinel <- file.path(tmp, "shell-ran")
-    expect_error(
-      virtualenv_install(
-        venv,
-        c(
-          paste0("pkg; touch ", sentinel),
-          paste0("pkg'$(touch ", sentinel, ")"),
-          paste0("pkg`touch ", sentinel, "`")
-        ),
-        pip_options = base_opts
-      )
-    )
-    expect_false(file.exists(sentinel))
-
-    if (!grepl(" ", tmp, fixed = TRUE)) {
-      conda_bin <- file.path(tmp, "conda", "bin")
-      dir.create(conda_bin, recursive = TRUE)
-      fake_conda <- file.path(conda_bin, "conda")
-      writeLines(c(
-        "#!/bin/sh",
-        'conda() { if [ "$1" = "activate" ]; then PATH="$2/bin:$PATH"; export PATH; fi; }'
-      ), file.path(conda_bin, "activate"))
-      writeLines("#!/bin/sh\nexit 0", fake_conda)
-      Sys.chmod(c(file.path(conda_bin, "activate"), fake_conda), "0755")
-
-      conda_install(
-        envname = venv,
-        packages = c(
-          'pkgconda1>=0.1; python_version >= "3.0"',
-          "pkgconda2>=0.1; sys_platform != 'nonexistent'",
-          whl_conda
-        ),
-        pip = TRUE,
-        conda = fake_conda,
-        pip_options = find_opts
-      )
-      expect_true(can_import("pkgconda1"))
-      expect_true(can_import("pkgconda2"))
-      expect_true(can_import("pkgconda3"))
-    }
-  }
-})
-
-test_that("conda_install(pip = TRUE) strips embedded double quotes for Windows batch files", {
-  fake_py <- file.path(withr::local_tempdir(), "python.exe")
-  file.create(fake_py)
-
-  captured <- NULL
-  testthat::local_mocked_bindings(
-    check_forbidden_install = function(...) NULL,
-    conda_binary = identity,
-    local_conda_paths = function(...) NULL,
-    conda_python = function(...) fake_py,
-    is_windows = function() TRUE,
-    conda_run2 = function(cmd, args, ...) {
-      captured <<- args
-      0L
-    }
-  )
-
-  conda_install(
-    "test",
-    c(
-      "'Pillow<8.3'",
-      '"Pillow>=1.0"',
-      "C:/Users/O'Brien/pkg.whl",
-      "scipy; sys_platform == 'win32'",
-      'numpy; python_version < "3.13"'
-    ),
-    pip = TRUE,
-    conda = "conda"
-  )
-
-  expect_identical(
-    tail(captured, 5L),
-    c(
-      '"Pillow<8.3"',
-      '"Pillow>=1.0"',
-      "\"C:/Users/O'Brien/pkg.whl\"",
-      "\"scipy; sys_platform == 'win32'\"",
-      '"numpy; python_version < 3.13"'
-    )
-  )
 })

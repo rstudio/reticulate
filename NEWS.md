@@ -29,6 +29,11 @@
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 
+- `py_install()`, `virtualenv_install()`, and `conda_install(pip = TRUE)` no
+  longer remove quotes inside a requirement. Environment markers such as
+  `numpy; python_version < "3.13"` and paths with an apostrophe now work
+  (@greglum).
+
 - `r_to_py()` can reuse Python strings for repeated values in character
   vectors, arrays and data frame columns, reducing conversion time and
   memory use.
@@ -49,14 +54,6 @@
 
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
-
-- `py_install()`, `virtualenv_install()`, `virtualenv_create()`, and
-  `conda_install(pip = TRUE)` now preserve quotes inside package specifiers,
-  allowing PEP 508 environment markers (such as
-  `'numpy; python_version < "3.13"'`) and local paths with apostrophes while
-  still accepting callers that pre-quote specs with `shQuote()`. On Windows
-  with `conda_install(pip = TRUE)`, embedded double quotes are still stripped
-  because `conda_run2()` executes through a `.bat` file (@greglum).
 
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also

@@ -496,10 +496,9 @@ invoke_magic <- function(command) {
     } else {
       # strings auto complete as fs locations in RStudio IDE, so as a convenience
       # we accept quoted file paths and unquote them here.
-      dir <- if (grepl('^"[^"]*"$', args) || grepl("^'[^']*'$", args))
-        substr(args, 2L, nchar(args) - 1L)
-      else
-        args
+      dir <- args
+      if (!dir.exists(dir) && grepl("^(\"[^\"]*\"|'[^']*')$", dir))
+        dir <- substr(dir, 2L, nchar(dir) - 1L)
     }
 
     return(setwd2(dir))

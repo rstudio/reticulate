@@ -93,7 +93,15 @@ test_that("%cd handles quoted paths, spaces, and history regexes", {
   repl_python(input = "%cd O'Brien")
   expect_equal(norm(getwd()), norm(d_apos))
 
+  # a directory whose name includes the quotes takes precedence
+  d_quoted <- file.path(td, "'my dir'")
+  dir.create(d_quoted)
   repl_python(input = "%cd ..")
+  repl_python(input = "%cd 'my dir'")
+  expect_equal(norm(getwd()), norm(d_quoted))
+  unlink(d_quoted, recursive = TRUE)
+
+  setwd(td)
   repl_python(input = '%cd "-dashdir"')
   expect_equal(norm(getwd()), norm(d_dash))
 
@@ -163,9 +171,9 @@ test_that("%system, !", {
   expect_equal(py_eval("first_file"), files[1])
   expect_equal(py_eval("other_files"), files[-1])
 
-  repl_python(input = "(first_file, *other_files) = !ls")
-  expect_equal(py_eval("first_file"), files[1])
-  expect_equal(py_eval("other_files"), files[-1])
+  repl_python(input = "(first_file2, *other_files2) = !ls")
+  expect_equal(py_eval("first_file2"), files[1])
+  expect_equal(py_eval("other_files2"), files[-1])
 
   repl_python(input = "cur_dir = %pwd")
   expect_equal(py_eval("cur_dir"), getwd())
@@ -177,6 +185,7 @@ test_that("%system, !", {
     expect_equal(py_eval("r\u00e9sultat2"), files)
   }
 
+  repl_python(input = "_ = None")
   repl_python(input = "!!ls")
   expect_equal(py_eval("_"), files)
 

@@ -148,10 +148,25 @@ test_that("R primitive functions can be called from Python", {
   skip_if_no_python()
 
   expect_identical(py_eval("r.sum(1, 2, 3)"), 6L)
+  expect_identical(py_eval("r.sum(self=1, other=2)"), 3L)
   expect_identical(py_eval("r.log(100, base=10)"), 2)
   expect_identical(py_eval("lambda f: list(map(f, [-1, 2]))")(abs), 1:2)
   expect_identical(test$invokeOnThread(sum, 1L, 2L), 3L)
   expect_error(py_eval("r.sqrt('a')"), class = "python.builtin.RuntimeError")
+})
+
+test_that("Python returns the original R primitive on a round trip", {
+  skip_if_no_python()
+
+  expect_identical(py_to_r(r_to_py(sum)), sum)
+  expect_identical(py_to_r(r_to_py(return, convert = TRUE)), return)
+  expect_identical(py_to_r(r_to_py(list(f = sum)))$f, sum)
+  expect_identical(test$reflect(sum), sum)
+
+  box <- import("types")$SimpleNamespace(f = sum)
+  expect_identical(box$f(c(TRUE, NA)), NA_integer_)
+  increment <- py_eval("lambda f: lambda x: f(x) + 1")
+  expect_identical(increment(sum)(2L), 3L)
 })
 
 test_that("Calling R control-flow functions from Python doesn't crash", {

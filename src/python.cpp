@@ -283,6 +283,13 @@ bool is_r_object_capsule(PyObject* capsule) {
   return PyCapsule_IsValid(capsule, r_object_string);
 }
 
+static PyObject* r_primitive_type = nullptr;
+
+bool is_r_primitive(PyObject* x) {
+  // Match the exact type so Python decorators and subclasses keep their behavior.
+  return Py_TYPE(x) == reinterpret_cast<PyTypeObject*>(r_primitive_type);
+}
+
 // helper class for ensuring decref of PyObject in the current scope
 template <typename T>
 class PyPtr {
@@ -2225,6 +2232,10 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
   }
 
+  if (is_r_primitive(x)) {
+    PyObjectPtr capsule(get_attr(x, "_capsule"));
+    return py_capsule_read(capsule);
+  }
 
   // r object capsule
   if (is_r_object_capsule(x)) {
@@ -2272,8 +2283,19 @@ void GrowList(SEXP args_list, SEXP tag, SEXP dflt) {
   UNPROTECT(2);
 }
 
+static SEXP dots_formals() {
+  SEXP out = PROTECT(Rf_cons(R_MissingArg, R_NilValue));
+  SET_TAG(out, R_DotsSymbol);
+  UNPROTECT(1);
+  return out;
+}
+
 static SEXP py_get_formals(PyObject* callable)
 {
+  // RPrimitive always forwards *args and **kwargs.
+  if (is_r_primitive(callable))
+    return dots_formals();
+
   static PyObject *inspect_module = NULL;
   static PyObject *inspect_signature = NULL;
   static PyObject *inspect_Parameter = NULL;
@@ -2316,10 +2338,7 @@ static SEXP py_get_formals(PyObject* callable)
     // or python functions built in C from modules
     // fallback to returning formals of `...`.
     PyErr_Clear();
-    SEXP out = PROTECT(Rf_cons(R_MissingArg, R_NilValue));
-    SET_TAG(out, R_DotsSymbol);
-    UNPROTECT(1);
-    return out;
+    return dots_formals();
   }
 
   PyObjectPtr parameters(PyObject_GetAttrString(sig, "parameters"));
@@ -2666,6 +2685,13 @@ static PyObject* r_atomic_vector_to_py(SEXP sexp) {
   return PyByteArray_FromStringAndSize(data, n);
 }
 
+static PyObject* callback_factory(const char* name) {
+  PyObjectPtr module(py_import("rpytools.call"));
+  if (module.is_null())
+    throw PythonException(py_fetch_error());
+  return get_attr(module, name);
+}
+
 // The caller protects sexp during conversion. Capsules preserve R objects
 // that Python retains, including functions and shared NumPy buffers.
 // Return a new reference. The convert flag applies to R functions wrapped in Python.
@@ -2733,23 +2759,21 @@ PyObject* r_to_py_cpp(SEXP sexp, bool convert) {
     // create an R object capsule for the R function
     PyObjectPtr capsule(py_capsule_new(sexp));
     PyCapsule_SetContext(capsule, (void*)convert);
+    if (type != CLOSXP) {
+      if (!r_primitive_type)
+        r_primitive_type = callback_factory("RPrimitive");
+      PyObject* wrapper = PyObject_CallFunctionObjArgs(
+        r_primitive_type, capsule.get(), NULL);
+      if (!wrapper)
+        throw PythonException(py_fetch_error());
+      return wrapper;
+    }
 
     // check for a py_function_name attribute
     SEXP name = Rf_getAttrib(sexp, Rf_install("py_function_name"));
     PyObjectPtr pyFunctionName(r_to_py(name, convert));
 
-    static PyObject* make_python_function = NULL;
-    if (make_python_function == NULL) {
-      PyObjectPtr module(py_import("rpytools.call"));
-      if (module.is_null())
-        throw PythonException(py_fetch_error());
-
-      make_python_function =
-        PyObject_GetAttrString(module, "make_python_function");
-
-      if (make_python_function == NULL)
-        throw PythonException(py_fetch_error());
-    }
+    static PyObject* make_python_function = callback_factory("make_python_function");
 
     // create the python wrapper function
     PyObjectPtr wrapper(
@@ -3753,9 +3777,11 @@ PyObjectRef py_get_attr(PyObjectRef x,
   return PyObjectRef(attr, x.convert());
 }
 
-// Callables and exceptions keep their wrappers even for scalar subclasses.
+// Python callables and exceptions keep their wrappers even for scalar
+// subclasses. An R primitive converts back to the original R function.
 static SEXP py_convert_result(PyObjectPtr& value) {
-  if (PyCallable_Check(value) || PyExceptionInstance_Check(value))
+  if ((PyCallable_Check(value) && !is_r_primitive(value)) ||
+      PyExceptionInstance_Check(value))
     return py_ref(value.detach(), true);
   return py_to_r_cpp(value, true);
 }

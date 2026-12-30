@@ -23,6 +23,10 @@
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
 
+- On macOS and Linux, `install_python()` now respects `PYTHON_CONFIGURE_OPTS`
+  and `PYTHON_CFLAGS`. If either is set, it warns and ignores `optimized`
+  (#1799).
+
 - If a virtual environment lacks pip, `virtualenv_install()` and `py_install()`
   now show how to run `ensurepip` with that environment's Python (#963).
 

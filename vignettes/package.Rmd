@@ -159,8 +159,8 @@ However, for users who prefer to manually manage a Python installation, you can
 document what Python packages are required.
 
 The `py_install()` function provides a high-level interface for installing
-Python packages. The packages will by default be installed within the currently
-active Python installation.
+Python packages. By default, it uses the selected Python interpreter's
+virtualenv or Conda environment. See `?py_install` for details.
 
 ``` r
 library(reticulate)

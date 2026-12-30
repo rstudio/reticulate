@@ -105,12 +105,20 @@ convert_callback_arg <- function(x) {
   tryCatch(list(py_to_r(x)), error = identity, interrupt = identity)
 }
 
-call_r_function <- function(fn, args, named_args) {
+call_r_function <- function(fn, args, named_args, primitive = FALSE) {
   withRestarts(
 
     withCallingHandlers(
 
-      return(list(do.call(fn, c(args, named_args)), NULL)),
+      return(list(
+        # A primitive such as `return`, or a quoted argument to any primitive,
+        # is evaluated in the calling function.
+        if (primitive)
+          (function() do.call(fn, c(args, named_args)))()
+        else
+          do.call(fn, c(args, named_args)),
+        NULL
+      )),
 
       python.builtin.BaseException = function(e) {
         # check if rethrowing an exception that we've already seen

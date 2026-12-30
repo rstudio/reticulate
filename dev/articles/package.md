@@ -180,8 +180,10 @@ document what Python packages are required.
 The
 [`py_install()`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
 function provides a high-level interface for installing Python packages.
-The packages will by default be installed within the currently active
-Python installation.
+By default, it uses the selected Python interpreter’s virtualenv or
+Conda environment. See
+[`?py_install`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
+for details.
 
 ``` r
 

@@ -236,11 +236,9 @@ and packages built outside of conda (e.g.,
 
 ## Simple Installation
 
-The reticulate package includes a
+Use
 [`py_install()`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
-function that can be used to install one or more Python packages. The
-packages will be by default be installed within a virtualenv or Conda
-environment named “r-reticulate”. For example:
+to install one or more Python packages.
 
 ``` r
 
@@ -248,9 +246,12 @@ library(reticulate)
 py_install("pandas")
 ```
 
-This provides a straightforward high-level interface to package
-installation and helps encourage the use of a common default environment
-(“r-reticulate”) across the installation of distinct Python packages.
+By default,
+[`py_install()`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
+uses the selected Python interpreter’s virtualenv or Conda environment.
+If there isn’t one, it uses the environment named by
+`RETICULATE_PYTHON_ENV`, or `r-reticulate` if that variable is unset.
+You can specify a different environment with the `envname` argument.
 
 There are also functions available for directly managing both Conda and
 virtualenvs for situations where you want more control over how packages

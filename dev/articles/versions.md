@@ -8,23 +8,16 @@
 >
 > We now recommend using
 > [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
-> to declare Python dependencies and leting reticulate automatically
-> resolve dependencies.
+> to declare Python dependencies and letting reticulate resolve them.
 >
-> If you are attempting to use
-> [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
-> but reticulate is not resolving the correct environment, Consult the
-> [Order Of Discovery](#order-of-discovery) section below and ensure no
-> Python installations higher in the order of discovery are present.
->
-> For example, if the `r-reticulate` virtualenv is being discovered in
-> favor of
-> [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)’s
-> ephemeral env, you can remove it:
+> If reticulate selects an existing environment such as `r-reticulate`,
+> see the [Order of Discovery](#order-of-discovery). To use a managed
+> environment instead, run this in a fresh R session before using
+> Python.
 >
 > ``` r
 >
-> virtualenv_remove("r-reticulate")
+> Sys.setenv(RETICULATE_PYTHON = "managed")
 > ```
 >
 > For more details, see the
@@ -53,22 +46,21 @@ library(reticulate)
 py_eval("1+1")
 ```
 
-In this case, reticulate will search for a suitable Python installation.
-In the absence of other hints (detailed below), reticulate will fallback
-to an environment named “r-reticulate”, creating it if necessary.
+In the absence of other hints (detailed below), reticulate looks for a
+virtual environment named `r-reticulate`. If none exists, it creates an
+ephemeral environment that satisfies the requirements declared with
+[`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md).
 
-Consider another case:
+Suppose you start a fresh R session and import SciPy first.
 
 ``` r
 
 library(reticulate)
 scipy <- import("scipy")
-scipy$amin(c(1,3,5,7))
 ```
 
-In this case, reticulate will first look for an environment named
-“r-scipy”, and if that doesn’t exist, it will fallback to the
-environment named “r-reticulate”.
+Here, reticulate looks for an environment named `r-scipy` before trying
+`r-reticulate`.
 
 ## Providing Hints
 
@@ -83,11 +75,11 @@ should be used:
     into your project’s .Rprofile, where `PATH` is your preferred Python
     binary.
 
-2.  By calling one of the these functions:
+2.  By calling one of these functions:
 
 | Function | Description |
 |----|----|
-| [`use_python()`](https://rstudio.github.io/reticulate/dev/reference/use_python.md) | Specify the path a specific Python binary. |
+| [`use_python()`](https://rstudio.github.io/reticulate/dev/reference/use_python.md) | Specify the path to a specific Python binary. |
 | [`use_virtualenv()`](https://rstudio.github.io/reticulate/dev/reference/use_python.md) | Specify the name of (or path to) a Python virtualenv. |
 | [`use_condaenv()`](https://rstudio.github.io/reticulate/dev/reference/use_python.md) | Specify the name of a Conda environment. |
 
@@ -131,8 +123,8 @@ doesn’t exist).
 The order in which Python installation will be discovered and used is as
 follows:
 
-1.  If specified, the location referenced by the `RETICULATE_PYTHON`
-    environment variable. (Path to a Python binary)
+1.  `RETICULATE_PYTHON`, if set, specifies the path to a Python binary
+    or `"managed"` to use an ephemeral environment.
 
 2.  If specified, the location referenced by the `RETICULATE_PYTHON_ENV`
     environment variable. (Path to or name of a virtual environment or

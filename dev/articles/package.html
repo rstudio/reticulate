@@ -221,8 +221,9 @@ Python dependencies. However, for users who prefer to manually manage a
 Python installation, you can document what Python packages are
 required.</p>
 <p>The <code><a href="../reference/py_install.html">py_install()</a></code> function provides a high-level
-interface for installing Python packages. The packages will by default
-be installed within the currently active Python installation.</p>
+interface for installing Python packages. By default, it uses the
+selected Python interpreter’s virtualenv or Conda environment. See
+<code><a href="../reference/py_install.html">?py_install</a></code> for details.</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://rstudio.github.io/reticulate/">reticulate</a></span><span class="op">)</span></span>
 <span><span class="fu"><a href="../reference/py_install.html">py_install</a></span><span class="op">(</span><span class="st">"scipy"</span><span class="op">)</span></span></code></pre></div>

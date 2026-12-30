@@ -73,17 +73,17 @@
 
 
 <dt id="arg-envname">envname<a class="anchor" aria-label="anchor" href="#arg-envname"></a></dt>
-<dd><p>The name, or full path, of the environment in which Python
-packages are to be installed. When <code>NULL</code> (the default), the active
-environment as set by the <code>RETICULATE_PYTHON_ENV</code> variable will be used;
-if that is unset, then the <code>r-reticulate</code> environment will be used.</p></dd>
+<dd><p>The name or path of the target environment. When <code>NULL</code>
+(the default), <code>py_install()</code> uses the selected Python interpreter's
+virtualenv or Conda environment. If there isn't one, it uses the environment
+named by <code>RETICULATE_PYTHON_ENV</code>, or <code>r-reticulate</code> if that variable is unset.</p></dd>
 
 
 <dt id="arg-method">method<a class="anchor" aria-label="anchor" href="#arg-method"></a></dt>
-<dd><p>Installation method. By default, "auto" automatically finds a
-method that will work in the local environment. Change the default to force
-a specific installation method. Note that the "virtualenv" method is not
-available on Windows.</p></dd>
+<dd><p>Installation method. With <code>"auto"</code>, reticulate checks for
+an existing virtualenv or Conda environment before choosing a method to
+create a new one. If <code>envname</code> is <code>NULL</code> and the selected interpreter
+belongs to an environment, its type overrides <code>method</code>.</p></dd>
 
 
 <dt id="arg-conda">conda<a class="anchor" aria-label="anchor" href="#arg-conda"></a></dt>
@@ -93,8 +93,8 @@ See <strong>Finding Conda</strong> and <code><a href="conda-tools.html">conda_bi
 
 
 <dt id="arg-python-version">python_version<a class="anchor" aria-label="anchor" href="#arg-python-version"></a></dt>
-<dd><p>The requested Python version. Ignored when attempting
-to install with a Python virtual environment.</p></dd>
+<dd><p>The requested Python version. For virtualenvs, this
+applies only when creating a new environment.</p></dd>
 
 
 <dt id="arg-pip">pip<a class="anchor" aria-label="anchor" href="#arg-pip"></a></dt>
@@ -121,9 +121,9 @@ incompatible–distribution channel. (<code>ignore_installed</code> is an alias 
 </dl></div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>On Linux and OS X the "virtualenv" method will be used by default
-("conda" will be used if virtualenv isn't available). On Windows, the
-"conda" method is always used.</p>
+    <p>If reticulate has already initialized a managed environment, use
+<code><a href="py_require.html">py_require()</a></code> to add packages to the current session. With its default
+arguments, <code>py_install()</code> issues a warning and calls <code><a href="py_require.html">py_require()</a></code> for you.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

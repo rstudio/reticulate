@@ -2981,33 +2981,29 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
     return PythonCallResult::error(e.what());
   }
 
-  static SEXP call_r_function_s = []() {
-    // Use an expression that deparses nicely for traceback printing purposes
-    SEXP cl = Rf_lang3(Rf_install(":::"), Rf_install("reticulate"), Rf_install("call_r_function"));
-    R_PreserveObject(cl);
-    return cl;
-  }();
-
-  RObject call_r_func_call(
-    TYPEOF(rFunction) == CLOSXP
-      ? Rf_lang4(call_r_function_s, rFunction, rArgs, rKeywords)
-      : Rf_lang5(call_r_function_s, rFunction, rArgs, rKeywords, Rf_ScalarLogical(TRUE)));
+  // Keep the helper names visible in R tracebacks.
+  auto callback_head = [](const char* name) -> SEXP {
+    Shield<SEXP> call(Rf_lang3(
+      Rf_install(":::"), Rf_install("reticulate"), Rf_install(name)));
+    R_PreserveObject(call);
+    return call;
+  };
+  static SEXP closure = callback_head("call_r_function");
+  static SEXP primitive = callback_head("call_r_primitive");
+  SEXP handler = TYPEOF(rFunction) == CLOSXP ? closure : primitive;
+  RObject call_r_func_call(Rf_lang4(handler, rFunction, rArgs, rKeywords));
 
   PyObject* exception = NULL;
   SEXP err_cnd = NULL;
 
   try {
-    // use current_env() here so that in case of error, rlang::trace_back()
-    // prints this frame as a node of the parent rather than a top-level call.
-    // Rf_eval() is safe to use here because call_r_function() setups up calling handlers
-    // so there should be no risk of a longjump from here
-    // Technically we don't need to protct env, since
-    // it would already be protected by it's inclusion in the R callstack frames,
-    // but rchk flags it anyway, and so ...
+    // Use current_env() so rlang::trace_back() shows this call under its parent.
+    // The call stack keeps the environment alive. Protect it explicitly for rchk.
     RObject env(current_env());
     Rcpp::List result;
     {
       AllowPyThreadsScope _allow_threads;
+      // Both R helpers catch errors and interrupts before they can unwind past Rf_eval().
       result = Rf_eval(call_r_func_call, env);
     }
 

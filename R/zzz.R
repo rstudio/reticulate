@@ -16,11 +16,19 @@
 
 .onLoad <- function(libname, pkgname) {
 
+  # Create each handler on first use so they share the compiled body.
+  # Saving them in the lazy-load database would also drop their binding locks.
+  ns <- asNamespace(pkgname)
+  delayedAssign("call_r_function", make_r_callback(FALSE),
+                eval.env = ns, assign.env = ns)
+  delayedAssign("call_r_primitive", make_r_callback(TRUE),
+                eval.env = ns, assign.env = ns)
+
   # Computing the hint can run R code, so cache it before Python starts (#1935).
   .globals$py_last_error_hint <- .py_last_error_hint()
 
   main <- NULL
-  makeActiveBinding("py", env = asNamespace(pkgname), function() {
+  makeActiveBinding("py", env = ns, function() {
 
     # return main module if already initialized
     if (!is.null(main))

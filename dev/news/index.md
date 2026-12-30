@@ -405,7 +405,8 @@
 - reticulate now warns when the selected Python virtual environment does
   not satisfy `py_require(python_version = )`
   ([@greglum](https://github.com/greglum),
-  [\#1867](https://github.com/rstudio/reticulate/issues/1867)).
+  [\#1867](https://github.com/rstudio/reticulate/issues/1867)). This
+  also applies to new version requirements declared after Python starts.
 
 - [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
   now matches package names per PEP 503 when checking already-declared

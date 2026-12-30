@@ -79,6 +79,10 @@
   `PATH` fails, reticulate adds the environment's Python directories to
   `PATH` instead (@greglum, #1996).
 
+- `py_discover_config()` now resolves duplicate environment hints and repeated
+  module-derived `r-<module>` environment names once per call, avoiding
+  redundant Conda environment lookups during Python discovery (@greglum, #2015).
+
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
   avoids copying references for Python-backed pandas strings and aligned,

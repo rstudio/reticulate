@@ -42,6 +42,10 @@
   two columns of a pandas data frame. Previously, only a single string worked
   (@greglum, #1988).
 
+- `head()` and `tail()` now select the correct rows of Python Polars data
+  frames. Previously, `head()` skipped the first row and `tail()` could
+  raise an out-of-bounds error (#1703).
+
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 

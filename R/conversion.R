@@ -772,3 +772,23 @@ as.data.frame.polars.dataframe.frame.DataFrame <-
 function(x, row.names = NULL, optional = FALSE, ...) {
   py_set_convert(x$to_pandas, TRUE)()
 }
+
+# R's default methods pass one-based row indices to Python.
+# Use the native Polars methods with a bounded integer count.
+polars_row_count <- function(x, n) {
+  if (is.logical(n))
+    n <- as.integer(n)
+  stopifnot(is_scalar_integerish(n), !is.na(n))
+  size <- py_len(x)
+  py_int(if (n < 0) max(0, size + n) else min(size, n))
+}
+
+#' @export
+head.polars.dataframe.frame.DataFrame <- function(x, n = 6L, ...) {
+  x$head(polars_row_count(x, n))
+}
+
+#' @export
+tail.polars.dataframe.frame.DataFrame <- function(x, n = 6L, ...) {
+  x$tail(polars_row_count(x, n))
+}

@@ -187,6 +187,10 @@
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
 
+- `repl_python()` now saves and restores R history using a temporary file.
+  It can start in a read-only directory and leaves the project's
+  `.Rhistory` untouched (#466).
+
 - In `repl_python()`, system command output can now be assigned to names
   longer than one character, attributes, and tuple targets, as in
   `files = !ls` and `first, *rest = !ls`. A bare `!!ls` captures output again.

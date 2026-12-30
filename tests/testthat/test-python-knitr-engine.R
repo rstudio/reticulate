@@ -86,8 +86,9 @@ test_that("Python plots use the file extension of the knitr device", {
   skip_if_not_installed("knitr", "1.29") # for ragg_png
   withr::local_dir(withr::local_tempdir())
 
-  # knitr reads the size of PNG files, so copy a real one.
-  file.copy(system.file("img", "Rlogo.png", package = "png"), "logo.png")
+  # knitr reads the size of PNG files, so create a real one.
+  skip_if_not(capabilities("png"))
+  withr::with_png("logo.png", graphics::plot.new())
   chunk <- function(options) c(
     sprintf("```{python, %s}", options),
     "import shutil",

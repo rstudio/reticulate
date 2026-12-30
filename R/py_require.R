@@ -225,12 +225,10 @@ py_require <- function(packages = NULL,
   if (request$exclude_newer_supplied && request$env_is_package)
     stop("`exclude_newer` cannot be set inside a package")
 
+  current <- py_reqs_get()
+  managed <- is_ephemeral_venv_initialized()
   transition <- tryCatch(
-    py_reqs_transition(
-      current = py_reqs_get(),
-      request = request,
-      initialized = is_ephemeral_venv_initialized()
-    ),
+    py_reqs_transition(current, request, initialized = managed),
     error = identity
   )
   if (inherits(transition, "error")) {
@@ -239,6 +237,18 @@ py_require <- function(packages = NULL,
       return(invisible())
     }
     stop(conditionMessage(transition))
+  }
+
+  if (length(python_version) && !managed &&
+      should_check_virtualenv_requirements(.globals$py_config)) {
+    added <- setdiff(transition$manifest$python_version, current$python_version)
+    if (length(added)) {
+      check_virtualenv_python_version(.globals$py_config, added)
+      # A condition handler may have loaded another package with requirements.
+      latest <- py_reqs_get()
+      if (!identical(latest, current))
+        transition <- py_reqs_transition(latest, request, initialized = FALSE)
+    }
   }
 
   if (!is.null(transition$config))

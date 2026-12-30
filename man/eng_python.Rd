@@ -62,6 +62,8 @@ to display.
 \item \code{results} (\code{'markup'}, character): Controls how to display the text results. Note that this option only
 applies to normal text output (not warnings, messages, or errors). The behavior
 should be identical to knitr's R engine.
+\item \emph{\code{fig.show = 'hold'}} groups saved figures after the chunk's code and
+text output. Inline HTML charts stay in place.
 \item \code{collapse} (\code{FALSE}, logical): Whether to, if possible, collapse all the source and output blocks
 from one code chunk into a single block (by default, they are written to separate blocks).
 This option only applies to Markdown documents.

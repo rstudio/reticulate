@@ -27,6 +27,10 @@
   These methods also find `py_to_r()` methods defined in the caller's
   environment.
 
+- `head()` and `tail()` now select the correct rows of Python Polars data
+  frames. Previously, `head()` skipped the first row and `tail()` could
+  raise an out-of-bounds error (#1703).
+
 - The default `[` and `[[` methods for Python objects no longer truncate
   fractional numeric keys. For example, `series$loc[0.5]` now looks up `0.5`
   instead of `0`. Whole numbers are still passed as Python integers, and `[[`
@@ -41,10 +45,6 @@
   vectors of any length as item keys. For example, `df[c("a", "b")]` selects
   two columns of a pandas data frame. Previously, only a single string worked
   (@greglum, #1988).
-
-- `head()` and `tail()` now select the correct rows of Python Polars data
-  frames. Previously, `head()` skipped the first row and `tail()` could
-  raise an out-of-bounds error (#1703).
 
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.

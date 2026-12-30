@@ -366,3 +366,16 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
     expect_false("WARNING: activation failed" %in% parts)
   }
 })
+
+test_that("use_condaenv() accepts a path to an environment named python*", {
+  env <- file.path(withr::local_tempdir(), "python311")
+  dir.create(file.path(env, "conda-meta"), recursive = TRUE)
+  dir.create(file.path(env, "bin"))
+  python <- file.path(env, if (is_windows()) "python.exe" else "bin/python")
+  file.create(python)
+  used <- NULL
+  testthat::local_mocked_bindings(use_python = function(python, ...) used <<- python)
+
+  expect_no_warning(use_condaenv(env, required = TRUE))
+  expect_identical(used, normalizePath(python, winslash = "/"))
+})

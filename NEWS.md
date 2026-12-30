@@ -79,6 +79,10 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- `use_condaenv()` now accepts a path to a conda environment whose name starts
+  with "python", such as `~/envs/python311`. Previously, it treated the path as
+  a Python binary (@greglum).
+
 - On macOS and Linux, `conda_run2()` now stops with the activation failure
   status when conda environment activation fails, instead of running the
   command in the wrong environment. It also quotes the `activate` script path

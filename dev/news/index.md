@@ -494,6 +494,14 @@
   ([@greglum](https://github.com/greglum),
   [\#1997](https://github.com/rstudio/reticulate/issues/1997)).
 
+- [`py_list_packages()`](https://rstudio.github.io/reticulate/dev/reference/py_list_packages.md)
+  now separates package names from direct URLs in `pip freeze` output,
+  including URLs with a revision after `@`. This avoids unnecessary
+  installation attempts by
+  [`configure_environment()`](https://rstudio.github.io/reticulate/dev/reference/configure_environment.md)
+  for local wheels requested by name
+  ([\#1795](https://github.com/rstudio/reticulate/issues/1795)).
+
 ## reticulate 1.48.0
 
 CRAN release: 2026-12-14

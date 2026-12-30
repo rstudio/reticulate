@@ -126,16 +126,16 @@ test_that("StringDType missing values convert to NA", {
   np <- import("numpy", convert = FALSE)
   skip_if(!py_has_attr(np, "dtypes") || !py_has_attr(np$dtypes, "StringDType"))
 
-  arrays <- py_run_string("
-import numpy as np
-def make(na):
-    return np.array([['a', 'NA'], [na, 'b']], dtype=np.dtypes.StringDType(na_object=na))
-missing = [make(na) for na in [np.nan, None, object()]]
-# NumPy treats a missing value as ordinary text when it is a string.
-text = [make(na) for na in ['NA', np.str_('NA')]]
-")
-  for (x in arrays$missing)
-    expect_identical(x, matrix(c("a", NA, "NA", "b"), 2L))
-  for (x in arrays$text)
-    expect_identical(x, matrix(c("a", "NA", "NA", "b"), 2L))
+  check <- function(na, expected) {
+    dtype <- np$dtypes$StringDType(na_object = na)
+    x <- np$array(list(list("a", "NA"), list(na, "b")), dtype = dtype)
+    expect_identical(py_to_r(x), matrix(c("a", expected, "NA", "b"), 2L))
+  }
+  check(np$nan, NA_character_)
+  check(NULL, NA_character_)
+  check(import_builtins(convert = FALSE)$object(), NA_character_)
+
+  # NumPy treats a string sentinel as ordinary text.
+  check("NA", "NA")
+  check(np$str_("NA"), "NA")
 })

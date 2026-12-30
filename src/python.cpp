@@ -6,7 +6,6 @@
 
 #include <Rcpp.h>
 #include <Rcpp/unwindProtect.h>
-#include <R_ext/Utils.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -1653,6 +1652,26 @@ struct ConversionPath {
   mutable bool stack_checked; // Siblings share the same stack depth.
 };
 
+// A long cycle can exhaust the stack before the first repeated object.
+// Query the remaining space without signalling a stack error. An R jump
+// here would skip C++ destructors and Python callback cleanup.
+static void check_conversion_stack() {
+  Shield<SEXP> call(Rf_lang1(Rf_install("Cstack_info")));
+  int error;
+  SEXP info = R_tryEvalSilent(call, R_BaseEnv, &error);
+  if (error)
+    stop("Unable to check R's C stack during Python conversion. "
+         "Use convert = FALSE to keep it as a Python object.");
+
+  // Leave 64 KiB for the next 32 levels. The size is NA when R's
+  // stack check is disabled.
+  int size = INTEGER_ELT(info, 0);
+  int used = INTEGER_ELT(info, 1);
+  if (size > 0 && used > size - 64 * 1024)
+    stop("Python object is nested too deeply to convert to R. "
+         "Use convert = FALSE to keep it as a Python object.");
+}
+
 SEXP py_to_r_cpp(PyObject* x, bool simple,
                  const ConversionPath* parent = NULL);
 
@@ -2032,16 +2051,8 @@ SEXP py_to_r_cpp(PyObject* x, bool simple, const ConversionPath* parent) {
            "Use convert = FALSE to keep it as a Python object.");
     ++depth;
   }
-  // A long cycle can exhaust the stack before the first repeated object.
-  // Check every 32 levels with 64 KiB of headroom. Catch the condition
-  // locally so C++ destructors run even when converting callback arguments.
   if (parent && depth % 32 == 0 && !parent->stack_checked) {
-    SEXP error = R_tryCatchError(
-      [](void*) { R_CheckStack2(64 * 1024); return R_NilValue; }, NULL,
-      [](SEXP condition, void*) { return condition; }, NULL);
-    if (error != R_NilValue)
-      stop("Python object is nested too deeply to convert to R. "
-           "Use convert = FALSE to keep it as a Python object.");
+    check_conversion_stack();
     parent->stack_checked = true;
   }
   const ConversionPath container{x, parent, false};

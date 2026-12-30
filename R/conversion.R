@@ -741,6 +741,10 @@ r_convert_dataframe_column <- function(column, columns, i) {
       values
     else
       pd$DatetimeIndex(values, tz = "UTC")$tz_convert(python_timezone(tz))
+  } else if (inherits(column, "sfc")) {
+    value <- r_to_py(column)
+    # An array keeps values positional. A GeoSeries would align by label.
+    if (inherits(value, "geopandas.geoseries.GeoSeries")) value$array else value
   } else {
     value <- r_to_py(column)
     # pandas can't infer the row count from scalars alone.

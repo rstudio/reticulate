@@ -58,6 +58,7 @@ Suggests:
     rmarkdown,
     pillar,
     pkgload,
+    sf,
     testthat
 LinkingTo: Rcpp
 Roxygen: list(markdown = TRUE)

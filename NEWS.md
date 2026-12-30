@@ -98,6 +98,10 @@
   `PATH` fails, reticulate adds the environment's Python directories to
   `PATH` instead (@greglum, #1996).
 
+- `conda_list()` now finds individual environments with Mamba 2. Previously,
+  `conda_create()` could report that a newly created environment was missing
+  (#1815).
+
 - `py_discover_config()` now resolves duplicate environment hints and repeated
   module-derived `r-<module>` environment names once per call, avoiding
   redundant Conda environment lookups during Python discovery (@greglum, #2015).

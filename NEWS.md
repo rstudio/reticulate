@@ -136,6 +136,9 @@
   `%cd` now accepts quoted paths and history searches such as `%cd -regex`
   (@greglum, #1993).
 
+- In terminals with GNU readline, `repl_python()` now reads multiline
+  bracketed pastes as a Python block (@randy3k, #285).
+
 - Python's `sys.stdout` and `sys.stderr` now behave like text streams in Rgui on
   Windows. Previously, attributes such as `encoding` were `0`, and importing
   libraries such as `sentence_transformers` failed (@greglum, #1790).

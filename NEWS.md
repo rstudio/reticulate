@@ -45,6 +45,11 @@
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 
+- `virtualenv_install()`, `conda_install(pip = TRUE)`, and `py_install()` with
+  pip no longer remove quotes inside a requirement. Environment markers such as
+  `numpy; python_version < "3.13"` and paths with an apostrophe now work
+  (@greglum, #2005).
+
 - `r_to_py()` can reuse Python strings for repeated values in character
   vectors, arrays and data frame columns, reducing conversion time and
   memory use.
@@ -80,6 +85,10 @@
   column-major NumPy object arrays containing only strings and missing
   values. Both paths support the default `str` dtype in pandas 3.
 
+- String columns with a Python float `NaN` other than the `np.nan` object
+  itself, such as columns loaded with `pd.read_pickle()`, now convert to
+  character vectors instead of lists (@greglum, #2002).
+
 - `py_to_r()` now converts nullable pandas integer, floating-point, and
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.
@@ -111,6 +120,10 @@
   `%cd` now accepts quoted paths and history searches such as `%cd -regex`
   (@greglum, #1993).
 
+- Python's `sys.stdout` and `sys.stderr` now behave like text streams in Rgui on
+  Windows. Previously, attributes such as `encoding` were `0`, and importing
+  libraries such as `sentence_transformers` failed (@greglum, #1790).
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 
@@ -124,6 +137,10 @@
   Inline Altair and Plotly charts follow `fig.show` independently of `results`.
   The `to_html()` fallback now checks that the method can be called without
   arguments.
+
+- Plots in Python chunks now work with knitr devices whose name isn't a file
+  extension, such as `dev = "ragg_png"`, `"cairo_pdf"`, or `"svglite"`
+  (@greglum, #2004).
 
 - `py_to_r()` now uses a compact R sequence for pandas Series names and
   DataFrame column names when the index is a contiguous `RangeIndex` and
@@ -168,6 +185,10 @@
 - `py_to_r()` now converts SciPy sparse matrices with Boolean or integer values
   to numeric sparse matrices from the Matrix package. Previously, Boolean and
   most integer types raised an error (@greglum, #1987).
+
+- `py_to_r()` now combines repeated entries in floating-point SciPy CSC and
+  CSR matrices. It skips copying the SciPy matrix when the indices are
+  already sorted and unique.
 
 - `PyClass()` now accepts methods named `convert`. It also no longer loses
   methods named `bases`, `builtins`, a number such as `1`, or the same as a

@@ -550,11 +550,16 @@ eng_python_knit_include_graphics <-
   owd <- setwd(dir)
   on.exit(setwd(owd), add = TRUE)
 
+  # knitr maps R graphics devices such as 'ragg_png' to file extensions. Other
+  # values, such as 'webp', can still be formats that the Python writer knows.
+  exts <- yoink("knitr", "auto_exts")[options$dev]
+  exts <- ifelse(is.na(exts), options$dev, exts)
+
   # construct plot path
   plot_counter <- yoink("knitr", "plot_counter")
   number <- plot_counter()
   paths <- knitr::fig_path(
-    suffix  = suffix %||% options$dev,
+    suffix  = suffix %||% exts,
     options = options,
     number  = number
   )

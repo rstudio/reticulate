@@ -39,9 +39,14 @@ pip_install <- function(python,
 
 
   if (!is.null(packages)) {
-  # quote in case of version constraints like 'Pillow<8.3'
-  # but don't double quote if already quoted
-    packages <- maybe_shQuote(gsub("[\"']", "", packages))
+    # Retain shQuote() escapes only for a complete double-quoted argument.
+    # On Unix an unescaped $ or backtick would still expand inside quotes.
+    word <- if (is_windows()) '^"([^"\\\\]|\\\\.)*"$' else '^"([^"\\\\$`]|\\\\.)*"$'
+    wrapped <- trimws(packages)
+    keep <- grepl(word, wrapped) & grepl("\\", wrapped, fixed = TRUE)
+    plain <- sub("^\\s*(['\"])(.*)\\1\\s*$", "\\2", packages[!keep])
+    wrapped[!keep] <- maybe_shQuote(plain)
+    packages <- wrapped
     args <- c(args, packages)
   }
 
@@ -59,8 +64,12 @@ pip_install <- function(python,
   result <- if (is.null(conda) || identical(conda, FALSE)) {
     local_prefix_python_lib_to_ld_library_path(python)
     system2t(python, args)
-  } else
+  } else {
+    # Windows Conda runs a batch file. Quote the Python arguments for cmd.exe.
+    if (is_windows())
+      args <- shQuote(args, type = "cmd2")
     conda_run2(python, args, conda = conda, envname = envname)
+  }
 
 
   if (result != 0L) {

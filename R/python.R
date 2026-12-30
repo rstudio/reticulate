@@ -993,7 +993,7 @@ py_list_attributes <- function(x) {
 #' the default `format()` and `as.character()` methods invoke `py_str()`.
 #'
 #' For historical reasons, `py_str()` is also an \R S3 method that allows R
-#' authors to customize the the string representation of a Python object from R.
+#' authors to customize the string representation of a Python object from R.
 #' New code is recommended to provide a `format()` and/or `print()` S3 R method
 #' for python objects instead.
 #'

@@ -69,6 +69,15 @@ test_that("$, [ operators behave as expected", {
 
 })
 
+test_that("defaultdict converts its entries without changing the Python object", {
+  skip_if_no_python()
+  x <- py_eval("__import__('collections').defaultdict(int, answer=42)", convert = FALSE)
+
+  expect_identical(py_to_r(x), list(answer = 42L))
+  expect_identical(py_eval("lambda d: d")(x), list(answer = 42L))
+  expect_identical(py_eval("lambda d: d['missing']")(x), 0L)
+})
+
 test_that("ordered dictionaries with non-string keys can be converted", {
   skip_if_no_python()
 

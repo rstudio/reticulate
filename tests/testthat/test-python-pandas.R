@@ -492,6 +492,7 @@ test_that("pandas datetime columns retain timestamps and missing values", {
       expect_no_warning(converted <- py_to_r(frame))
       actual <- converted$x
       expect_s3_class(actual, "POSIXct")
+      expect_identical(attr(actual, "tzone"), tz)
       offset <- if (is.null(tz)) 0 else 5 * 3600
       expect_equal(as.numeric(actual), expected + offset)
     }
@@ -501,6 +502,17 @@ test_that("pandas datetime columns retain timestamps and missing values", {
   actual <- py_to_r(empty)$x
   expect_s3_class(actual, "POSIXct")
   expect_length(actual, 0L)
+})
+
+test_that("pandas timestamps retain UTC without treating offset labels as zones", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  dt <- import("datetime", convert = FALSE)
+  fixed <- dt$timezone(dt$timedelta(hours = -5L), "America/Chicago")
+  utc <- pd$to_datetime(list(0L, NULL), unit = "s", utc = TRUE)
+  df <- py_to_r(pd$DataFrame(list(utc = utc, fixed = utc$tz_convert(fixed))))
+  expect_identical(df$utc, .POSIXct(c(0, NA), tz = "UTC"))
+  expect_identical(df$fixed, .POSIXct(c(0, NA)))
 })
 
 test_that("pandas timedelta columns convert to difftime", {
@@ -596,6 +608,7 @@ test_that("Arrow timestamp columns and Series preserve values and nulls", {
       column <- pd$Series(values, dtype = pd$ArrowDtype(pa$timestamp("us", tz = tz)))
       actual <- py_to_r(column$to_frame("x"))$x
       expect_s3_class(actual, "POSIXct")
+      expect_identical(attr(actual, "tzone"), tz)
       offset <- if (is.null(tz)) 0 else c(4, 5, NA) * 3600
       expected <- if (length(values) == 1L) NA_real_ else
         c(1593561600, 16725225600, NA_real_) + offset
@@ -636,15 +649,16 @@ test_that("pandas datetime columns and Series preserve nanosecond fractions", {
   skip_if_no_pandas()
   pd <- import("pandas", convert = FALSE)
   values <- pd$Series(pd$to_datetime(c(-1L, 0L, 1L), unit = "ns"))
-  zoned <- values$dt$tz_localize("UTC")$dt$tz_convert("America/New_York")
   expected <- c(-1e-9, 0, 1e-9)
-  for (x in list(values, zoned)) {
+  for (tz in list(NULL, "America/New_York")) {
+    x <- values$dt$tz_localize("UTC")$dt$tz_convert(tz)
     series <- py_to_r(x)
     column <- py_to_r(x$to_frame("x"))$x
     expect_identical(as.numeric(series), expected)
+    expect_identical(attr(series, "tzone"), tz)
     expect_identical(dim(series), 3L)
     expect_identical(names(series), c("0", "1", "2"))
-    expect_identical(column, .POSIXct(expected))
+    expect_identical(column, .POSIXct(expected, tz = tz))
   }
 })
 
@@ -654,10 +668,11 @@ test_that("zoned pandas datetimes retain dates outside the nanosecond range", {
   pd <- import("pandas", convert = FALSE)
   np <- import("numpy", convert = FALSE)
   dates <- np$array(c("2500-01-01", "NaT"), dtype = "datetime64[us]")
-  x <- pd$Series(dates)$dt$tz_localize("America/New_York")
+  tz <- "America/New_York"
+  x <- pd$Series(dates)$dt$tz_localize(tz)
   expected <- c(16725243600, NA_real_) # Midnight in New York is 05:00 UTC.
   expect_identical(as.numeric(py_to_r(x)), expected)
-  expect_identical(py_to_r(x$to_frame("x"))$x, .POSIXct(expected))
+  expect_identical(py_to_r(x$to_frame("x"))$x, .POSIXct(expected, tz = tz))
 })
 
 test_that("sparse temporal columns remain Python SparseArrays", {

@@ -40,6 +40,10 @@
   These methods also find `py_to_r()` methods defined in the caller's
   environment.
 
+- `head()` and `tail()` now select the correct rows of Python Polars data
+  frames. Previously, `head()` skipped the first row and `tail()` could
+  raise an out-of-bounds error (#1703).
+
 - The default `[` and `[[` methods for Python objects no longer truncate
   fractional numeric keys. For example, `series$loc[0.5]` now looks up `0.5`
   instead of `0`. Whole numbers are still passed as Python integers, and `[[`
@@ -214,6 +218,9 @@
   `files = !ls` and `first, *rest = !ls`. A bare `!!ls` captures output again.
   `%cd` now accepts quoted paths and history searches such as `%cd -regex`
   (@greglum, #1993).
+
+- In terminals with GNU readline, `repl_python()` now reads multiline
+  bracketed pastes as a Python block (@randy3k, #285).
 
 - Python's `sys.stdout` and `sys.stderr` now behave like text streams in Rgui on
   Windows. Previously, attributes such as `encoding` were `0`, and importing

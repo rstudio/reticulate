@@ -9,6 +9,11 @@
 #' the Python REPL with `repl_python()`, run Python code, and later run `exit`
 #' to return to the \R console.
 #'
+#' With GNU readline's bracketed paste, pressing Enter submits the pasted
+#' text as a single Python block. Send magic and shell commands separately.
+#' A large paste can split if a newline falls exactly at the end of a
+#' 64 KiB console buffer. Before \R 4.5, oversized input can be discarded.
+#'
 #' @param module An (optional) Python module to be imported before
 #'   the REPL is launched.
 #'
@@ -172,12 +177,6 @@ repl_python <- function(
     failed
   }
 
-  handle_interrupt <- function(condition) {
-    # swallow interrupts -- don't allow interrupted Python code to
-    # exit the REPL; we should only exit when an interrupt is sent
-    # when no Python code is executing
-  }
-
   repl <- function() {
 
     # flush stdout, stderr on each REPL iteration
@@ -186,7 +185,7 @@ repl_python <- function(
     # read input (either from user or from code)
     prompt <- if (buffer$empty()) ">>> " else "... "
     if (is.null(input)) {
-      contents <- readline(prompt = prompt)
+      contents <- readline(prompt = prompt, multiline = TRUE)
     } else if (length(input)) {
       contents <- input[[1L]]
       input <<- tail(input, n = -1L)
@@ -242,14 +241,15 @@ repl_python <- function(
 
     }
 
-    # special handling for top-level commands (when buffer is empty)
-    if (buffer$empty()) {
+    # A request to exit also discards any following pasted lines.
+    if (buffer$empty() && grepl("^(quit|exit)(\\(\\))?[ \t]*($|\n)", trimmed)) {
+      quit_requested <<- TRUE
+      return()
+    }
 
-      # handle user requests to quit
-      if (trimmed %in% c("quit", "exit", "quit()", "exit()")) {
-        quit_requested <<- TRUE
-        return()
-      }
+    # Only interpret single-line commands as help, magics or shell commands.
+    top_level_line <- buffer$empty() && !grepl("\n", trimmed, fixed = TRUE)
+    if (top_level_line) {
 
       # special handling for help requests prefixed with '?'
       if (regexpr("?", trimmed, fixed = TRUE) == 1) {
@@ -314,19 +314,39 @@ repl_python <- function(
 
     # trim whitespace if the buffer is empty (this effectively allows leading
     # whitespace in top-level Python commands)
-    if (buffer$empty()) contents <- trimmed
+    if (top_level_line)
+      contents <- trimmed
 
     # update buffer
     previous <- buffer$data()
     buffer$push(contents)
 
-    # generate code to be sent to command interpreter
+    # Parse a multiline console submission as a unit. Only Python knows
+    # whether a blank line or comment inside a compound statement ends it.
+    multiline <- any(grepl("\n", buffer$data(), fixed = TRUE))
     code <- paste(buffer$data(), collapse = "\n")
-    ready <- tryCatch(compiler(code), condition = identity)
+    symbol <- if (multiline) "exec" else "single"
+    ready <- tryCatch(compiler(code, symbol = symbol), error = identity)
 
     # a NULL return implies that we can accept more input
     if (is.null(ready))
       return()
+
+    # When typing a continuation of a paste, ask the interactive compiler
+    # whether its last statement is complete. The 'exec' compiler would end
+    # a compound statement after just one indented line.
+    if (multiline && nzchar(contents) && !grepl("\n", contents, fixed = TRUE) &&
+        !inherits(ready, "error")) {
+      statements <- import("ast")$parse(code)$body
+      last <- statements[[length(statements)]]
+      # A statement following a semicolon cannot start a compound block.
+      if (last$col_offset == 0L) {
+        lines <- strsplit(code, "\n", fixed = TRUE)[[1L]]
+        source <- paste(lines[last$lineno:length(lines)], collapse = "\n")
+        if (is.null(compiler(source)))
+          return()
+      }
+    }
 
     # on error, attempt to submit the previous buffer and then handle
     # the newest line of code independently. this allows us to handle
@@ -343,16 +363,12 @@ repl_python <- function(
     #   print 3
     #
     # which would otherwise fail
-    if (length(previous) && inherits(ready, "error")) {
+    if (!multiline && length(previous) && inherits(ready, "error")) {
 
       # submit previous code
       pasted <- paste(previous, collapse = "\n")
 
-      tryCatch(
-        py_compile_eval(pasted, capture = FALSE),
-        error = handle_error,
-        interrupt = handle_interrupt
-      )
+      tryCatch(py_compile_eval(pasted, capture = FALSE), error = handle_error)
 
       # now, handle the newest line of code submitted
       buffer$set(contents)
@@ -368,11 +384,8 @@ repl_python <- function(
     # so we can just run the code submitted thus far
     buffer$clear()
 
-    tryCatch(
-      py_compile_eval(code, capture = FALSE),
-      error = handle_error,
-      interrupt = handle_interrupt
-    )
+    mode <- if (multiline) "interactive" else "single"
+    tryCatch(py_compile_eval(code, mode, capture = FALSE), error = handle_error)
 
   }
 
@@ -414,7 +427,9 @@ repl_python <- function(
     if (quit_requested)
       break
 
-    tryCatch(repl(), interrupt = identity)
+    # An interrupt cancels the whole submission, including any pasted lines
+    # that have not run yet, and leaves the REPL ready for the next command.
+    tryCatch(repl(), interrupt = function(e) buffer$clear())
 
   }
 

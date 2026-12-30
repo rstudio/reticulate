@@ -381,6 +381,6 @@ py_allow_threads_impl <- function(allow = TRUE) {
     .Call(`_reticulate_py_allow_threads_impl`, allow)
 }
 
-readline <- function(prompt) {
-    .Call(`_reticulate_readline`, prompt)
+readline <- function(prompt, multiline = FALSE) {
+    .Call(`_reticulate_readline`, prompt, multiline)
 }

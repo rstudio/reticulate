@@ -79,6 +79,11 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- On Windows, `py_versions_windows()` now lists CPython releases registered
+  by uv for the current user. With `RETICULATE_USE_MANAGED_VENV=no`,
+  reticulate considers them after Python on `PATH` and PythonCore registry
+  entries (#1942).
+
 - On macOS and Linux, `conda_run2()` now stops with the activation failure
   status when conda environment activation fails, instead of running the
   command in the wrong environment. It also quotes the `activate` script path
@@ -245,6 +250,10 @@
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.
 
+- `py_versions_windows()` now skips Python 2 entries in the PythonCore
+  registry key that lack an architecture tag. A stale installation could
+  previously prevent discovery of other Python versions (#405).
+
 - Python background threads can now pass a keyword argument named `f`
   to an R callback. Previously, Python raised a `TypeError`.
 
@@ -253,12 +262,19 @@
   With `convert = TRUE`, Python can now catch errors caused by embedded NULs
   in string arguments.
 
+- `virtualenv_starter()` and `virtualenv_create()` now exclude Python 2
+  interpreters (#1232).
+
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 
 - Python's `os.environ` now sees the original `PYTHONPATH` after startup.
   This keeps Spyder from removing standard library directories from
   `sys.path` when imported from R (#1690).
+  
+- If another Python interpreter has already been initialized, the
+  `use_python()` error now includes both interpreter paths and explains how
+  to switch interpreters (#1627).
 
 - reticulate now warns when the selected Python virtual environment does not
   satisfy `py_require(python_version = )` (@greglum, #1867).

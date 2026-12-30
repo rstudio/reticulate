@@ -105,9 +105,11 @@ import <- function(module, as = NULL, convert = TRUE, delay_load = FALSE) {
 
 
   # delay load case (wait until first access)
-  register_delay_load_import(module, delay_load) ->
-    module_hooks
+  module_hooks <- register_delay_load_import(module, delay_load)
+  new_module_proxy(module, convert, module_hooks)
+}
 
+new_module_proxy <- function(module, convert, module_hooks = NULL) {
   module_proxy <- new.env(parent = emptyenv())
   module_proxy$module <- module
   module_proxy$convert <- convert

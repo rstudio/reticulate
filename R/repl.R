@@ -114,23 +114,23 @@ repl_python <- function(
   sys <- import("sys", convert = TRUE)
   codeop <- import("codeop", convert = TRUE)
 
-  # check to see if the current environment supports history
-  # (check for case where working directory not writable)
+  # Check for history support by saving the R history we will restore.
+  r_history <- tempfile()
   use_history <-
     !"--vanilla" %in% commandArgs() &&
     !"--no-save" %in% commandArgs() &&
     !is.null(getwd()) &&
     tryCatch(
-      { utils::savehistory(tempfile()); TRUE },
+      { utils::savehistory(r_history); TRUE },
       error = function(e) FALSE
     )
 
   if (use_history) {
 
-    # if we have history, save and then restore the current
-    # R history
-    utils::savehistory()
-    on.exit(utils::loadhistory(), add = TRUE)
+    on.exit({
+      utils::loadhistory(r_history)
+      unlink(r_history)
+    }, add = TRUE)
 
     # file to be used for command history during session
     histfile <- getOption("reticulate.repl.histfile")

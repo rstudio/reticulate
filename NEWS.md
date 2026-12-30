@@ -6,6 +6,10 @@
   chunk. Only use trusted caches because restoring objects can execute
   code. See `?cache_eng_python` (@tmastny, #167, @leogama, #1210).
 
+- `py$x <- value` now assigns to Python even when it is the first use of
+  Python in an R session. Previously, it could create an R list named `py`
+  and leave `x` undefined in Python (#1334).
+
 - Nested calls to `py_capture_output()` now work with Python loggers that
   read directly from `sys.stderr`, including dill's logger.
 
@@ -13,11 +17,20 @@
   with `tuple()` and `py_dict()` now take less time and allocate fewer R
   objects.
 
+- `iterate()` is now much faster with its default function (@greglum).
+
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character (@greglum, #1994).
 
 - Restoring an error with `py_last_error(last_err)` no longer breaks the
   report of the next Python error (@greglum, #1986).
+
+- On macOS and Linux, `install_python()` now respects `PYTHON_CONFIGURE_OPTS`
+  and `PYTHON_CFLAGS`. If either is set, it warns and ignores `optimized`
+  (#1799).
+
+- If a virtual environment lacks pip, `virtualenv_install()` and `py_install()`
+  now show how to run `ensurepip` with that environment's Python (#963).
 
 - Attribute access is much faster now. Reading scalar Python attributes
   with `$` or `[[` took about 70% less time in local benchmarks. The default
@@ -69,15 +82,38 @@
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
 
+- Python can now call R primitive functions such as `sum`, `sqrt`, and `log`,
+  for example with `r.sum(1, 2)` or as a callback. Previously, these calls
+  failed with "'PyCapsule' object is not callable". Converting the function
+  back to R still returns the original primitive (@greglum, #2003).
+
 - Automatic conversion of a Python function's return value now finds
   `py_to_r()` methods defined in the caller's environment.
+
+- `conda_binary()` now looks for Mambaforge installations. On Windows, it
+  also searches for Conda installations under `LOCALAPPDATA` (#1351).
 
 - Calling Python functions from R uses fewer allocations. Python parameters
   named `callable` or `list2` now work, and `return()` in an argument exits
   the calling R function before the Python call runs.
 
+- `conda_run2()` can now suppress standard output and standard error
+  independently with `ignore.stdout` and `ignore.stderr` (#1779).
+
+- `use_condaenv()` now accepts a path to a conda environment whose name starts
+  with "python", such as `~/envs/python311`. Previously, it treated the path as
+  a Python binary (@greglum).
+
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
+
+- `conda_list()` can now read Conda's JSON output when a Windows command
+  prompt clears its startup messages with `cls` (#1274).
+
+- On Windows, `py_versions_windows()` now lists CPython releases registered
+  by uv for the current user. With `RETICULATE_USE_MANAGED_VENV=no`,
+  reticulate considers them after Python on `PATH` and PythonCore registry
+  entries (#1942).
 
 - On macOS and Linux, `conda_run2()` now stops with the activation failure
   status when conda environment activation fails, instead of running the
@@ -86,6 +122,15 @@
   restores `PATH` on exit on every platform. If finding a conda environment's
   `PATH` fails, reticulate adds the environment's Python directories to
   `PATH` instead (@greglum, #1996).
+
+- `conda_list()` now finds individual environments with Mamba 2. Previously,
+  `conda_create()` could report that a newly created environment was missing
+  (#1815).
+
+- On Linux, Python discovery now sets `LD_LIBRARY_PATH` for Python without
+  changing the library path of the shell that starts it. This lets
+  `use_python()` inspect Conda environments whose `libreadline` is
+  incompatible with the system shell (#1860).
 
 - `py_discover_config()` now resolves duplicate environment hints and repeated
   module-derived `r-<module>` environment names once per call, avoiding
@@ -101,6 +146,10 @@
   itself, such as columns loaded with `pd.read_pickle()`, now convert to
   character vectors instead of lists (@greglum, #2002).
 
+- `py_to_r()` now converts missing values in NumPy 2 `StringDType(na_object = ...)`
+  arrays to `NA_character_` instead of text such as `"nan"` or `"None"`
+  (@greglum).
+
 - `py_to_r()` now converts nullable pandas integer, floating-point, and
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.
@@ -110,12 +159,20 @@
   `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
   (@greglum, #1998).
 
+- Python `collections.defaultdict` objects now convert to named R lists.
+  Use `convert = FALSE` to keep the Python object and its default factory
+  (#1823).
+
 - Converting a pandas DataFrame with an integer index now keeps the labels
   as integer row names. Previously, label 100000 became "1e+05" (@greglum, #2001).
 
 - `py_to_r()` now converts lists and pandas columns of Python `datetime.date`
   objects much faster, including `Date` columns that came from R
   (@greglum, #2012).
+
+- `r_to_py()` now converts zoned `POSIXt` vectors and fallback `POSIXt`
+  columns in C++ instead of looping in R, reducing conversion time and R
+  memory allocations (@greglum).
 
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
@@ -129,6 +186,10 @@
 
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
+
+- `repl_python()` now saves and restores R history using a temporary file.
+  It can start in a read-only directory and leaves the project's
+  `.Rhistory` untouched (#466).
 
 - In `repl_python()`, system command output can now be assigned to names
   longer than one character, attributes, and tuple targets, as in
@@ -148,6 +209,11 @@
 
 - In Python chunks, knitr now preserves the order of printed text and
   Matplotlib plots displayed with `plt.show()` inside a loop.
+
+- In Python chunks, `fig.show = "hold"` now groups saved figures after
+  the code and text output. Hidden text no longer splits the code into
+  separate blocks. Figure filenames now count from one in each chunk
+  (#1144).
 
 - When a Python object's `_repr_html_()` or `_repr_markdown_()` returns `None`,
   knitr now tries the next available representation. For `(data, metadata)`
@@ -183,6 +249,9 @@
   time zones in pandas data frames. When converting `POSIXct` to NumPy or
   pandas, it preserves exact microseconds where representable and uses
   microsecond precision for dates outside the range of `datetime64[ns]`.
+
+- `py_to_r()` now keeps named time zones when converting pandas timestamp
+  columns and Series to `POSIXct`, including Arrow-backed timestamps (#325).
 
 - Pandas categoricals and categorical Series now use their category codes
   when converting to R factors, preserving observations with datetime levels.
@@ -248,6 +317,10 @@
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.
 
+- `py_versions_windows()` now skips Python 2 entries in the PythonCore
+  registry key that lack an architecture tag. A stale installation could
+  previously prevent discovery of other Python versions (#405).
+
 - Python background threads can now pass a keyword argument named `f`
   to an R callback. Previously, Python raised a `TypeError`.
 
@@ -256,11 +329,26 @@
   With `convert = TRUE`, Python can now catch errors caused by embedded NULs
   in string arguments.
 
+- `virtualenv_starter()` and `virtualenv_create()` now exclude Python 2
+  interpreters (#1232).
+
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 
+- Python's `os.environ` now sees the original `PYTHONPATH` after startup.
+  This keeps Spyder from removing standard library directories from
+  `sys.path` when imported from R (#1690).
+  
+- If another Python interpreter has already been initialized, the
+  `use_python()` error now includes both interpreter paths and explains how
+  to switch interpreters (#1627).
+
 - reticulate now warns when the selected Python virtual environment does not
-  satisfy `py_require(python_version = )` (@greglum, #1867).
+  satisfy `py_require(python_version = )` (@greglum, #1867). This also applies
+  to new version requirements declared after Python starts.
+
+- `py_install()` now identifies the active environment from the Python
+  interpreter selected by a launcher such as a pyenv shim (#1342).
 
 - `py_require()` now matches package names per PEP 503 when checking
   already-declared requirements after Python has initialized and when warning

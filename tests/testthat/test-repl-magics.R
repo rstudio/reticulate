@@ -20,6 +20,37 @@ local_quiet_repl <- function(envir = parent.frame()) {
 }
 
 
+test_that("the REPL preserves R history without writing the project history", {
+  skip_on_os("windows") # --interactive is a Unix option
+  readline <- extSoftVersion()["readline"]
+  skip_if(is.na(readline) || !nzchar(readline))
+  withr::local_dir(withr::local_tempdir())
+  withr::local_envvar(c(RETICULATE_PYTHON = py_exe(),
+                        R_HISTSIZE = "512",
+                        R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)))
+  writeLines("project", ".Rhistory")
+
+  # Only an interactive R session can save and restore command history.
+  input <- c(
+    if (pkgload::is_dev_package("reticulate"))
+      sprintf("pkgload::load_all(%s, helpers = FALSE)",
+              deparse(getNamespaceInfo("reticulate", "path"))),
+    "utils::timestamp('previous', prefix = '', suffix = '', quiet = TRUE)",
+    "options(reticulate.repl.histfile = 'python')",
+    "reticulate::repl_python(input = 'x = 2', quiet = TRUE)",
+    "utils::savehistory('after')",
+    "quit(save = 'no')"
+  )
+  system2(file.path(R.home("bin"), "R"),
+          c("--interactive", "--quiet", "--no-restore", "--no-init-file",
+            "--no-site-file", "--no-environ"),
+          stdout = TRUE, stderr = TRUE, input = input)
+
+  expect_identical(readLines("python"), "x = 2")
+  expect_true("previous" %in% readLines("after"))
+  expect_identical(readLines(".Rhistory"), "project")
+})
+
 test_that("%pwd, %cd", {
 
   owd <- getwd()

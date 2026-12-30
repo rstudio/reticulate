@@ -348,3 +348,50 @@ test_that("lists of Python dates convert like single dates", {
   df <- pd$DataFrame(list(d = list(py_dates[[4]], NULL, NaN, pd$NaT, py_dates[[5]])))
   expect_identical(py_to_r(df)$d, dates[c(4, NA, NA, NA, 5)])
 })
+
+test_that("zoned POSIXt vectors convert in bulk and round-trip", {
+  skip_if_no_python()
+  skip_if(py_version() < "3.9" && !py_module_available("pytz"))
+
+  # Zoned POSIXct with fractional seconds, NA, NaN, and round trip.
+  utc <- .POSIXct(c(1e9, 1e9 + 0.25, NA_real_, NaN, 1e9 + 0.000125), tz = "UTC")
+  py_utc <- r_to_py(utc)
+  expect_identical(py_to_r(py_utc[2L]), NULL)
+  expect_identical(py_to_r(py_utc[3L]), NULL)
+  expect_identical(py_to_r(py_utc), .POSIXct(c(1e9, 1e9 + 0.25, NA, NA, 1e9 + 0.000125), tz = "UTC"))
+
+  # Empty and all-missing vectors do not force timezone resolution.
+  expect_identical(py_to_r(r_to_py(.POSIXct(numeric(), tz = "EDT"))), list())
+  expect_identical(py_to_r(r_to_py(.POSIXct(c(NA_real_, NaN), tz = "EDT"))), list(NULL, NULL))
+
+  # POSIXlt and infinities.
+  lt <- as.POSIXlt(.POSIXct(c(1e9, NA_real_, 1e9 + 0.5), tz = "UTC"))
+  expect_identical(py_to_r(r_to_py(lt)), as.POSIXct(lt))
+  expect_error(r_to_py(.POSIXct(c(1e9, Inf), tz = "UTC")))
+  expect_error(r_to_py(.POSIXct(c(-Inf, 1e9), tz = "UTC")))
+
+  # Named POSIXct drops names via as.double(); a POSIXt subclass keeping names becomes a dict.
+  named <- setNames(.POSIXct(c(1e9, 1e9 + 1), tz = "UTC"), c("a", "b"))
+  expect_identical(py_to_r(r_to_py(named)), unname(named))
+  cls <- "reticulate_named_posixt"
+  registerS3method("as.double", cls, function(x, ...) setNames(unclass(x), attr(x, "k")),
+                   envir = asNamespace("base"))
+  on.exit(rm(list = paste0("as.double.", cls), envir = asNamespace("base")$.__S3MethodsTable__.))
+  sub <- structure(c(1e9, NA_real_), k = c("a", "b"), tzone = "UTC", class = c(cls, "POSIXt"))
+  expect_identical(py_to_r(r_to_py(sub)), list(a = .POSIXct(1e9, tz = "UTC"), b = NULL))
+
+  if (py_version() >= "3.9") {
+    # DST fall-back fold and spring-forward gap in America/New_York.
+    ny <- .POSIXct(c(1710053999, 1710054000, 1730611800, 1730615400), tz = "America/New_York")
+    py_ny <- r_to_py(ny)
+    expect_identical(c(py_to_r(py_ny[2L]$fold), py_to_r(py_ny[3L]$fold)), c(0L, 1L))
+    expect_identical(py_to_r(py_ny), ny)
+  }
+
+  skip_if_no_pandas()
+  # One-row data frame hitting the out-of-range zoned fallback keeps its row.
+  far_one <- data.frame(time = .POSIXct(16725225600, tz = "UTC"))
+  py_df <- r_to_py(far_one)
+  expect_identical(dim(py_df), c(1L, 1L))
+  expect_identical(py_to_r(py_df)$time, far_one$time)
+})

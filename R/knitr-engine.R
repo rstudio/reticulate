@@ -55,6 +55,8 @@
 #' - `results` (`'markup'`, character): Controls how to display the text results. Note that this option only
 #'   applies to normal text output (not warnings, messages, or errors). The behavior
 #'   should be identical to knitr's R engine.
+#' - *`fig.show = 'hold'`* groups saved figures after the chunk's code and
+#'   text output. Inline HTML charts stay in place.
 #' - `collapse` (`FALSE`, logical): Whether to, if possible, collapse all the source and output blocks
 #'   from one code chunk into a single block (by default, they are written to separate blocks).
 #'   This option only applies to Markdown documents.
@@ -130,10 +132,9 @@ eng_python <- function(options) {
   # a list of pending plots / outputs
   .engine_context$pending_plots <- stack()
 
-  # A nested knit must not send its implicit plots to the outer snippet.
-  previous_show <- .engine_context$show
-  .engine_context$show <- NULL
-  on.exit(.engine_context$show <- previous_show, add = TRUE)
+  # A nested knit needs its own show callback and file numbering. knitr
+  # numbers plots separately when it renders the saved images.
+  rlang::local_bindings(.env = .engine_context, show = NULL, plot_number = 0L)
 
   eng_python_initialize(options)
 
@@ -210,6 +211,8 @@ eng_python <- function(options) {
 
   # Stash some options.
   is_hold <- identical(options$results, "hold")
+  hide_text <- identical(options$results, "hide")
+  hold_figures <- identical(options$fig.show, "hold")
   echo_source <- !is_hold && !identical(options$echo, FALSE)
   is_include <- isTRUE(options$include)
   jupyter_compat <- isTRUE(options$jupyter_compat)
@@ -223,8 +226,10 @@ eng_python <- function(options) {
   # actual outputs to be returned to knitr
   outputs <- stack()
 
-  # 'held' outputs, to be appended at the end (for results = "hold")
+  # Figures can be held independently of the other results.
   held_outputs <- stack()
+  held_figures <- NULL
+  has_figures <- FALSE
 
   # Outputs to be appended to; these depend on the "hold" option.
   outputs_target <- if (is_hold) held_outputs else outputs
@@ -252,9 +257,24 @@ eng_python <- function(options) {
     }, add = TRUE)
   }
 
-  # Emit the pending source once, before the first result from this snippet.
-  emit <- function(value) {
-    if (echo_source && pending_source_index <= range[2]) {
+  # Don't split the source at hidden text or deferred figures.
+  emit <- function(value, echo = echo_source) {
+    if (hide_text && is.character(value) && !is.object(value))
+      return()
+    if (is_include && inherits(value, "knit_image_paths")) {
+      has_figures <<- TRUE
+      if (hold_figures) {
+        # Extend the first include_graphics() result so knitr sees one
+        # group, without resolving its paths again under root.dir.
+        if (is.null(held_figures))
+          held_figures <<- value
+        else
+          held_figures[length(held_figures) + seq_along(value)] <<- value
+        return()
+      }
+    }
+
+    if (echo && pending_source_index <= range[2]) {
       src <- extract(code, c(pending_source_index, range[2]))
       if (!identical(options$collapse, TRUE) && identical(options$strip.white, TRUE))
         src <- sub("^\\n+", "", sub("\\n+$", "", src))
@@ -376,7 +396,7 @@ eng_python <- function(options) {
   }
 
   for (plot in .engine_context$pending_plots$data())
-    outputs_target$push(plot)
+    emit(plot, echo = FALSE)
   .engine_context$pending_plots$clear()
 
 
@@ -419,6 +439,22 @@ eng_python <- function(options) {
     outputs$push(output)
   }
 
+  if (has_figures) {
+    # knitr advances its shared counter for every image it renders.
+    # Start captions at one, then resume any enclosing R chunk's count.
+    plot_counter <- yoink("knitr", "plot_counter")
+    previous_plots <- plot_counter() - 1L
+    plot_counter(reset = TRUE)
+    on.exit({
+      plot_counter(reset = TRUE)
+      for (i in seq_len(previous_plots))
+        plot_counter()
+    }, add = TRUE)
+    if (hold_figures) {
+      options$fig.num <- options$fig.num %||% length(held_figures)
+      outputs$push(held_figures)
+    }
+  }
   finish(outputs$data())
 
 }
@@ -556,8 +592,14 @@ eng_python_knit_include_graphics <-
   exts <- ifelse(is.na(exts), options$dev, exts)
 
   # construct plot path
-  plot_counter <- yoink("knitr", "plot_counter")
-  number <- plot_counter()
+  if (identical(options$engine, "R") || is.null(.engine_context$plot_number)) {
+    # A show() from R shares file numbers with R plots, even when
+    # the R chunk is nested inside a Python chunk.
+    number <- yoink("knitr", "plot_counter")()
+  } else {
+    number <- .engine_context$plot_number + 1L
+    .engine_context$plot_number <- number
+  }
   paths <- knitr::fig_path(
     suffix  = suffix %||% exts,
     options = options,

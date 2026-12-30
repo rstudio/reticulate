@@ -171,6 +171,12 @@ py_to_r.collections.OrderedDict <- function(x) {
 }
 
 
+#' @export
+py_to_r.collections.defaultdict <- function(x) {
+  import_builtins()$dict(x)
+}
+
+
 pandas_range_index_classes <- c("pandas.core.indexes.range.RangeIndex",
                                 "pandas.indexes.range.RangeIndex",
                                 "pandas.RangeIndex")

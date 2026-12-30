@@ -339,6 +339,8 @@ test_that("py_require() warns if a virtual env has the wrong Python version", {
       use_virtualenv(.(venv), required = TRUE)
       py_require(character(), python_version = .(python_version), action = "set")
       config <- py_config()
+      py_require(, python_version = ">=4")
+      py_require(python_version = ">=4", action = "remove")
     })
     do.call(r_session, list(force_managed_python = FALSE, exprs = expr))
   }
@@ -351,6 +353,30 @@ test_that("py_require() warns if a virtual env has the wrong Python version", {
 
   expect_snapshot(session(">=3,<4"), transform = scrub)
   expect_snapshot(session(">=3,>=4"), transform = scrub)
+
+  withr::local_envvar(RETICULATE_PYTHON = virtualenv_python(venv))
+  result <- in_fresh_r({
+    library(reticulate)
+    py_require(character(), action = "set")
+    py_config()
+    before <- py_require()
+    options(warn = 2)
+    request <- function() tryCatch(
+      py_require("requests", python_version = ">=4"), error = conditionMessage
+    )
+    first <- request()
+    unchanged <- identical(py_require(), before)
+    withCallingHandlers(request(), warning = function(w) {
+      py_require("urllib3")
+      invokeRestart("muffleWarning")
+    })
+    list(first = first, unchanged = unchanged, packages = py_require()$packages,
+         added = length(py_require()$history) - length(before$history))
+  })
+  expect_match(result$first, "required: >=4", fixed = TRUE)
+  expect_true(result$unchanged)
+  expect_identical(result$packages, c("urllib3", "requests"))
+  expect_equal(result$added, 2L)
 })
 
 test_that("package load hooks get startup messages, not warnings", {

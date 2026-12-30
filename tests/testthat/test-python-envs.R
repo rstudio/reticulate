@@ -15,6 +15,30 @@ python_is_free_threaded_via_vv <- function(python) {
   any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
 }
 
+test_that("conda_list distinguishes Mamba's base from a namesake environment", {
+  root <- file.path(withr::local_tempdir(), "miniforge")
+  named <- file.path(root, "envs", "miniforge")
+  dir.create(named, recursive = TRUE)
+  mamba <- file.path(root, "mamba")
+  file.create(mamba)
+  envs <- c(root, named)
+  testthat::local_mocked_bindings(
+    system2 = function(command, args, ...) {
+      switch(paste(args, collapse = " "),
+        "info --base" = root,
+        "info --json" = jsonlite::toJSON(info, auto_unbox = TRUE),
+        "env list --json" = jsonlite::toJSON(list(envs = envs))
+      )
+    },
+    .package = "base"
+  )
+
+  info <- list(root_prefix = root, envs = envs) # Mamba 1 uses Conda
+  expect_identical(conda_list(mamba)$name, c("base", "miniforge"))
+  info <- list("base environment" = root, "envs directories" = dirname(named))
+  expect_identical(conda_list(mamba)$name, c("base", "miniforge"))
+})
+
 test_that("conda_create distinguishes Python from packages with a python prefix", {
   captured <- NULL
   testthat::local_mocked_bindings(
@@ -35,6 +59,42 @@ test_that("conda_create distinguishes Python from packages with a python prefix"
     conda_create("test", spec, python_version = "3.10")
     expect_true(maybe_shQuote(spec) %in% captured)
     expect_false(shQuote("python=3.10") %in% captured)
+  }
+})
+
+test_that("py_install() follows the interpreter selected by a Python launcher", {
+  install_target <- function(python) {
+    if (is_windows()) {
+      shim <- withr::local_tempfile(fileext = ".bat")
+      writeLines(c("@echo off", paste(shQuote(python), "%*")), shim)
+    } else {
+      shim <- file.path(withr::local_tempdir(), "python")
+      writeLines(c("#!/bin/sh", paste("exec", shQuote(python), '"$@"')), shim)
+      Sys.chmod(shim, "0755")
+    }
+
+    in_fresh_r({
+      selected <- NA_character_
+      testthat::with_mocked_bindings(
+        reticulate::py_install("example", method = "virtualenv"),
+        virtualenv_install = function(envname, ...) selected <<- envname,
+        .package = "reticulate"
+      )
+      selected
+    }, python = shim)
+  }
+
+  venv <- withr::local_tempdir()
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  target <- install_target(virtualenv_python(venv))
+  expect_identical(normalizePath(target), normalizePath(venv))
+
+  if (!is_windows()) {
+    # A standalone Python may have no unversioned alias beside it.
+    config <- py_config()
+    standalone <- file.path(withr::local_tempdir(), paste0("python", config$version))
+    expect_true(file.symlink(normalizePath(config$executable), standalone))
+    expect_null(install_target(standalone))
   }
 })
 
@@ -104,6 +164,21 @@ test_that("conda utility functions work as expected", {
 
 })
 
+test_that("conda_list ignores console output cleared before the JSON", {
+  root <- withr::local_tempdir()
+  conda <- file.path(root, "conda")
+  file.create(conda)
+  testthat::local_mocked_bindings(
+    system2 = function(command, args, ...) {
+      if (identical(args, c("info", "--base")))
+        return(root)
+      c("", "D:\\>doskey net=abc", "", "D:\\>cls", "\f{", '  "envs": ["analysis"]', "}")
+    },
+    .package = "base"
+  )
+  expect_identical(conda_list(conda)$name, "analysis")
+})
+
 test_that("virtualenv utility functions work as expected", {
   skip_if_no_test_environments()
 
@@ -141,6 +216,19 @@ test_that("py_list_packages() works for virtualenv-created environments when uv 
   expect_true(all(c("numpy", "pip") %in% pkgs$package))
 })
 
+test_that("virtualenv_install shows how to install pip when it is missing", {
+  withr::local_envvar(PYTHONPATH = NA, PYTHON_COLORS = "1")
+  withr::local_dir(withr::local_tempdir())
+  dir.create("pi") # Python 3.15 can suggest this module in the traceback.
+  venv <- file.path(getwd(), "no pip")
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+
+  expect_error(
+    virtualenv_install(venv, "pip", pip_options = "--no-index"),
+    paste(shQuote(virtualenv_python(venv)), "-m ensurepip"), fixed = TRUE
+  )
+})
+
 test_that("Python version checker support a 'x.x.*' pattern", {
   check <- as_version_constraint_checkers("==3.12.*")
   expect_false(check[[1]]("3.9"))
@@ -158,28 +246,34 @@ test_that("Python version checker does not support pattern 'x.*.x'", {
   expect_false(check[[1]]("4.1"))
 })
 
-test_that("python_is_free_threaded matches interpreter config", {
+test_that("virtual environments exclude unsupported Python builds", {
   skip_if_no_python()
 
-  python <- Sys.which("python3")
-  if (!nzchar(python))
-    python <- Sys.which("python")
-  if (!nzchar(python))
-    skip("No python interpreter available for testing")
+  if (!is_windows()) {
+    prefix <- withr::local_tempdir()
+    dir.create(file.path(prefix, "bin"))
+    dir.create(file.path(prefix, "lib"))
+    python <- file.path(prefix, "bin", "python")
+    writeLines(c(
+      "#!/bin/sh",
+      # Simulate a shared build that needs its own lib directory on Linux.
+      if (is_linux()) 'test "${LD_LIBRARY_PATH%%:*}" = "${0%/bin/python}/lib" || exit 1',
+      "echo 'Python 2.7.18' >&2"
+    ), python)
+    Sys.chmod(python, "0755")
+    withr::local_envvar(RETICULATE_VIRTUALENV_STARTER = python)
 
-  expect_identical(
-    python_is_free_threaded(python),
-    python_is_free_threaded_via_vv(python)
-  )
-})
-
-test_that("virtualenv_starter excludes free-threaded Python builds", {
-  skip_if_no_python()
+    expect_null(virtualenv_starter(python))
+    testthat::local_mocked_bindings(check_forbidden_install = function(...) NULL)
+    expect_error(virtualenv_create(tempfile(), python = python, packages = FALSE),
+                 "Suitable Python installation for creating a venv not found")
+  }
 
   starters <- virtualenv_starter(all = TRUE)
   if (!nrow(starters))
     skip("No virtualenv starters found")
 
+  expect_true(all(starters$version >= "3"))
   is_free_threaded <- vapply(
     starters$path,
     python_is_free_threaded_via_vv,
@@ -187,6 +281,17 @@ test_that("virtualenv_starter excludes free-threaded Python builds", {
     USE.NAMES = FALSE
   )
   expect_false(any(is_free_threaded))
+})
+
+test_that("virtualenv_create reports an unmatched version constraint", {
+  testthat::local_mocked_bindings(
+    check_forbidden_install = function(...) NULL,
+    virtualenv_starter = function(version) NULL
+  )
+  expect_error(virtualenv_create(tempfile(), version = "2.7"),
+               "Requested version constraint: 2.7", fixed = TRUE)
+  expect_error(virtualenv_create(tempfile(), ">=99"),
+               "Requested version constraint: >=99", fixed = TRUE)
 })
 
 test_that("virtualenv_starter rejects explicitly requested free-threaded Python", {
@@ -232,11 +337,7 @@ test_that("virtualenv_starter ignores Python modules in the working directory", 
 test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   skip_if_no_python()
 
-  python <- Sys.which("python3")
-  if (!nzchar(python))
-    python <- Sys.which("python")
-  if (!nzchar(python))
-    skip("No python interpreter available for testing")
+  python <- py_exe()
   if (python_is_free_threaded_via_vv(python))
     skip("Python interpreter is a free-threaded build")
   if (python_is_incompatible_arch(python))
@@ -245,6 +346,8 @@ test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   python <- normalizePath(python, winslash = "/", mustWork = TRUE)
   if (is_windows() && is_windows_app_store_python(python))
     skip("Python interpreter is a Windows App Store alias")
+
+  expect_identical(virtualenv_starter(python), python)
 
   # An absolute path, which on Windows starts with a drive letter and colon.
   # Precede it with a path that does not exist, to check that entries are

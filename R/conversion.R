@@ -373,7 +373,8 @@ r_to_py.data.frame <- function(x, convert = FALSE) {
   if (.row_names_info(x, type = 1L) > 0L) {
     if (length(rni) == 2L && is.na(rni[[1L]]))
       rni <- seq_len(rni[[2L]])
-    if (is.integer(rni) && is.null(attributes(rni)) && length(rni) >= 2000L) {
+    if (is.integer(rni) && is.null(attributes(rni)) &&
+        length(rni) >= 2000L && py_numpy_available()) {
       dim(rni) <- length(rni)
       pdf$index <- pd$Index(r_to_py_impl(rni, convert = FALSE), dtype = "int64")
     } else {

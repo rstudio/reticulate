@@ -73,3 +73,13 @@ test_that("integer R row names convert to exact int64 pandas Index and round-tri
   expect_identical(.row_names_info(py_to_r(r_to_py(data.frame(x = 1:3))), type = 1L), -3L)
   expect_identical(rownames(py_to_r(r_to_py(data.frame(x = 1:3, row.names = c("b", "a", "c"))))), c("b", "a", "c"))
 })
+
+test_that("integer row names survive when NumPy loads after initialization", {
+  skip_if_no_pandas()
+  labels <- in_fresh_r({
+    library(reticulate)
+    df <- data.frame(x = 1:2000, row.names = 2000:1)
+    py_to_r(r_to_py(df)$index$tolist())
+  }, python = py_exe(), delay_numpy = TRUE)
+  expect_identical(labels, 2000:1)
+})

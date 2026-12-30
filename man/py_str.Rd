@@ -28,7 +28,7 @@ In \R, the default print method for python objects invokes \code{py_repr()}, and
 the default \code{format()} and \code{as.character()} methods invoke \code{py_str()}.
 
 For historical reasons, \code{py_str()} is also an \R S3 method that allows R
-authors to customize the the string representation of a Python object from R.
+authors to customize the string representation of a Python object from R.
 New code is recommended to provide a \code{format()} and/or \code{print()} S3 R method
 for python objects instead.
 

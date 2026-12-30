@@ -414,6 +414,12 @@
       > use_virtualenv("***", required = TRUE)
       > py_require(character(), python_version = ">=3,<4", action = "set")
       > config <- py_config()
+      > py_require(, python_version = ">=4")
+      Warning message:
+      The Python version requirement declared via `py_require()` is not satisfied by the selected Python environment: (***)
+        required: >=4
+        selected: <version>
+      > py_require(python_version = ">=4", action = "remove")
       >
       ------- session end -------
       success: true
@@ -432,6 +438,8 @@
       The Python version requirement declared via `py_require()` is not satisfied by the selected Python environment: (***)
         required: >=3,>=4
         selected: <version>
+      > py_require(, python_version = ">=4")
+      > py_require(python_version = ">=4", action = "remove")
       >
       ------- session end -------
       success: true

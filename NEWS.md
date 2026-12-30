@@ -257,7 +257,8 @@
   temporary array when the memory layout or data type needs to change.
 
 - reticulate now warns when the selected Python virtual environment does not
-  satisfy `py_require(python_version = )` (@greglum, #1867).
+  satisfy `py_require(python_version = )` (@greglum, #1867). This also applies
+  to new version requirements declared after Python starts.
 
 - `py_require()` now matches package names per PEP 503 when checking
   already-declared requirements after Python has initialized and when warning

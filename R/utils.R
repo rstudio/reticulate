@@ -749,19 +749,11 @@ expand_env_vars <- function(x) {
 
 is_package_loading <- function(calls = sys.calls()) {
   for (call in calls) {
-    if (length(call) < 2L)
+    if (length(call) < 2L || !identical(call[[1L]], quote(runHook)))
       next
 
-    hook <- call[[2L]]
-    if (is.symbol(hook))
-      hook <- as.character(hook)
-
-    match <-
-      identical(call[[1L]], as.name("runHook")) &&
-      is.character(hook) &&
-      hook %in% c(".onLoad", ".onAttach")
-
-    if (match)
+    if ((is.symbol(call[[2L]]) || is.character(call[[2L]])) &&
+        as.character(call[[2L]]) %in% c(".onLoad", ".onAttach"))
       return(TRUE)
   }
 

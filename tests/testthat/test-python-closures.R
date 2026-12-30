@@ -12,6 +12,9 @@ test_that("R functions can accept named arguments from Python", {
   func <- function(x, y) x - y
   pyfunc <- test$reflect(func)
   expect_equal(func(x = 15, y = 10), test$callFunc(pyfunc, y = 10, x = 15))
+
+  invoke <- py_eval("lambda callback: callback(10, f=3)")
+  expect_identical(test$invokeOnThread(invoke, function(x, f) x - f), 7L)
 })
 
 test_that("Python calls respect the random seed restored by an R callback", {

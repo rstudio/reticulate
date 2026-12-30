@@ -23,3 +23,16 @@ An \R object, as converted from the Python object.
 \description{
 Convert between Python and R objects
 }
+\section{64-bit integers}{
+
+\code{r_to_py()} converts \code{bit64::integer64} vectors to Python ints and to NumPy
+or pandas \code{int64} values. The integer64 \code{NA} becomes -2^63.
+
+\code{py_to_r()} converts Python ints that don't fit in an R integer to doubles,
+which are inexact above 2^53. With
+\code{options(reticulate.int64_as_bit64 = TRUE)}, signed 64-bit integers from
+Python ints, NumPy, and pandas (\code{int64}, \code{Int64}, \code{int64[pyarrow]}) become
+\code{bit64::integer64} instead, if bit64 is installed. -2^63 from NumPy or
+pandas becomes \code{NA}, even where pandas does not mark it missing. Unsigned
+or larger integers, and -2^63 as a Python int, stay doubles.
+}

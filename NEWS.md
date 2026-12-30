@@ -150,6 +150,13 @@
   `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
   (@greglum, #1998).
 
+- New `options(reticulate.int64_as_bit64 = TRUE)` converts signed 64-bit
+  integers from Python to `bit64::integer64` instead of doubles, which lose
+  precision above 2^53. It applies to Python ints and lists of ints that don't
+  fit in an R integer, NumPy `int64` arrays and scalars, and pandas `int64`,
+  `Int64`, and `int64[pyarrow]` values. It requires the bit64 package. See
+  "64-bit integers" in `?r_to_py` (@greglum, #323, #729, #590).
+
 - Python `collections.defaultdict` objects now convert to named R lists.
   Use `convert = FALSE` to keep the Python object and its default factory
   (#1823).

@@ -138,3 +138,164 @@ test_that("integer64 keys and slices stay exact", {
               "slice(1, 1567447722123456785, -1)")
   expect_repr(np_array(0:9)[int64("2"):int64("8"):int64("3")]$tolist(), "[2, 5]")
 })
+
+# expect_identical() compares integer64 as doubles, where NA is -0 and equals
+# 0. Compare missing values and exact text instead.
+expect_int64 <- function(actual, expected, dim = NULL) {
+  expect_s3_class(actual, "integer64")
+  expect_identical(dim(actual), dim)
+  expect_identical(as.vector(is.na(actual)), is.na(expected))
+  expect_identical(as.vector(as.character(actual)), expected)
+}
+
+test_that("Python ints can convert to integer64", {
+  skip_if_no_python()
+  skip_if_not_installed("bit64")
+  withr::local_options(reticulate.int64_as_bit64 = TRUE)
+
+  # Ints that fit in an R integer are unchanged, and -2^31 stays missing.
+  expect_identical(py_eval("[2**31 - 1, -2**31]"), c(.Machine$integer.max, NA))
+  expect_int64(py_eval("-2**31 - 1"), "-2147483649")
+  expect_int64(py_eval("2**53 + 1"), "9007199254740993")
+  expect_int64(py_eval("[-2**31, 2**63 - 1, -2**63 + 1]"),
+               c(NA, "9223372036854775807", "-9223372036854775807"))
+
+  # Outside the range of integer64, where -2^63 is NA, ints stay doubles.
+  expect_identical(py_eval("[2**63, -2**63]"), c(2^63, -2^63))
+  expect_identical(py_eval("[-2**31, 2**40, -2**63]"), c(NA, 2^40, -2^63))
+  expect_error(py_eval("[2**40, 10**400]"), "OverflowError")
+
+  withr::local_options(reticulate.int64_as_bit64 = FALSE)
+  expect_identical(py_eval("[1, 2**40]"), c(1, 2^40))
+})
+
+test_that("NumPy int64 can convert to integer64", {
+  skip_if_no_numpy()
+  skip_if_not_installed("bit64")
+  withr::local_options(reticulate.int64_as_bit64 = TRUE)
+  np <- function(code) py_eval(paste0("__import__('numpy').", code), convert = FALSE)
+
+  expect_int64(py_to_r(np("array([1, 0, -2**63, 2**63 - 1])")),
+               c("1", "0", NA, "9223372036854775807"), dim = 4L)
+  expect_int64(py_to_r(np("array([], dtype='int64')")), character(), dim = 0L)
+  expect_int64(py_to_r(np("longlong(-2**63 + 1)")), "-9223372036854775807")
+
+  m <- np("arange(6, dtype='int64').reshape(2, 3) + 2**53")
+  expected <- as.character(int64("9007199254740992") + c(0L, 3L, 1L, 4L, 2L, 5L))
+  for (array in list(m, m$copy(order = "F"), m$astype(">i8")))
+    expect_int64(py_to_r(array), expected, dim = 2:3)
+  expect_int64(py_to_r(py_get_item(m, tuple(py_slice(), py_slice(NULL, NULL, 2L)))),
+               expected[c(1, 2, 5, 6)], dim = c(2L, 2L))
+  expect_identical(py_to_r(np("array([2**64 - 1], dtype='uint64')")), array(2^64))
+})
+
+test_that("pandas int64 values and labels can convert to integer64", {
+  skip_if_no_pandas()
+  skip_if_not_installed("bit64")
+  withr::local_options(reticulate.int64_as_bit64 = TRUE)
+
+  py <- py_run_string(local = TRUE, convert = FALSE, "
+import pandas as pd
+big = [1567447722123456785, 1567447722123456786]
+df = pd.DataFrame({
+  'plain': big,
+  'nullable': pd.array([big[0], None], dtype='Int64'),
+  'unsigned': pd.array([2**64 - 1, None], dtype='UInt64'),
+}, index=big)
+s = pd.Series(big, index=['a', 'b'])
+")
+  big <- c("1567447722123456785", "1567447722123456786")
+  df <- py_to_r(py["df"])
+  expect_int64(df$plain, big)
+  expect_int64(df$nullable, c(big[1], NA))
+  expect_identical(df$unsigned, c(2^64, NA))
+  expect_identical(rownames(df), big)
+  expect_int64(py_to_r(py["df"]$iloc[0:0])$nullable, character())
+  expect_int64(unname(py_to_r(py["s"])), big, dim = 2L)
+
+  # Labels stay exact, including -2^63, which pandas doesn't mark missing,
+  # and shifted range labels past 2^63 - 1. Default, small, duplicate and
+  # missing labels give the usual row names.
+  pd <- import("pandas", convert = FALSE)
+  row_names <- function(index) {
+    index <- py_eval(paste0("__import__('pandas').", index), convert = FALSE)
+    .row_names_info(py_to_r(pd$DataFrame(dict(x = 1:2), index = index)), 0L)
+  }
+  expect_identical(row_names("RangeIndex(2)"), c(NA, -2L))
+  expect_identical(row_names("RangeIndex(5, 7)"), c("6", "7"))
+  expect_identical(row_names("Index([99999, 100002])"), c(99999L, 100002L))
+  expect_identical(row_names("Index([2**40, 2**40])"), c(NA, -2L))
+  expect_identical(row_names("Index([-2**63, 1])"), c("-9223372036854775808", "1"))
+  expect_identical(row_names("RangeIndex(2**63 - 2, 2**63)"),
+                   c("9223372036854775807", "9223372036854775808"))
+  expect_identical(row_names("Index([2**53 + 1, 2**53 + 2], dtype='Int64')"),
+                   c("9007199254740993", "9007199254740994"))
+  expect_identical(row_names("Index([2**53 + 1, None], dtype='Int64')"), c(NA, -2L))
+})
+
+test_that("Arrow int64 can convert to integer64", {
+  skip_if_no_pandas()
+  skip_if_not(py_module_available("pyarrow"))
+  skip_if_not_installed("bit64")
+  withr::local_options(reticulate.int64_as_bit64 = TRUE)
+
+  py <- py_run_string(local = TRUE, convert = FALSE, "
+import pandas as pd
+df = pd.DataFrame({
+  'x': pd.array([1567447722123456785, None], dtype='int64[pyarrow]'),
+  'u': pd.array([2**64 - 1, None], dtype='uint64[pyarrow]'),
+}, index=pd.Index([2**53 + 1, 2**53 + 2], dtype='int64[pyarrow]'))
+")
+  df <- py_to_r(py["df"])
+  expect_int64(df$x, c("1567447722123456785", NA))
+  expect_identical(df$u, c(2^64, NA))
+  expect_identical(rownames(df), c("9007199254740993", "9007199254740994"))
+})
+
+test_that("integer64 conversion loads bit64 without attaching it", {
+  skip_if_no_python()
+  skip_if_not_installed("bit64")
+  skip_on_cran()
+
+  result <- in_fresh_r({
+    library(reticulate)
+    options(reticulate.int64_as_bit64 = TRUE)
+    x <- py_eval("2**40")
+    list(format(x), isNamespaceLoaded("bit64"), "package:bit64" %in% search())
+  })
+  expect_identical(result, list("1099511627776", TRUE, FALSE))
+})
+
+test_that("integer64 conversion explains that it needs bit64", {
+  skip_if_no_pandas()
+  skip_on_cran()
+
+  result <- in_fresh_r({
+    library(reticulate)
+    options(reticulate.int64_as_bit64 = TRUE)
+    pd <- import("pandas", convert = FALSE)
+    main <- py_run_string("
+def call(f):
+    out = []
+    try:
+        f(2**40)
+    except Exception as e:
+        out.append(str(e))
+    finally:
+        out.append('finally')
+    return out
+")
+    # Hide bit64 once Python and pandas are loaded.
+    .libPaths(.Library)
+    if (requireNamespace("bit64", quietly = TRUE))
+      return(NULL)
+    error <- function(expr) tryCatch(expr, error = conditionMessage)
+    list(py_eval("2**31 - 1"), error(py_eval("2**40")), main$call(identity),
+         error(py_to_r(pd$DataFrame(index = pd$Index(c(55L, 99L))))))
+  })
+  skip_if(is.null(result), "bit64 is installed in R's own library")
+  expect_identical(result[[1]], .Machine$integer.max)
+  expect_identical(result[[3]][[2]], "finally")
+  for (message in c(result[[2]], result[[3]][[1]], result[[4]]))
+    expect_match(message, "requires the `bit64` package", fixed = TRUE)
+})

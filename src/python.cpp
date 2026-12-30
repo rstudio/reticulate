@@ -68,6 +68,7 @@ SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
 SEXP r_func_r_convert_dataframe_column;
 SEXP r_func_has_r_to_py_integer64_method;
+SEXP r_func_bit64_load_error;
 SEXP r_func_py_resolve_module_proxy;
 
 #ifdef _WIN32
@@ -120,6 +121,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
   r_func_r_convert_dataframe_column = reticulate_get_ns_var("r_convert_dataframe_column");
   r_func_has_r_to_py_integer64_method = reticulate_get_ns_var("has_r_to_py_integer64_method");
+  r_func_bit64_load_error = reticulate_get_ns_var("bit64_load_error");
   r_func_py_resolve_module_proxy = reticulate_get_ns_var("py_resolve_module_proxy");
 
   initialize_main_thread();
@@ -562,6 +564,39 @@ static PyObject* py_int64(int64_t value) {
   PyObject* out = PyLong_FromLongLong(value);
   if (out == NULL)
     throw PythonException(py_fetch_error());
+  return out;
+}
+
+static inline void write_int64(double* x, int64_t value) {
+  std::memcpy(x, &value, sizeof(value));
+}
+
+static inline bool is_numpy_int64(int typenum) {
+  return typenum == NPY_LONGLONG || (sizeof(long) == 8 && typenum == NPY_LONG);
+}
+
+// options(reticulate.int64_as_bit64 = TRUE) converts Python's signed 64-bit
+// integers to integer64. Read the option on every call.
+static bool int64_as_bit64_enabled() {
+  static SEXP sym = Rf_install("reticulate.int64_as_bit64");
+  SEXP value = Rf_GetOption1(sym);
+  return Rf_isLogical(value) && Rf_xlength(value) == 1 &&
+    LOGICAL_ELT(value, 0) == TRUE;
+}
+
+// Defined below, with the callback conversion state it needs.
+static void ensure_bit64_loaded();
+
+static void set_integer64_class(SEXP x) {
+  Shield<SEXP> cls(Rf_mkString("integer64"));
+  Rf_setAttrib(x, R_ClassSymbol, cls);
+}
+
+static SEXP make_integer64_scalar(int64_t value) {
+  ensure_bit64_loaded();
+  NumericVector out = no_init(1);
+  write_int64(REAL(out), value);
+  set_integer64_class(out);
   return out;
 }
 
@@ -1330,6 +1365,19 @@ double py_long_as_double(PyObject* x) {
   return result;
 }
 
+// INT64_MIN is NA for integer64, so -2**63 stays a double like the Python
+// ints outside the range of int64.
+// `x` must be a Python int, for which this extraction cannot raise.
+static inline
+bool py_long_as_int64(PyObject* x, int64_t* value) {
+  int overflow;
+  long long result = PyLong_AsLongLongAndOverflow(x, &overflow);
+  if (overflow != 0 || result == LLONG_MIN)
+    return false;
+  *value = static_cast<int64_t>(result);
+  return true;
+}
+
 // Convert a list of Python ints to an R double vector. The first `n_done`
 // elements were already converted to `done`; reuse them rather than
 // extracting those Python integers again. INT_MIN stays missing.
@@ -1343,6 +1391,27 @@ SEXP py_int_list_as_double(PyObject* x, const int* done, Py_ssize_t n_done) {
     double value = py_long_as_double(PyList_GetItem(x, i));
     vec[i] = value == NA_INTEGER ? NA_REAL : value;
   }
+  return vec;
+}
+
+// Like py_int_list_as_double(), for options(reticulate.int64_as_bit64 = TRUE).
+// INT_MIN stays missing. If any value is outside the range of integer64, the
+// list becomes a double vector as usual.
+static
+SEXP py_int_list_as_integer64(PyObject* x, const int* done, Py_ssize_t n_done) {
+  Py_ssize_t len = PyList_Size(x);
+  Rcpp::NumericVector vec = no_init(len);
+  double* data = REAL(vec);
+  for (Py_ssize_t i = 0; i<n_done; i++)
+    write_int64(&data[i], done[i] == NA_INTEGER ? INT64_MIN : done[i]);
+  for (Py_ssize_t i = n_done; i<len; i++) {
+    int64_t value;
+    if (!py_long_as_int64(PyList_GetItem(x, i), &value))
+      return py_int_list_as_double(x, done, n_done);
+    write_int64(&data[i], value == NA_INTEGER ? INT64_MIN : value);
+  }
+  ensure_bit64_loaded();
+  set_integer64_class(vec);
   return vec;
 }
 
@@ -1708,6 +1777,21 @@ struct CallbackConversionError {
   RObject condition;
 };
 
+// Load bit64 before returning an integer64, so that the result prints and
+// computes as one. If bit64 is not installed, signal an R error, or give it
+// to Python while converting callback arguments so that except and finally
+// blocks run.
+static void ensure_bit64_loaded() {
+  RObject call(Rf_lang1(r_func_bit64_load_error));
+  RObject error(Rcpp_fast_eval(call, ns_reticulate));
+  if (error == R_NilValue)
+    return;
+  if (converting_callback_args)
+    throw CallbackConversionError{error};
+  RObject stop(Rf_lang2(Rf_install("stop"), error));
+  Rcpp_fast_eval(stop, R_BaseEnv);
+}
+
 inline SEXP py_to_r_dispatch(SEXP result, SEXP env = ns_reticulate) {
   if (!is_py_object(result))
     return result;
@@ -2019,6 +2103,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       int value;
       if (py_long_as_int(x, &value))
         return IntegerVector::create(value);
+      int64_t value64;
+      if (int64_as_bit64_enabled() && py_long_as_int64(x, &value64))
+        return make_integer64_scalar(value64);
       return NumericVector::create(py_long_as_double(x));
     }
 
@@ -2057,7 +2144,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       int* ivec = INTEGER(vec);
       for (Py_ssize_t i = 0; i<len; i++) {
         if (!py_long_as_int(PyList_GetItem(x, i), &ivec[i]))
-          return py_int_list_as_double(x, ivec, i);
+          return int64_as_bit64_enabled()
+            ? py_int_list_as_integer64(x, ivec, i)
+            : py_int_list_as_double(x, ivec, i);
       }
       return vec;
     } else if (scalarType == CPLXSXP) {
@@ -2151,6 +2240,14 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       }
     } else {
       dimsVector.push_back(1);
+    }
+
+    if (is_numpy_int64(PyArray_TYPE(array)) && int64_as_bit64_enabled()) {
+      ensure_bit64_loaded();
+      rArray = Rf_allocArray(REALSXP, dimsVector);
+      copy_numpy_array(array, kNpyInt64, REAL(rArray));
+      set_integer64_class(rArray);
+      return rArray;
     }
 
     switch (typenum) {
@@ -2260,6 +2357,12 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     int og_typenum = descrPtr.get()->type_num;
     if (og_typenum == NPY_DATETIME)
       return numpy_temporal_to_r(x, IntegerVector());
+    if (is_numpy_int64(og_typenum) && int64_as_bit64_enabled()) {
+      PyArray_DescrPtr toDescr(PyArray_DescrFromType(kNpyInt64));
+      int64_t value;
+      PyArray_CastScalarToCtype(x, (void*)&value, toDescr);
+      return make_integer64_scalar(value);
+    }
     int typenum = narrow_array_typenum(og_typenum);
     // Leave void scalars, such as structured array elements, to S3 methods.
     if (typenum == -1 || typenum == NPY_VOID) {
@@ -4623,10 +4726,27 @@ RObject pandas_nullable_copy(const PandasBuffer<T>& data,
   return output;
 }
 
+// Signed 64-bit values with options(reticulate.int64_as_bit64 = TRUE).
+template <typename T>
+RObject pandas_nullable_integer64(const PandasBuffer<T>& data,
+                                  const PandasBuffer<npy_bool>* mask) {
+  ensure_bit64_loaded();
+  NumericVector output = no_init(data.size());
+  double* out = REAL(output);
+  for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
+    bool missing = mask && (*mask)[i];
+    write_int64(&out[i], missing ? INT64_MIN : static_cast<int64_t>(data[i]));
+  }
+  set_integer64_class(output);
+  return output;
+}
+
 template <typename T, int RTYPE = INTSXP>
 RObject pandas_nullable_values(PyObject* values, PyObject* missing) {
   PandasBuffer<T> data(values);
   auto copy = [&](const PandasBuffer<npy_bool>* mask) {
+    if (std::is_same<T, int64_t>::value && int64_as_bit64_enabled())
+      return pandas_nullable_integer64(data, mask);
     // Choose the result type before allocating it. R reserves INT_MIN for NA.
     // Missing entries were filled with zero, which is always in range.
     if (RTYPE == INTSXP && sizeof(T) >= sizeof(int)) {

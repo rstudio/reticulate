@@ -5,6 +5,18 @@
 #'
 #' @return An \R object, as converted from the Python object.
 #'
+#' @section 64-bit integers:
+#' `r_to_py()` converts `bit64::integer64` vectors to Python ints and to NumPy
+#' or pandas `int64` values. The integer64 `NA` becomes -2^63.
+#'
+#' `py_to_r()` converts Python ints that don't fit in an R integer to doubles,
+#' which are inexact above 2^53. With
+#' `options(reticulate.int64_as_bit64 = TRUE)`, signed 64-bit integers from
+#' Python ints, NumPy, and pandas (`int64`, `Int64`, `int64[pyarrow]`) become
+#' `bit64::integer64` instead, if bit64 is installed. -2^63 from NumPy or
+#' pandas becomes `NA`, even where pandas does not mark it missing. Unsigned
+#' or larger integers, and -2^63 as a Python int, stay doubles.
+#'
 #' @name r-py-conversion
 #' @export
 r_to_py <- function(x, convert = FALSE) {
@@ -457,8 +469,11 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
         return(df)
     }
 
-    converted <- tryCatch(py_to_r(index$values), error = identity)
-    if (is_range && is.numeric(converted)) {
+    converted <- tryCatch(py_to_r(index$values), error = function(e)
+      if (inherits(e, "reticulate_bit64_error")) stop(e) else e)
+    if (inherits(converted, "integer64") || is_py_object(converted)) {
+      converted <- pandas_int64_row_names(index, converted, is_range)
+    } else if (is_range && is.numeric(converted)) {
       # Preserve the existing one-based adjustment for nondefault ranges.
       converted <- converted + 1
     } else if (inherits(index, c("pandas.core.indexes.datetimes.DatetimeIndex",

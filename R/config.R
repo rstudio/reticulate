@@ -65,14 +65,11 @@ py_version <- function(patch = FALSE) {
 #'
 #' @export
 py_exe <- function() {
+  current_python_config()$python
+}
 
-  # if python has already been initialized, use that
-  if (!is.null(.globals$py_config))
-    return(.globals$py_config$python)
-
-  # otherwise, guess what version of python we'd use
-  py_discover_config()$python
-
+current_python_config <- function() {
+  .globals$py_config %||% py_discover_config()
 }
 
 

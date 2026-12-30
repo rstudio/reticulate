@@ -72,12 +72,6 @@ You can also force reticulate to use an ephemeral environment by setting
 using an ephemeral environment by setting
 \code{Sys.setenv(RETICULATE_USE_MANAGED_VENV="no")}.
 
-When a project uses \code{renv::use_python()} to select a virtualenv,
-\code{py_require()} records requirements but leaves that virtualenv unchanged.
-Install the packages in the project virtualenv before running
-\code{renv::snapshot()}. The snapshot records the packages installed there.
-Packages installed in a separate ephemeral environment are not included.
-
 The ephemeral virtual environment is not created until the user interacts
 with Python for the first time in the R session, typically when \code{import()} is
 first called.

@@ -90,7 +90,3 @@ The \code{\link[=py_config]{py_config()}} function will also provide a short not
 activated.
 }
 
-\seealso{
-\code{\link[=conda_create]{conda_create()}} to create a Conda environment with a specific
-\code{python_version} before selecting it with \code{use_condaenv()}.
-}

@@ -124,16 +124,21 @@ model_to_dot <- function(x, ...) {
 }
 ```
 
-In a managed environment, calling `py_require()` to add packages after
-Python starts activates a new ephemeral environment with the additional
-requirements. If the user selects their own environment, they need to
-install the packages in that environment.
+Calling `py_require()` after Python has initialized causes reticulate to
+activate a new ephemeral virtual environment containing the additional
+requirements. Only adding packages is permitted after Python has initialized;
+calling `py_require()` with `action="set"` or `action="remove"` is not possible.
 
 ## Delay Loading Python Modules
 
-When Python has yet to start, `import(..., delay_load = TRUE)` defers
-the import until the module is first used. This gives users a chance to
-select an interpreter after loading your R package.
+If your R package wraps Python modules, it's common to import them within
+`.onLoad()`. Use the `delay_load` flag in `import()` to allow:
+
+1.  Successful R package loading even when Python packages are not installed
+    (important for CRAN testing).
+2.  Users to specify their Python installation before using your package.
+
+Example:
 
 ``` r
 scipy <- NULL
@@ -144,20 +149,8 @@ scipy <- NULL
 }
 ```
 
-If Python is already running, `import()` tries to import the module
-immediately, even with `delay_load = TRUE`. A missing module can then
-prevent your R package from loading.
-
-For an optional dependency, put the import inside the function that needs
-it. Other functions in your package will still work if the module is missing.
-
-``` r
-softmax <- function(x) {
-  reticulate::py_require("scipy")
-  special <- reticulate::import("scipy.special")
-  special$softmax(x)
-}
-```
+Without `delay_load`, Python would load immediately, preventing users from
+configuring their environment.
 
 ## Installing Python Dependencies
 
@@ -166,8 +159,8 @@ However, for users who prefer to manually manage a Python installation, you can
 document what Python packages are required.
 
 The `py_install()` function provides a high-level interface for installing
-Python packages. By default, it looks for the virtualenv or Conda environment
-associated with `py_exe()`. See `?py_install` for details.
+Python packages. By default, it uses the selected Python interpreter's
+virtualenv or Conda environment. See `?py_install` for details.
 
 ``` r
 library(reticulate)
@@ -190,9 +183,16 @@ Note that calling `py_install()` on an ephemeral environment generated from
 
 To ensure your package is well behaved on CRAN:
 
-1.  Defer imports until the module is needed, as described in
-    [Delay Loading Python Modules](#delay-loading-python-modules). This lets
-    the R package load even when an optional module is missing.
+1.  Use `delay_load` to defer module loading:
+
+    ``` r
+    scipy <- NULL
+
+    .onLoad <- function(libname, pkgname) {
+      # delay load foo module (will only be loaded when accessed via $)
+      scipy <<- reticulate::import("scipy", delay_load = TRUE)
+    }
+    ```
 
 2.  Skip tests when required modules are unavailable:
 

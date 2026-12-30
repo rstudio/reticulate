@@ -34,13 +34,15 @@ py_install_method_detect <- function(envname, conda = "auto") {
 #'
 #' @param packages A vector of Python packages to install.
 #'
-#' @param envname The name or path of the target environment. With the default
-#'   `NULL`, `py_install()` looks for the virtualenv or Conda environment
-#'   associated with [py_exe()]. See **Details** for how to locate it.
+#' @param envname The name or path of the target environment. When `NULL`
+#'   (the default), `py_install()` uses the selected Python interpreter's
+#'   virtualenv or Conda environment. If there isn't one, it uses the environment
+#'   named by `RETICULATE_PYTHON_ENV`, or `r-reticulate` if that variable is unset.
 #'
 #' @param method Installation method. With `"auto"`, reticulate checks for
 #'   an existing virtualenv or Conda environment before choosing a method to
-#'   create a new one.
+#'   create a new one. If `envname` is `NULL` and the selected interpreter
+#'   belongs to an environment, its type overrides `method`.
 #'
 #' @param python_version The requested Python version. For virtualenvs, this
 #'   applies only when creating a new environment.
@@ -61,19 +63,9 @@ py_install_method_detect <- function(envname, conda = "auto") {
 #'   incompatible--distribution channel. (`ignore_installed` is an alias for
 #'   `pip_ignore_installed`, `pip_ignore_installed` takes precedence).
 #'
-#' @details
-#' If you omit `envname`, check [py_exe()] for the Python executable.
-#' If it belongs to a virtualenv or Conda environment, `py_install()` uses
-#' that environment and its installation method. Otherwise the default name
-#' comes from `RETICULATE_PYTHON_ENV`, or `r-reticulate` if unset.
-#'
-#' Named virtualenvs live under [virtualenv_root()]. For example,
-#' `virtualenv_python("r-reticulate")` returns the expected path to its
-#' Python executable. For an existing Conda environment, use
-#' `conda_python("r-reticulate")` or list the paths with [conda_list()].
-#'
-#' If reticulate has already initialized a managed environment, use
-#' [py_require()] to add packages to the current session.
+#' @details If reticulate has already initialized a managed environment, use
+#' [py_require()] to add packages to the current session. With its default
+#' arguments, `py_install()` issues a warning and calls `py_require()` for you.
 #'
 #' @seealso
 #'   [conda_install()], for installing packages into conda environments.

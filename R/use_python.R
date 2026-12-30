@@ -74,10 +74,6 @@
 #'   request is taken as a hint only, and scanning for other versions will still
 #'   proceed. A value of `NULL` (the default), is equivalent to `TRUE`.
 #'
-#' @seealso
-#'   [conda_create()] to create a Conda environment with a specific
-#'   `python_version` before selecting it with `use_condaenv()`.
-#'
 #' @importFrom utils file_test
 #'
 #' @export

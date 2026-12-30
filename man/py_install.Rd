@@ -19,13 +19,15 @@ py_install(
 \arguments{
 \item{packages}{A vector of Python packages to install.}
 
-\item{envname}{The name or path of the target environment. With the default
-\code{NULL}, \code{py_install()} looks for the virtualenv or Conda environment
-associated with \code{\link[=py_exe]{py_exe()}}. See \strong{Details} for how to locate it.}
+\item{envname}{The name or path of the target environment. When \code{NULL}
+(the default), \code{py_install()} uses the selected Python interpreter's
+virtualenv or Conda environment. If there isn't one, it uses the environment
+named by \code{RETICULATE_PYTHON_ENV}, or \code{r-reticulate} if that variable is unset.}
 
 \item{method}{Installation method. With \code{"auto"}, reticulate checks for
 an existing virtualenv or Conda environment before choosing a method to
-create a new one.}
+create a new one. If \code{envname} is \code{NULL} and the selected interpreter
+belongs to an environment, its type overrides \code{method}.}
 
 \item{conda}{The path to a \code{conda} executable. Use \code{"auto"} to allow
 \code{reticulate} to automatically find an appropriate \code{conda} binary.
@@ -54,18 +56,9 @@ incompatible--distribution channel. (\code{ignore_installed} is an alias for
 Install Python packages into a virtual environment or Conda environment.
 }
 \details{
-If you omit \code{envname}, check \code{\link[=py_exe]{py_exe()}} for the Python executable.
-If it belongs to a virtualenv or Conda environment, \code{py_install()} uses
-that environment and its installation method. Otherwise the default name
-comes from \code{RETICULATE_PYTHON_ENV}, or \code{r-reticulate} if unset.
-
-Named virtualenvs live under \code{\link[=virtualenv_root]{virtualenv_root()}}. For example,
-\code{virtualenv_python("r-reticulate")} returns the expected path to its
-Python executable. For an existing Conda environment, use
-\code{conda_python("r-reticulate")} or list the paths with \code{\link[=conda_list]{conda_list()}}.
-
 If reticulate has already initialized a managed environment, use
-\code{\link[=py_require]{py_require()}} to add packages to the current session.
+\code{\link[=py_require]{py_require()}} to add packages to the current session. With its default
+arguments, \code{py_install()} issues a warning and calls \code{py_require()} for you.
 }
 \seealso{
 \code{\link[=conda_install]{conda_install()}}, for installing packages into conda environments.

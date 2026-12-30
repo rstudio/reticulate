@@ -76,3 +76,27 @@ nul = Command('a\\x00b')
   expect_identical(command(), 1L)
 })
 
+test_that("a Python float NaN is a missing value in an array of strings", {
+  skip_if_no_numpy()
+  arrays <- py_run_string("
+import numpy as np, pickle
+nans = [np.nan, pickle.loads(pickle.dumps(np.nan)), np.float64('nan')]
+strings = []
+for x in nans:
+    strings.append(np.array(['a', x, 'b'], dtype=object))
+numbers = np.array([1, nans[1]], dtype=object)
+", local = TRUE)
+  for (x in arrays$strings)
+    expect_identical(x, array(c("a", NA, "b")))
+  expect_identical(arrays$numbers, array(list(1L, NaN)))
+})
+
+test_that("unpickled pandas string columns convert to character vectors", {
+  skip_if_no_pandas()
+  df <- py_run_string("
+import pandas as pd, pickle
+df = pd.DataFrame({'x': pd.Series(['a', float('nan')], dtype='object')})
+df = pickle.loads(pickle.dumps(df))
+", local = TRUE)$df
+  expect_identical(df$x, c("a", NA))
+})

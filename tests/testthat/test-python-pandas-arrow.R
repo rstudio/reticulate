@@ -57,6 +57,8 @@ test_that("Arrow-backed pandas columns keep names, slices, and chunks", {
   expect_identical(py_to_r(named), c(a = 1L, b = NA))
 
   for (case in list(list("[1, 2, None, 3]", "int64", c(2L, NA, NA, 3L)),
+                    list("[0, 1.5, float('nan'), 2]", "float64", c(1.5, NaN, NaN, 2)),
+                    list("[True, False, True, False]", "bool", c(FALSE, TRUE, TRUE, FALSE)),
                     list("['a', 'b', None, 'c']", "string", c("b", NA, NA, "c")))) {
     series <- arrow_series(case[[1]], case[[2]])
     chunked <- pd$concat(list(series$iloc[py_eval("slice(1, 3)", convert = FALSE)],

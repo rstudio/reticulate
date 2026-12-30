@@ -1209,3 +1209,37 @@ test_that("fractional keys select the matching pandas label", {
   expect_identical(py_to_r(s$loc[1]), "one")
   expect_identical(py_to_r(s$loc[c(0.5, 1)]$tolist()), c("half", "one"))
 })
+
+test_that("item assignment works on R-owned pandas DataFrames and Series", {
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+
+  df <- pd$DataFrame(dict(a = 1:2))
+  df["z"] <- 0
+  df["a"] <- 3:4
+  py_set_item(df, "w", 5L)
+  expect_identical(py_to_r(df$a$tolist()), c(3L, 4L))
+  expect_identical(py_to_r(df$z$tolist()), c(0, 0))
+  expect_identical(py_to_r(df$w$tolist()), c(5L, 5L))
+
+  s <- pd$Series(c(1L, 2L))
+  s[0L] <- 9L
+  py_set_item(s, 1L, 8L)
+  expect_identical(py_to_r(s$tolist()), c(9L, 8L))
+
+  if (pandas_version() >= "3.0") {
+    cow_df <- pd$DataFrame(dict(a = 1:2))
+    cow_s <- cow_df[["a"]]
+    cow_s[0L] <- 99L
+    expect_identical(py_to_r(cow_s$tolist()), c(99L, 2L))
+    expect_identical(py_to_r(cow_df$a$tolist()), 1:2)
+  }
+
+  expect_error(df["bad"] <- 1:3, class = "python.builtin.ValueError")
+  expect_identical(py_eval("1 + 1"), 2L)
+
+  d <- dict(a = 1L)
+  d["b"] <- 2L
+  py_set_item(d, "c", 3L)
+  expect_identical(py_to_r(d), list(a = 1L, b = 2L, c = 3L))
+})

@@ -6,6 +6,10 @@
   chunk. Only use trusted caches because restoring objects can execute
   code. See `?cache_eng_python` (@tmastny, #167, @leogama, #1210).
 
+- `py$x <- value` now assigns to Python even when it is the first use of
+  Python in an R session. Previously, it could create an R list named `py`
+  and leave `x` undefined in Python (#1334).
+
 - Nested calls to `py_capture_output()` now work with Python loggers that
   read directly from `sys.stderr`, including dill's logger.
 

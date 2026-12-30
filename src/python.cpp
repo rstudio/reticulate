@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <Rcpp/unwindProtect.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -2146,9 +2147,10 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
 
     // The remaining conversions need a Fortran-order source array.
-    // PyArray_FromAny steals the descriptor.
+    // PyArray_FromAny steals the descriptor. NULL keeps the array's own one,
+    // which a StringDType needs for its missing values.
     npy_intp len = PyArray_SIZE(array);
-    PyArray_Descr* descr = PyArray_DescrFromType(typenum);
+    PyArray_Descr* descr = typenum == NPY_VSTRING ? NULL : PyArray_DescrFromType(typenum);
     array = (PyArrayObject*) PyArray_FromAny(
       (PyObject*) array, descr, 0, 0,
       NPY_ARRAY_FARRAY_RO | NPY_ARRAY_FORCECAST, NULL);
@@ -2195,7 +2197,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           throw PythonException(py_fetch_error());
         }
 
-        PyObjectPtr na(get_pandas_na());
+        PyObjectPtr na(typenum == NPY_VSTRING
+          ? get_optional_attr((PyObject*) PyArray_DESCR(array), "na_object")
+          : get_pandas_na());
         for (int i=0; i<len; i++) {
           PyObjectPtr el(PyIter_Next(iter)); // returns an scalar array.
           PyObjectPtr pyStr(PyObject_CallMethod(el, "item", NULL));
@@ -5418,6 +5422,105 @@ PyObjectRef r_convert_date(DateVector dates, bool convert) {
 
 }
 
+namespace {
+
+SEXP check_posixt_interrupt(void*) {
+  R_CheckUserInterrupt();
+  return R_NilValue;
+}
+
+} // end anonymous namespace
+
+// [[Rcpp::export]]
+PyObjectRef r_convert_posixt(SEXP seconds, SEXP tz) {
+
+  GILScope _gil;
+
+  Shield<SEXP> names(Rf_getAttrib(seconds, R_NamesSymbol));
+  Shield<SEXP> coerced(TYPEOF(seconds) == REALSXP
+                         ? seconds
+                         : Rf_coerceVector(seconds, REALSXP));
+
+  R_xlen_t n = XLENGTH(coerced);
+  const auto* data = static_cast<const double*>(DATAPTR_OR_NULL(coerced));
+
+  PyObjectPtr py_tz;
+  if (tz == R_NilValue) {
+    Py_IncRef(Py_None);
+    py_tz.assign(Py_None);
+  } else {
+    PyObject* tz_obj = PyObjectRef(tz).get();
+    Py_IncRef(tz_obj);
+    py_tz.assign(tz_obj);
+  }
+
+  PyObjectPtr fromtimestamp;
+  auto convert_element = [&](double t) -> PyObject* {
+    if (ISNAN(t)) {
+      Py_IncRef(Py_None);
+      return Py_None;
+    }
+
+    if (fromtimestamp.is_null()) {
+      PyObjectPtr datetime_mod(PyImport_ImportModule("datetime"));
+      if (datetime_mod.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr datetime_cls(PyObject_GetAttrString(datetime_mod, "datetime"));
+      if (datetime_cls.is_null())
+        throw PythonException(py_fetch_error());
+      fromtimestamp.assign(PyObject_GetAttrString(datetime_cls, "fromtimestamp"));
+      if (fromtimestamp.is_null())
+        throw PythonException(py_fetch_error());
+    }
+
+    PyObjectPtr py_time(PyFloat_FromDouble(t));
+    if (py_time.is_null())
+      throw PythonException(py_fetch_error());
+
+    PyObject* py_dt = PyObject_CallFunctionObjArgs(
+      fromtimestamp.get(), py_time.get(), py_tz.get(), NULL);
+    if (py_dt == NULL)
+      throw PythonException(py_fetch_error());
+
+    return py_dt;
+  };
+
+  if (names != R_NilValue) {
+    PyObjectPtr dict(PyDict_New());
+    if (dict.is_null())
+      throw PythonException(py_fetch_error());
+
+    for (R_xlen_t i = 0; i < n; ++i) {
+      if (i % 32 == 0)
+        Rcpp::unwindProtect(check_posixt_interrupt, NULL);
+      double t = data ? data[i] : REAL_ELT(coerced, i);
+      PyObjectPtr item(convert_element(t));
+      Shield<SEXP> key(STRING_ELT(names, i));
+      const char* name = as_python_dict_key(key);
+      if (PyDict_SetItemString(dict, name, item) != 0)
+        throw PythonException(py_fetch_error());
+    }
+
+    return py_ref(dict.detach(), false);
+  }
+
+  PyObjectPtr list(PyList_New(n));
+  if (list.is_null())
+    throw PythonException(py_fetch_error());
+
+  for (R_xlen_t i = 0; i < n; ++i) {
+    if (i % 32 == 0)
+      Rcpp::unwindProtect(check_posixt_interrupt, NULL);
+    double t = data ? data[i] : REAL_ELT(coerced, i);
+    // PyList_SetItem steals the reference returned by convert_element.
+    if (PyList_SetItem(list, i, convert_element(t)) != 0)
+      throw PythonException(py_fetch_error());
+  }
+
+  return py_ref(list.detach(), false);
+
+}
+
 
 // [[Rcpp::export]]
 SEXP py_list_length(PyObjectRef x) {
@@ -5639,8 +5742,13 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   { // open scope so we can invoke c++ destructors before
     // calling UNPROTECT on the out object
 
-  // List to return
-  std::vector<RObject> list;
+  // List to return, extended as needed
+  RObject list = Rf_allocVector(VECSXP, 64);
+  R_xlen_t list_size = 0;
+
+  // skip the default function, unless it's being traced
+  bool is_identity = !Rf_isObject(f) &&
+    (SEXP) f == reticulate_get_var(Rf_install("identity"), R_BaseEnv);
 
   // get the iterator
   PyObjectPtr iterator(PyObject_GetIter(x));
@@ -5651,6 +5759,10 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   int outType = simplify && convert ? NILSXP : VECSXP;
   // loop over it
   while (true) {
+
+    // calling an R function checks for interrupts and time limits
+    if (is_identity && list_size % 32 == 0)
+      Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
 
     // check next item
     PyObjectPtr item(PyIter_Next(iterator));
@@ -5664,8 +5776,9 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
     }
 
     // get sexp (PyObjectRef or converted r obj)
-    SEXP ret = py_to_r(item, convert);
-    RObject value = f(ret);
+    RObject value = py_to_r(item, convert);
+    if (!is_identity)
+      value = f(value);
 
     // Check each result while collecting, including the first one.
     if (outType == NILSXP) {
@@ -5685,54 +5798,59 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
         (TYPEOF(value) != outType || Rf_isObject(value) || Rf_xlength(value) != 1))
       outType = VECSXP;
 
-    list.push_back(value);
+    if (list_size == Rf_xlength(list))
+      list = Rcpp::unwindProtect([&] {
+        return Rf_xlengthgets(list, 2 * list_size);
+      });
+    SET_VECTOR_ELT(list, list_size++, value);
   }
 
-  auto list_size = list.size();
   if (list_size == 0)
     outType = VECSXP;
   // allocate an R object of type outType
   // copy over the list elements
-  out = PROTECT(Rf_allocVector(outType, list_size));
+  out = PROTECT(Rcpp::unwindProtect([&] {
+    return Rf_allocVector(outType, list_size);
+  }));
   switch (outType)
   {
   case LGLSXP: {
       int *pout = LOGICAL(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = LOGICAL_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = LOGICAL_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case INTSXP: {
       int *pout = INTEGER(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = INTEGER_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = INTEGER_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case REALSXP: {
       double *pout = REAL(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = REAL_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = REAL_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case CPLXSXP: {
       Rcomplex *pout = COMPLEX(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = COMPLEX_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = COMPLEX_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case STRSXP: {
-      for (size_t i = 0; i < list_size; i++)
-          SET_STRING_ELT(out, i, STRING_ELT(list[i], 0));
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_STRING_ELT(out, i, STRING_ELT(VECTOR_ELT(list, i), 0));
       break;
   }
 
   case VECSXP: {
-      for (size_t i = 0; i < list_size; i++)
-          SET_VECTOR_ELT(out, i, list[i]);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_VECTOR_ELT(out, i, VECTOR_ELT(list, i));
       break;
   }
 

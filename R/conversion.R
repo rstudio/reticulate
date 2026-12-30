@@ -458,6 +458,21 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
       }
     }
 
+    # int64 labels arrive as doubles, and as.character(100000) is "1e+05".
+    # Check the bounds without allocating two vectors the size of the index.
+    # Including zero keeps min() and max() defined for empty indexes.
+    if (is.double(converted) && !is.object(converted) &&
+        (is_range ||
+         isTRUE(tryCatch(py_to_r(index$dtype$kind) %in% c("i", "u"),
+                         error = function(e) FALSE))) &&
+        isTRUE(min(0, converted) >= -.Machine$integer.max &&
+               max(0, converted) <= .Machine$integer.max)) {
+      converted <- as.integer(converted)
+      # Shifted range labels stay text, so they don't return as other integers.
+      if (is_range)
+        converted <- as.character(converted)
+    }
+
     if (is.character(converted) || is.numeric(converted) ||
         inherits(converted, "POSIXct")) {
       # Check for missing values before formatting turns NaN into "NaN".
@@ -538,20 +553,6 @@ r_to_py.sparseMatrix <- function(x, convert = FALSE) {
   r_to_py(x, convert = convert)
 }
 
-prepare_scipy_sparse_matrix <- function(x, compressed) {
-  if (as_r_value(x$dtype$kind) %in% c("b", "i", "u")) {
-    # Combine duplicates before casting so SciPy applies Boolean OR and
-    # integer overflow rules. This also sorts the indices for CSC and CSR.
-    x <- x$copy()
-    x$sum_duplicates()
-    # Matrix stores doubles. Converting through R integers would lose INT_MIN.
-    x$data <- x$data$astype("float64")
-  } else if (compressed) {
-    x <- x$sorted_indices()
-  }
-  x
-}
-
 # Conversion between `Matrix::dgCMatrix` and `scipy.sparse.csc.csc_matrix`.
 # Scipy CSC Matrix: https://docs.scipy.org/doc/scipy/reference/generated/scipy.sparse.csc_matrix.html
 
@@ -582,9 +583,7 @@ r_to_py.dgCMatrix <- function(x, convert = FALSE) {
 #' @importFrom methods new
 #' @export
 py_to_r.scipy.sparse.csc.csc_matrix <- function(x) {
-  disable_conversion_scope(x)
-
-  x <- prepare_scipy_sparse_matrix(x, compressed = TRUE)
+  x <- import("rpytools.sparse", convert = FALSE)$prepare_matrix(x)
   new(
     "dgCMatrix",
     i = as.integer(as_r_value(x$indices)),
@@ -624,9 +623,7 @@ r_to_py.dgRMatrix <- function(x, convert = FALSE) {
 
 #' @export
 py_to_r.scipy.sparse.csr.csr_matrix <- function(x) {
-  disable_conversion_scope(x)
-
-  x <- prepare_scipy_sparse_matrix(x, compressed = TRUE)
+  x <- import("rpytools.sparse", convert = FALSE)$prepare_matrix(x)
   new(
     "dgRMatrix",
     j = as.integer(as_r_value(x$indices)),
@@ -670,9 +667,7 @@ r_to_py.dgTMatrix <- function(x, convert = FALSE) {
 #' @importFrom methods new
 #' @export
 py_to_r.scipy.sparse.coo.coo_matrix <- function(x) {
-  disable_conversion_scope(x)
-
-  x <- prepare_scipy_sparse_matrix(x, compressed = FALSE)
+  x <- import("rpytools.sparse", convert = FALSE)$prepare_matrix(x)
   new(
     "dgTMatrix",
     i = as.integer(as_r_value(x$row)),

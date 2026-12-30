@@ -331,6 +331,7 @@ test_that("Boolean and integer Scipy sparse matrices convert to numeric matrices
       expect_true(is(result, classes[[format]]), info = info)
       expect_identical(sort(result@x), sort(data), info = info)
       expect_identical(unname(as.matrix(result)), expected, info = info)
+      expect_identical(py_to_r(x$dtype$name), dtype, info = info)
 
       empty <- py_to_r(sp$coo_matrix(tuple(2L, 3L), dtype = dtype)$asformat(format))
       expect_true(is(empty, classes[[format]]), info = info)
@@ -350,7 +351,8 @@ test_that("Repeated sparse entries are combined in the original SciPy dtype", {
   cases <- list(
     bool = c(1, 1, 1, 1),
     int8 = c(127, 5, 1, -128),
-    uint8 = c(255, 5, 1, 0)
+    uint8 = c(255, 5, 1, 0),
+    float64 = c(1.25, 5, 0.75, 2)
   )
 
   for (dtype in names(cases)) {
@@ -381,6 +383,22 @@ test_that("Repeated sparse entries are combined in the original SciPy dtype", {
       expect_equal(as.numeric(py_to_r(x$data)), values[1:3], info = info)
     }
   }
+})
+
+test_that("Sparse conversion uses the current coordinates after reassignment", {
+  skip_on_cran()
+  skip_if_no_scipy()
+
+  sp <- import("scipy.sparse", convert = FALSE)
+  data <- np_array(matrix(c(127, 1), nrow = 1L), "int8")
+  coo <- sp$coo_matrix(data)
+  csr <- sp$csr_matrix(data)
+  # SciPy can cache this flag even when the indices subsequently change.
+  invisible(csr$has_canonical_format)
+  coo$col <- np_array(c(0L, 0L))
+  csr$indices <- np_array(c(0L, 0L))
+  for (x in list(coo, csr))
+    expect_identical(as.matrix(py_to_r(x))[1, 1], -128)
 })
 
 test_that("Complex Scipy sparse matrices are still rejected", {

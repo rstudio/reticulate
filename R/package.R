@@ -417,29 +417,17 @@ check_virtualenv_required_packages <- function(config) {
     ), call. = FALSE)
   }
 
-  # uv pip doesn't have an option to produce structured output,
-  # the best we can do is parse using a regex.
-  # the output contains lines like:
-  # > Would install <n> packages
-  # we use that to determine if any packages would be installed
-  pattern <- "Would install (\\d+) package(s)?"
-  would_install <- any(grepl(pattern, pip_output))
-
-  if (would_install) {
-    # subset the py_require()$packages vector to keep only those that
-    # match output from `uv pip install`.
-
-    # keep lines that list package versions like " + docutils==1.2.3"
-    would_install_pkgs <- grep("==", pip_output, fixed = TRUE, value = TRUE)
-
-    # extract just the package name like "docutils"
-    would_install_pkgs <- sub("(...)([^=]+)(==.*)", "\\2", would_install_pkgs)
-
-    # subset packages to keep only entries found in `uv pip` output.
-    would_install_pkgs <- packages[
-      vapply(packages, function(pkg) any(startsWith(pkg, would_install_pkgs)), TRUE,
-             USE.NAMES = FALSE)
-    ]
+  # uv marks installs with "+" and reinstalls with "~". Skip removals.
+  changes <- grep("^ [+~] ", pip_output, value = TRUE)
+  if (length(changes)) {
+    # With --no-deps, every addition was requested. For a bare path or URL
+    # without a declared name, report the distribution name supplied by uv.
+    would_install_names <- py_requirement_name(substring(changes, 4L))
+    package_names <- py_requirement_name(packages)
+    would_install_pkgs <- c(
+      packages[package_names %in% would_install_names],
+      setdiff(would_install_names, package_names)
+    )
     warning_or_startup_message(
       "Some Python package requirements declared via `py_require()` are not",
       " installed in the selected Python environment: (", config$python, ")\n",

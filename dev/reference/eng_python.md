@@ -119,6 +119,11 @@ modified behavior.
 - `fig.width`, `fig.height` (both are 7; numeric): Width and height of
   the plot (in inches), to be used in the graphics device.
 
+- `fig.process` (`NULL`; function): A function to post-process saved
+  figure files. It receives the figure file path (and optionally
+  `options` or individual chunk options as named arguments) and must
+  return a single character string.
+
 - `label`: The chunk label for each chunk is assumed to be unique within
   the document. This is especially important for cache and plot
   filenames, because these filenames are based on chunk labels. Chunks

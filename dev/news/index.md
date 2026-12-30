@@ -302,6 +302,12 @@
 - In Python chunks, knitr now preserves the order of printed text and
   Matplotlib plots displayed with `plt.show()` inside a loop.
 
+- Python knitr chunks now respect the `fig.process` chunk option,
+  invoking it for each saved figure device with `options$fig.cur` set
+  and using the returned path for the included figure
+  ([@greglum](https://github.com/greglum),
+  [\#1007](https://github.com/rstudio/reticulate/issues/1007)).
+
 - In Python chunks, `fig.show = "hold"` now groups saved figures after
   the code and text output. Hidden text no longer splits the code into
   separate blocks. Figure filenames now count from one in each chunk

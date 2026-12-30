@@ -144,6 +144,10 @@ or end of a source code block in the output.</p></li>
 <li><p><code>dpi</code> (72; numeric): The DPI (dots per inch) for bitmap devices (dpi * inches = pixels).</p></li>
 <li><p><code>fig.width</code>, <code>fig.height</code> (both are 7; numeric): Width and height of the plot
 (in inches), to be used in the graphics device.</p></li>
+<li><p><code>fig.process</code> (<code>NULL</code>; function): A function to post-process saved figure
+files. It receives the figure file path (and optionally <code>options</code> or
+individual chunk options as named arguments) and must return a single
+character string.</p></li>
 <li><p><code>label</code>: The chunk label for each chunk is assumed to be unique within the
 document. This is especially important for cache and plot filenames, because
 these filenames are based on chunk labels. Chunks without labels will be

@@ -13,6 +13,11 @@
   [@leogama](https://github.com/leogama),
   [\#1210](https://github.com/rstudio/reticulate/issues/1210)).
 
+- `py$x <- value` now assigns to Python even when it is the first use of
+  Python in an R session. Previously, it could create an R list named
+  `py` and leave `x` undefined in Python
+  ([\#1334](https://github.com/rstudio/reticulate/issues/1334)).
+
 - Nested calls to
   [`py_capture_output()`](https://rstudio.github.io/reticulate/dev/reference/py_capture_output.md)
   now work with Python loggers that read directly from `sys.stderr`,

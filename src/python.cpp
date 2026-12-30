@@ -5668,7 +5668,9 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
       outType = VECSXP;
 
     if (list_size == Rf_xlength(list))
-      list = Rf_xlengthgets(list, 2 * list_size);
+      list = Rcpp::unwindProtect([&] {
+        return Rf_xlengthgets(list, 2 * list_size);
+      });
     SET_VECTOR_ELT(list, list_size++, value);
   }
 
@@ -5676,7 +5678,9 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
     outType = VECSXP;
   // allocate an R object of type outType
   // copy over the list elements
-  out = PROTECT(Rf_allocVector(outType, list_size));
+  out = PROTECT(Rcpp::unwindProtect([&] {
+    return Rf_allocVector(outType, list_size);
+  }));
   switch (outType)
   {
   case LGLSXP: {

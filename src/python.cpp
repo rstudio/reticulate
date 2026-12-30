@@ -1650,6 +1650,7 @@ SEXP py_to_r_wrapper(SEXP x) {
 struct ConversionPath {
   PyObject* object;
   const ConversionPath* parent;
+  mutable bool stack_checked; // Siblings share the same stack depth.
 };
 
 SEXP py_to_r_cpp(PyObject* x, bool simple,
@@ -2032,13 +2033,18 @@ SEXP py_to_r_cpp(PyObject* x, bool simple, const ConversionPath* parent) {
     ++depth;
   }
   // A long cycle can exhaust the stack before the first repeated object.
-  // Check every 32 levels with 64 KiB of headroom. Catch R's jump here
-  // so C++ destructors run even when converting arguments to an R callback.
-  if (depth && depth % 32 == 0 &&
-      !R_ToplevelExec([](void*) { R_CheckStack2(64 * 1024); }, NULL))
-    stop("Python object is nested too deeply to convert to R. "
-         "Use convert = FALSE to keep it as a Python object.");
-  const ConversionPath container{x, parent};
+  // Check every 32 levels with 64 KiB of headroom. Catch the condition
+  // locally so C++ destructors run even when converting callback arguments.
+  if (parent && depth % 32 == 0 && !parent->stack_checked) {
+    SEXP error = R_tryCatchError(
+      [](void*) { R_CheckStack2(64 * 1024); return R_NilValue; }, NULL,
+      [](SEXP condition, void*) { return condition; }, NULL);
+    if (error != R_NilValue)
+      stop("Python object is nested too deeply to convert to R. "
+           "Use convert = FALSE to keep it as a Python object.");
+    parent->stack_checked = true;
+  }
+  const ConversionPath container{x, parent, false};
 
   // list
   if (PyList_CheckExact(x)) {

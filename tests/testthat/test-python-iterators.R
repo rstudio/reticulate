@@ -173,3 +173,16 @@ test_that("iterator simplification checks the first result", {
   expect_identical(iterate(py_eval("iter([1, 2])"), simplify = FALSE),
                    list(1L, 2L))
 })
+
+test_that("iterate() handles long iterators and late type changes", {
+  skip_if_no_python()
+
+  expect_identical(iterate(py_eval("range(200)")), 0:199)
+  expect_identical(iterate(py_eval("range(200)"), function(x) x + 1L), 1:200)
+  expect_identical(iterate(py_eval("(str(i) for i in range(200))")),
+                   as.character(0:199))
+  expect_identical(iterate(py_eval("(i if i < 199 else 'a' for i in range(200))")),
+                   c(as.list(0:198), "a"))
+  expect_error(iterate(py_eval("(1 // (150 - i) for i in range(200))")),
+               "ZeroDivisionError")
+})

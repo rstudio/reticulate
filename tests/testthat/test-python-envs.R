@@ -164,6 +164,21 @@ test_that("conda utility functions work as expected", {
 
 })
 
+test_that("conda_list ignores console output cleared before the JSON", {
+  root <- withr::local_tempdir()
+  conda <- file.path(root, "conda")
+  file.create(conda)
+  testthat::local_mocked_bindings(
+    system2 = function(command, args, ...) {
+      if (identical(args, c("info", "--base")))
+        return(root)
+      c("", "D:\\>doskey net=abc", "", "D:\\>cls", "\f{", '  "envs": ["analysis"]', "}")
+    },
+    .package = "base"
+  )
+  expect_identical(conda_list(conda)$name, "analysis")
+})
+
 test_that("virtualenv utility functions work as expected", {
   skip_if_no_test_environments()
 
@@ -453,4 +468,21 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
     expect_true(all(orig_parts %in% parts))
     expect_false("WARNING: activation failed" %in% parts)
   }
+})
+
+test_that("use_condaenv() accepts a path to an environment named python*", {
+  env <- file.path(withr::local_tempdir(), "python311")
+  dir.create(file.path(env, "conda-meta"), recursive = TRUE)
+
+  expect_no_error(use_condaenv(env, required = FALSE))
+  expect_error(use_condaenv(env, required = TRUE), "does not exist")
+
+  dir.create(file.path(env, "bin"))
+  python <- file.path(env, if (is_windows()) "python.exe" else "bin/python")
+  file.create(python)
+  used <- NULL
+  testthat::local_mocked_bindings(use_python = function(python, ...) used <<- python)
+
+  expect_no_warning(use_condaenv(env, required = TRUE))
+  expect_identical(used, normalizePath(python, winslash = "/"))
 })

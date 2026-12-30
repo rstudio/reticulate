@@ -349,6 +349,12 @@
   [`as.character()`](https://rdrr.io/r/base/character.html) still
   returns the underlying value.
 
+- [`py_versions_windows()`](https://rstudio.github.io/reticulate/dev/reference/py_versions_windows.md)
+  now skips Python 2 entries in the PythonCore registry key that lack an
+  architecture tag. A stale installation could previously prevent
+  discovery of other Python versions
+  ([\#405](https://github.com/rstudio/reticulate/issues/405)).
+
 - Python background threads can now pass a keyword argument named `f` to
   an R callback. Previously, Python raised a `TypeError`.
 

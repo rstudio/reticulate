@@ -1,4 +1,4 @@
-in_fresh_r <- function(code, python = NULL, delay_numpy = FALSE) {
+in_fresh_r <- function(code, python = NULL, delay_numpy = FALSE, ...) {
   source_path <- if (pkgload::is_dev_package("reticulate"))
     getNamespaceInfo("reticulate", "path")
 
@@ -6,7 +6,7 @@ in_fresh_r <- function(code, python = NULL, delay_numpy = FALSE) {
     if (!is.null(python))
       Sys.setenv(RETICULATE_PYTHON = python)
     if (!is.null(path))
-      pkgload::load_all(path, export_all = FALSE, helpers = FALSE)
+      pkgload::load_all(path, export_all = FALSE, helpers = FALSE, quiet = TRUE)
 
     if (delay_numpy) {
       # Hide NumPy during discovery, then let Python import the real package.
@@ -19,5 +19,5 @@ in_fresh_r <- function(code, python = NULL, delay_numpy = FALSE) {
     }
 
     eval(code, globalenv())
-  }, args = list(source_path, substitute(code), python, delay_numpy))
+  }, args = list(source_path, substitute(code), python, delay_numpy), ...)
 }

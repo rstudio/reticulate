@@ -147,3 +147,41 @@ def invoke(f, collect):
   expect_identical(make(), 42L)
 })
 
+test_that("R primitive functions can be called from Python", {
+  skip_if_no_python()
+
+  expect_identical(py_eval("r.sum(1, 2, 3)"), 6L)
+  expect_identical(py_eval("r.sum(self=1, other=2)"), 3L)
+  expect_identical(py_eval("r.log(100, base=10)"), 2)
+  expect_identical(py_eval("lambda f: list(map(f, [-1, 2]))")(abs), 1:2)
+  expect_identical(test$invokeOnThread(sum, 1L, 2L), 3L)
+  expect_error(py_eval("r.sqrt('a')"), class = "python.builtin.RuntimeError")
+})
+
+test_that("Python returns the original R primitive on a round trip", {
+  skip_if_no_python()
+
+  expect_identical(py_to_r(r_to_py(sum)), sum)
+  expect_identical(py_to_r(r_to_py(return, convert = TRUE)), return)
+  expect_identical(py_to_r(r_to_py(list(f = sum)))$f, sum)
+  expect_identical(test$reflect(sum), sum)
+
+  box <- import("types")$SimpleNamespace(f = sum)
+  expect_identical(box$f(c(TRUE, NA)), NA_integer_)
+  increment <- py_eval("lambda f: lambda x: f(x) + 1")
+  expect_identical(increment(sum)(2L), 3L)
+})
+
+test_that("Calling R control-flow functions from Python doesn't crash", {
+  skip_if_no_python()
+
+  call <- py_eval("lambda f, *args: f(*args)")
+  expect_identical(call(return, 42L), 42L)
+  expect_null(call(on.exit))
+  expect_error(call(on.exit, quote(stop("on.exit error"))), "on.exit error",
+               class = "python.builtin.RuntimeError")
+  expect_identical(call(sum, quote(return(10L))), 10L)
+  expect_error(call(missing, 1L), class = "python.builtin.RuntimeError")
+  if (getRversion() >= "4.4.0")
+    expect_identical(call(get("Tailcall", baseenv()), abs, -5L), 5L)
+})

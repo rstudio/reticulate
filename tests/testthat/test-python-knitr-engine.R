@@ -45,6 +45,65 @@ test_that("Python loops interleave printed text and explicit Matplotlib plots", 
   }
 })
 
+test_that("Python chunks can hold figures independently of text output", {
+  skip_on_cran()
+  skip_if_not_installed("knitr")
+  skip_if_not(py_module_available("matplotlib"))
+  withr::local_dir(withr::local_tempdir())
+
+  code <- c("import matplotlib.pyplot as plt", "print('before')",
+            "plt.plot([0, 1])", "plt.show()", "print('after')",
+            "plt.plot([1, 0])", "# end")
+  knit <- function(results) knitr::knit(text = c(
+    "```{r, include=FALSE}",
+    "knitr::knit_hooks$set(plot = function(x, options)",
+    "  sprintf('%s %d/%d', options$fig.cap, options$fig.cur, options$fig.num))",
+    "```",
+    sprintf("```{python, results='%s', fig.show='hold', fig.cap='Plot'}", results),
+    code, "```"
+  ), quiet = TRUE)
+
+  out <- knit("hide")
+  expect_match(out, paste(code, collapse = "\n"), fixed = TRUE)
+  expect_no_match(out, "## before|## after")
+  expect_match(out, "# end.*Plot 1/2.*Plot 2/2")
+
+  for (results in c("markup", "hold")) {
+    out <- knit(results)
+    markers <- gregexpr("## before|## after|Plot [0-9]+/[0-9]+", out)
+    expect_identical(regmatches(out, markers)[[1L]],
+                     c("## before", "## after", "Plot 1/2", "Plot 2/2"))
+  }
+})
+
+test_that("Python and R chunks number their figures independently", {
+  skip_on_cran()
+  skip_if_not_installed("knitr")
+  skip_if_not(py_module_available("matplotlib"))
+  withr::local_dir(withr::local_tempdir())
+
+  out <- knitr::knit(text = c(
+    "```{python, echo=FALSE}",
+    "import matplotlib.pyplot as plt",
+    "plt.plot([0, 1])",
+    "```",
+    "```{r, echo=FALSE, fig.cap=c('first', 'second')}",
+    "plot(1)",
+    "plot(2)",
+    "```",
+    "```{r from-r, echo=FALSE}",
+    "reticulate::py_run_string('plt.plot([1, 2]); plt.show()')",
+    "nested <- knitr::knit(text = c('```{python nested}',",
+    "  'plt.plot([0, 1])', '```'), quiet = TRUE)",
+    "reticulate::py_run_string('plt.plot([2, 1]); plt.show()')",
+    "```"
+  ), quiet = TRUE)
+
+  expect_match(out, "first.*second")
+  expect_identical(list.files("figure", "^from-r-"),
+                   c("from-r-1.png", "from-r-2.png"))
+})
+
 test_that("Nested Python captures and chunks keep their own output", {
   skip_on_cran()
   skip_if_not_installed("knitr")
@@ -60,25 +119,27 @@ test_that("Nested Python captures and chunks keep their own output", {
       "```{python hidden, include=FALSE}",
       "lines = plt.plot([0, 1])",
       "```",
-      "```{python visible, echo=FALSE}",
+      "```{python visible, echo=FALSE, fig.show='hold'}",
       "plt.plot([1, 2])",
       "```"
     ), quiet = TRUE)
   }
   out <- knitr::knit(text = c(
-    "```{python, echo=FALSE}",
+    "```{python outer, echo=FALSE}",
     "import matplotlib.pyplot as plt",
     "plt.plot([0, 1])",
     "print('public'); nested_text = r.nested_show()",
     "nested_output = r.nested_knit()",
+    "plt.plot([1, 0])",
     "```"
   ), quiet = TRUE, envir = environment())
 
   expect_identical(py$nested_text, "private\n")
   expect_match(py$nested_output, "visible-[0-9]+\\.png")
   expect_no_match(py$nested_output, "hidden|Line2D")
-  markers <- gregexpr("public|private|\\.png", out)
-  expect_identical(regmatches(out, markers)[[1L]], c("public", ".png"))
+  markers <- gregexpr("public|private|[[:alnum:]-]+\\.png", out)
+  expect_identical(regmatches(out, markers)[[1L]],
+                   c("public", "outer-1.png", "outer-2.png"))
 })
 
 test_that("Python plots use the file extension of the knitr device", {

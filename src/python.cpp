@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <Rcpp/unwindProtect.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -281,6 +282,13 @@ static PyObject* get_attr(PyObject* object, const char* name) {
 
 bool is_r_object_capsule(PyObject* capsule) {
   return PyCapsule_IsValid(capsule, r_object_string);
+}
+
+static PyObject* r_primitive_type = nullptr;
+
+bool is_r_primitive(PyObject* x) {
+  // Match the exact type so Python decorators and subclasses keep their behavior.
+  return Py_TYPE(x) == reinterpret_cast<PyTypeObject*>(r_primitive_type);
 }
 
 // helper class for ensuring decref of PyObject in the current scope
@@ -1702,9 +1710,18 @@ SEXP py_to_r(PyObject* x, bool convert) {
   return py_to_r_dispatch(py_to_r_cpp(x, true));
 }
 
-// R's tzone can be missing or just a display name. Compare pytz and
-// zoneinfo identifiers when available, otherwise compare the tzinfo objects.
-// An offset can't identify a zone and utcoffset(None) needn't be supported.
+// pytz uses zone and zoneinfo uses key. A display name or offset alone
+// cannot identify a time zone.
+static PyObject* timezone_identifier(PyObject* tz) {
+  for (auto name : {"zone", "key"}) {
+    PyObjectPtr id(get_optional_attr(tz, name));
+    if (!id.is_null() && PyUnicode_Check(id.get()))
+      return id.detach();
+  }
+  return NULL;
+}
+
+// Compare tzinfo objects directly when no identifier is available.
 PyObject* datetime_zone_key(PyObject* item) {
   // NumPy datetime64 has no time zone. Avoid a failed lookup per scalar.
   PyObjectPtr tz(isPyArrayScalar(item) ? NULL : get_optional_attr(item, "tzinfo"));
@@ -1712,12 +1729,8 @@ PyObject* datetime_zone_key(PyObject* item) {
     Py_IncRef(Py_None);
     return Py_None;
   }
-  for (auto name : {"zone", "key"}) {
-    PyObjectPtr id(get_optional_attr(tz, name));
-    if (!id.is_null() && PyUnicode_Check(id.get()))
-      return id.detach();
-  }
-  return tz.detach();
+  PyObject* id = timezone_identifier(tz);
+  return id ? id : tz.detach();
 }
 
 // Use the scalar conversions so that dates and datetimes keep their usual
@@ -2134,9 +2147,10 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
 
     // The remaining conversions need a Fortran-order source array.
-    // PyArray_FromAny steals the descriptor.
+    // PyArray_FromAny steals the descriptor. NULL keeps the array's own one,
+    // which a StringDType needs for its missing values.
     npy_intp len = PyArray_SIZE(array);
-    PyArray_Descr* descr = PyArray_DescrFromType(typenum);
+    PyArray_Descr* descr = typenum == NPY_VSTRING ? NULL : PyArray_DescrFromType(typenum);
     array = (PyArrayObject*) PyArray_FromAny(
       (PyObject*) array, descr, 0, 0,
       NPY_ARRAY_FARRAY_RO | NPY_ARRAY_FORCECAST, NULL);
@@ -2183,7 +2197,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           throw PythonException(py_fetch_error());
         }
 
-        PyObjectPtr na(get_pandas_na());
+        PyObjectPtr na(typenum == NPY_VSTRING
+          ? get_optional_attr((PyObject*) PyArray_DESCR(array), "na_object")
+          : get_pandas_na());
         for (int i=0; i<len; i++) {
           PyObjectPtr el(PyIter_Next(iter)); // returns an scalar array.
           PyObjectPtr pyStr(PyObject_CallMethod(el, "item", NULL));
@@ -2283,6 +2299,10 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
   }
 
+  if (is_r_primitive(x)) {
+    PyObjectPtr capsule(get_attr(x, "_capsule"));
+    return py_capsule_read(capsule);
+  }
 
   // r object capsule
   if (is_r_object_capsule(x)) {
@@ -2330,8 +2350,19 @@ void GrowList(SEXP args_list, SEXP tag, SEXP dflt) {
   UNPROTECT(2);
 }
 
+static SEXP dots_formals() {
+  SEXP out = PROTECT(Rf_cons(R_MissingArg, R_NilValue));
+  SET_TAG(out, R_DotsSymbol);
+  UNPROTECT(1);
+  return out;
+}
+
 static SEXP py_get_formals(PyObject* callable)
 {
+  // RPrimitive always forwards *args and **kwargs.
+  if (is_r_primitive(callable))
+    return dots_formals();
+
   static PyObject *inspect_module = NULL;
   static PyObject *inspect_signature = NULL;
   static PyObject *inspect_Parameter = NULL;
@@ -2374,10 +2405,7 @@ static SEXP py_get_formals(PyObject* callable)
     // or python functions built in C from modules
     // fallback to returning formals of `...`.
     PyErr_Clear();
-    SEXP out = PROTECT(Rf_cons(R_MissingArg, R_NilValue));
-    SET_TAG(out, R_DotsSymbol);
-    UNPROTECT(1);
-    return out;
+    return dots_formals();
   }
 
   PyObjectPtr parameters(PyObject_GetAttrString(sig, "parameters"));
@@ -2727,6 +2755,13 @@ static PyObject* r_atomic_vector_to_py(SEXP sexp) {
   return PyByteArray_FromStringAndSize(data, n);
 }
 
+static PyObject* callback_factory(const char* name) {
+  PyObjectPtr module(py_import("rpytools.call"));
+  if (module.is_null())
+    throw PythonException(py_fetch_error());
+  return get_attr(module, name);
+}
+
 // The caller protects sexp during conversion. Capsules preserve R objects
 // that Python retains, including functions and shared NumPy buffers.
 // Return a new reference. The convert flag applies to R functions wrapped in Python.
@@ -2789,28 +2824,26 @@ PyObject* r_to_py_cpp(SEXP sexp, bool convert) {
 
   }
 
-  if (type == CLOSXP) {
+  if (type == CLOSXP || type == BUILTINSXP || type == SPECIALSXP) {
 
     // create an R object capsule for the R function
     PyObjectPtr capsule(py_capsule_new(sexp));
     PyCapsule_SetContext(capsule, (void*)convert);
+    if (type != CLOSXP) {
+      if (!r_primitive_type)
+        r_primitive_type = callback_factory("RPrimitive");
+      PyObject* wrapper = PyObject_CallFunctionObjArgs(
+        r_primitive_type, capsule.get(), NULL);
+      if (!wrapper)
+        throw PythonException(py_fetch_error());
+      return wrapper;
+    }
 
     // Protect the attribute here so rchk can see it is safe across conversion.
     SEXP name = Rf_getAttrib(sexp, Rf_install("py_function_name"));
     PyObjectPtr pyFunctionName(r_to_py_protected(Shield<SEXP>(name), convert));
 
-    static PyObject* make_python_function = NULL;
-    if (make_python_function == NULL) {
-      PyObjectPtr module(py_import("rpytools.call"));
-      if (module.is_null())
-        throw PythonException(py_fetch_error());
-
-      make_python_function =
-        PyObject_GetAttrString(module, "make_python_function");
-
-      if (make_python_function == NULL)
-        throw PythonException(py_fetch_error());
-    }
+    static PyObject* make_python_function = callback_factory("make_python_function");
 
     // create the python wrapper function
     PyObjectPtr wrapper(
@@ -2955,7 +2988,10 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
     return cl;
   }();
 
-  RObject call_r_func_call(Rf_lang4(call_r_function_s, rFunction, rArgs, rKeywords));
+  RObject call_r_func_call(
+    TYPEOF(rFunction) == CLOSXP
+      ? Rf_lang4(call_r_function_s, rFunction, rArgs, rKeywords)
+      : Rf_lang5(call_r_function_s, rFunction, rArgs, rKeywords, Rf_ScalarLogical(TRUE)));
 
   PyObject* exception = NULL;
   SEXP err_cnd = NULL;
@@ -3814,9 +3850,11 @@ PyObjectRef py_get_attr(PyObjectRef x,
   return PyObjectRef(attr, x.convert());
 }
 
-// Callables and exceptions keep their wrappers even for scalar subclasses.
+// Python callables and exceptions keep their wrappers even for scalar
+// subclasses. An R primitive converts back to the original R function.
 static SEXP py_convert_result(PyObjectPtr& value) {
-  if (PyCallable_Check(value) || PyExceptionInstance_Check(value))
+  if ((PyCallable_Check(value) && !is_r_primitive(value)) ||
+      PyExceptionInstance_Check(value))
     return py_ref(value.detach(), true);
   return py_to_r_cpp(value, true);
 }
@@ -4746,6 +4784,31 @@ bool pandas_can_format_categories(PyObject* values) {
   return Rf_asLogical(eval_call(can_format, classes));
 }
 
+// Both conversions read UTC counts. Restore the zone from the dtype even
+// if every value is missing, without changing the instants.
+static void set_pandas_timezone(RObject& result, PyObject* tz) {
+  if (!tz || tz == Py_None)
+    return;
+  if (PyUnicode_Check(tz)) {
+    // Arrow also accepts numeric offsets such as +03:00, which R cannot
+    // use as time zone identifiers.
+    std::string name = as_std_string(tz);
+    if (!name.empty() && name[0] != '+' && name[0] != '-')
+      result.attr("tzone") = name;
+  } else if (PyObjectPtr id{timezone_identifier(tz)}) {
+    result.attr("tzone") = Rf_ScalarString(as_r_char(id));
+  } else {
+    // pandas also uses datetime.timezone.utc, which has no zone or key.
+    PyObjectPtr datetime(PyImport_ImportModule("datetime"));
+    if (datetime.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr timezone(get_attr(datetime, "timezone"));
+    PyObjectPtr utc(get_attr(timezone, "utc"));
+    if (tz == utc.get())
+      result.attr("tzone") = "UTC";
+  }
+}
+
 // Leave final S3 dispatch to the Series or DataFrame converter.
 // [[Rcpp::export]]
 SEXP py_convert_pandas_series(PyObjectRef series_) {
@@ -4859,14 +4922,14 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
         throw PythonException(py_fetch_error());
 
       TemporalType type = TemporalType::Duration;
-      PyObjectPtr utc;
+      PyObjectPtr utc, timezone;
       if (kind == "M") {
         // Only Arrow timestamps expose tz, which is None for naive timestamps.
         PyObjectPtr arrow_type(get_attr(arrow, "type"));
         PyObject* tz;
         if (PyObject_GetOptionalAttrString(arrow_type, "tz", &tz) < 0)
           throw PythonException(py_fetch_error());
-        PyObjectPtr timezone(tz);
+        timezone.assign(tz);
         type = timezone.is_null() ? TemporalType::Date : TemporalType::Timestamp;
         if (tz && tz != Py_None) {
           // PyArrow 10 promotes zoned timestamps to nanoseconds in to_numpy().
@@ -4885,7 +4948,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
       if (nulls.is_null())
         throw PythonException(py_fetch_error());
-      return numpy_temporal_to_r(array, IntegerVector(), type, nulls);
+      RObject result = numpy_temporal_to_r(array, IntegerVector(), type, nulls);
+      set_pandas_timezone(result, timezone);
+      return result;
     }
 
     if (kind == "m") {
@@ -4895,7 +4960,11 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
 
     requireNumPy();
     PyObjectPtr array;
-    if (py_has_attr(dtype, "tz")) {
+    PyObject* tz;
+    if (PyObject_GetOptionalAttrString(dtype, "tz", &tz) < 0)
+      throw PythonException(py_fetch_error());
+    PyObjectPtr timezone(tz);
+    if (tz) {
       // Without an explicit dtype, zoned timestamps become Python objects.
       // Request UTC instants in the original unit to avoid nanosecond overflow.
       PyObjectPtr unit(get_attr(dtype, "unit"));
@@ -4906,7 +4975,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     }
     if (array.is_null())
       throw PythonException(py_fetch_error());
-    return py_to_r_cpp(array, true);
+    RObject result = py_to_r_cpp(array, true);
+    set_pandas_timezone(result, timezone);
+    return result;
 
   } else if (nullable != nullable_dtypes.end()) {
     // Request the native NumPy dtype and fill missing values with zero.
@@ -5351,6 +5422,105 @@ PyObjectRef r_convert_date(DateVector dates, bool convert) {
 
 }
 
+namespace {
+
+SEXP check_posixt_interrupt(void*) {
+  R_CheckUserInterrupt();
+  return R_NilValue;
+}
+
+} // end anonymous namespace
+
+// [[Rcpp::export]]
+PyObjectRef r_convert_posixt(SEXP seconds, SEXP tz) {
+
+  GILScope _gil;
+
+  Shield<SEXP> names(Rf_getAttrib(seconds, R_NamesSymbol));
+  Shield<SEXP> coerced(TYPEOF(seconds) == REALSXP
+                         ? seconds
+                         : Rf_coerceVector(seconds, REALSXP));
+
+  R_xlen_t n = XLENGTH(coerced);
+  const auto* data = static_cast<const double*>(DATAPTR_OR_NULL(coerced));
+
+  PyObjectPtr py_tz;
+  if (tz == R_NilValue) {
+    Py_IncRef(Py_None);
+    py_tz.assign(Py_None);
+  } else {
+    PyObject* tz_obj = PyObjectRef(tz).get();
+    Py_IncRef(tz_obj);
+    py_tz.assign(tz_obj);
+  }
+
+  PyObjectPtr fromtimestamp;
+  auto convert_element = [&](double t) -> PyObject* {
+    if (ISNAN(t)) {
+      Py_IncRef(Py_None);
+      return Py_None;
+    }
+
+    if (fromtimestamp.is_null()) {
+      PyObjectPtr datetime_mod(PyImport_ImportModule("datetime"));
+      if (datetime_mod.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr datetime_cls(PyObject_GetAttrString(datetime_mod, "datetime"));
+      if (datetime_cls.is_null())
+        throw PythonException(py_fetch_error());
+      fromtimestamp.assign(PyObject_GetAttrString(datetime_cls, "fromtimestamp"));
+      if (fromtimestamp.is_null())
+        throw PythonException(py_fetch_error());
+    }
+
+    PyObjectPtr py_time(PyFloat_FromDouble(t));
+    if (py_time.is_null())
+      throw PythonException(py_fetch_error());
+
+    PyObject* py_dt = PyObject_CallFunctionObjArgs(
+      fromtimestamp.get(), py_time.get(), py_tz.get(), NULL);
+    if (py_dt == NULL)
+      throw PythonException(py_fetch_error());
+
+    return py_dt;
+  };
+
+  if (names != R_NilValue) {
+    PyObjectPtr dict(PyDict_New());
+    if (dict.is_null())
+      throw PythonException(py_fetch_error());
+
+    for (R_xlen_t i = 0; i < n; ++i) {
+      if (i % 32 == 0)
+        Rcpp::unwindProtect(check_posixt_interrupt, NULL);
+      double t = data ? data[i] : REAL_ELT(coerced, i);
+      PyObjectPtr item(convert_element(t));
+      Shield<SEXP> key(STRING_ELT(names, i));
+      const char* name = as_python_dict_key(key);
+      if (PyDict_SetItemString(dict, name, item) != 0)
+        throw PythonException(py_fetch_error());
+    }
+
+    return py_ref(dict.detach(), false);
+  }
+
+  PyObjectPtr list(PyList_New(n));
+  if (list.is_null())
+    throw PythonException(py_fetch_error());
+
+  for (R_xlen_t i = 0; i < n; ++i) {
+    if (i % 32 == 0)
+      Rcpp::unwindProtect(check_posixt_interrupt, NULL);
+    double t = data ? data[i] : REAL_ELT(coerced, i);
+    // PyList_SetItem steals the reference returned by convert_element.
+    if (PyList_SetItem(list, i, convert_element(t)) != 0)
+      throw PythonException(py_fetch_error());
+  }
+
+  return py_ref(list.detach(), false);
+
+}
+
 
 // [[Rcpp::export]]
 SEXP py_list_length(PyObjectRef x) {
@@ -5572,8 +5742,13 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   { // open scope so we can invoke c++ destructors before
     // calling UNPROTECT on the out object
 
-  // List to return
-  std::vector<RObject> list;
+  // List to return, extended as needed
+  RObject list = Rf_allocVector(VECSXP, 64);
+  R_xlen_t list_size = 0;
+
+  // skip the default function, unless it's being traced
+  bool is_identity = !Rf_isObject(f) &&
+    (SEXP) f == reticulate_get_var(Rf_install("identity"), R_BaseEnv);
 
   // get the iterator
   PyObjectPtr iterator(PyObject_GetIter(x));
@@ -5584,6 +5759,10 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   int outType = simplify && convert ? NILSXP : VECSXP;
   // loop over it
   while (true) {
+
+    // calling an R function checks for interrupts and time limits
+    if (is_identity && list_size % 32 == 0)
+      Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
 
     // check next item
     PyObjectPtr item(PyIter_Next(iterator));
@@ -5597,8 +5776,9 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
     }
 
     // get sexp (PyObjectRef or converted r obj)
-    SEXP ret = py_to_r(item, convert);
-    RObject value = f(ret);
+    RObject value = py_to_r(item, convert);
+    if (!is_identity)
+      value = f(value);
 
     // Check each result while collecting, including the first one.
     if (outType == NILSXP) {
@@ -5618,54 +5798,59 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
         (TYPEOF(value) != outType || Rf_isObject(value) || Rf_xlength(value) != 1))
       outType = VECSXP;
 
-    list.push_back(value);
+    if (list_size == Rf_xlength(list))
+      list = Rcpp::unwindProtect([&] {
+        return Rf_xlengthgets(list, 2 * list_size);
+      });
+    SET_VECTOR_ELT(list, list_size++, value);
   }
 
-  auto list_size = list.size();
   if (list_size == 0)
     outType = VECSXP;
   // allocate an R object of type outType
   // copy over the list elements
-  out = PROTECT(Rf_allocVector(outType, list_size));
+  out = PROTECT(Rcpp::unwindProtect([&] {
+    return Rf_allocVector(outType, list_size);
+  }));
   switch (outType)
   {
   case LGLSXP: {
       int *pout = LOGICAL(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = LOGICAL_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = LOGICAL_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case INTSXP: {
       int *pout = INTEGER(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = INTEGER_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = INTEGER_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case REALSXP: {
       double *pout = REAL(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = REAL_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = REAL_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case CPLXSXP: {
       Rcomplex *pout = COMPLEX(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = COMPLEX_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = COMPLEX_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case STRSXP: {
-      for (size_t i = 0; i < list_size; i++)
-          SET_STRING_ELT(out, i, STRING_ELT(list[i], 0));
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_STRING_ELT(out, i, STRING_ELT(VECTOR_ELT(list, i), 0));
       break;
   }
 
   case VECSXP: {
-      for (size_t i = 0; i < list_size; i++)
-          SET_VECTOR_ELT(out, i, list[i]);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_VECTOR_ELT(out, i, VECTOR_ELT(list, i));
       break;
   }
 

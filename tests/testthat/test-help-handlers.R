@@ -1,5 +1,32 @@
 context("helper handlers")
 
+test_that("built-in hints show positional arguments but only suggest keywords", {
+  skip_if_no_python()
+  skip_if(py_version() < "3.7") # sorted() made iterable positional-only in 3.7
+  source <- "reticulate::import_builtins()$sorted"
+  expect_identical(py_help_handler("parameter", source = source)$args,
+                   c("key", "reverse"))
+  hint <- py_help_handler("completion", "sorted", import_builtins())$signature
+  expect_identical(hint, "sorted(iterable, /, *, key=None, reverse=False)")
+})
+
+test_that("built-in wrappers only pass declared arguments", {
+  skip_if_no_python()
+  withr::local_dir(withr::local_tempdir())
+  wrapper <- py_function_wrapper("reticulate::import('os')$listdir")
+  eval(parse(text = wrapper))
+  expect_length(listdir(), 0L)
+})
+
+test_that("wrappers for decorated built-ins are valid R", {
+  skip_if_no_python()
+  skip_if_not(py_module_available("wrapt"))
+  py$wrapped_sorted <- import("wrapt")$CallableObjectProxy(import_builtins()$sorted)
+  withr::defer(py_del_attr(import_main(), "wrapped_sorted"))
+  wrapper <- py_function_wrapper("reticulate::import_main()$wrapped_sorted")
+  expect_silent(parse(text = wrapper))
+})
+
 test_that("completion help formats empty and nested sequence defaults", {
   skip_if_no_python()
   scope <- py_run_string("

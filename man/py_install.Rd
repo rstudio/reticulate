@@ -19,22 +19,22 @@ py_install(
 \arguments{
 \item{packages}{A vector of Python packages to install.}
 
-\item{envname}{The name, or full path, of the environment in which Python
-packages are to be installed. When \code{NULL} (the default), the active
-environment as set by the \code{RETICULATE_PYTHON_ENV} variable will be used;
-if that is unset, then the \code{r-reticulate} environment will be used.}
+\item{envname}{The name or path of the target environment. When \code{NULL}
+(the default), \code{py_install()} uses the selected Python interpreter's
+virtualenv or Conda environment. If there isn't one, it uses the environment
+named by \code{RETICULATE_PYTHON_ENV}, or \code{r-reticulate} if that variable is unset.}
 
-\item{method}{Installation method. By default, "auto" automatically finds a
-method that will work in the local environment. Change the default to force
-a specific installation method. Note that the "virtualenv" method is not
-available on Windows.}
+\item{method}{Installation method. With \code{"auto"}, reticulate checks for
+an existing virtualenv or Conda environment before choosing a method to
+create a new one. If \code{envname} is \code{NULL} and the selected interpreter
+belongs to an environment, its type overrides \code{method}.}
 
 \item{conda}{The path to a \code{conda} executable. Use \code{"auto"} to allow
 \code{reticulate} to automatically find an appropriate \code{conda} binary.
 See \strong{Finding Conda} and \code{\link[=conda_binary]{conda_binary()}} for more details.}
 
-\item{python_version}{The requested Python version. Ignored when attempting
-to install with a Python virtual environment.}
+\item{python_version}{The requested Python version. For virtualenvs, this
+applies only when creating a new environment.}
 
 \item{pip}{Boolean; use \code{pip} for package installation? This is only relevant
 when Conda environments are used, as otherwise packages will be installed
@@ -56,9 +56,9 @@ incompatible--distribution channel. (\code{ignore_installed} is an alias for
 Install Python packages into a virtual environment or Conda environment.
 }
 \details{
-On Linux and OS X the "virtualenv" method will be used by default
-("conda" will be used if virtualenv isn't available). On Windows, the
-"conda" method is always used.
+If reticulate has already initialized a managed environment, use
+\code{\link[=py_require]{py_require()}} to add packages to the current session. With its default
+arguments, \code{py_install()} issues a warning and calls \code{py_require()} for you.
 }
 \seealso{
 \code{\link[=conda_install]{conda_install()}}, for installing packages into conda environments.

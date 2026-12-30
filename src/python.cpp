@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <Rcpp/unwindProtect.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -5348,6 +5349,105 @@ PyObjectRef r_convert_date(DateVector dates, bool convert) {
   }
 
   return py_ref(list.detach(), convert);
+
+}
+
+namespace {
+
+SEXP check_posixt_interrupt(void*) {
+  R_CheckUserInterrupt();
+  return R_NilValue;
+}
+
+} // end anonymous namespace
+
+// [[Rcpp::export]]
+PyObjectRef r_convert_posixt(SEXP seconds, SEXP tz) {
+
+  GILScope _gil;
+
+  Shield<SEXP> names(Rf_getAttrib(seconds, R_NamesSymbol));
+  Shield<SEXP> coerced(TYPEOF(seconds) == REALSXP
+                         ? seconds
+                         : Rf_coerceVector(seconds, REALSXP));
+
+  R_xlen_t n = XLENGTH(coerced);
+  const auto* data = static_cast<const double*>(DATAPTR_OR_NULL(coerced));
+
+  PyObjectPtr py_tz;
+  if (tz == R_NilValue) {
+    Py_IncRef(Py_None);
+    py_tz.assign(Py_None);
+  } else {
+    PyObject* tz_obj = PyObjectRef(tz).get();
+    Py_IncRef(tz_obj);
+    py_tz.assign(tz_obj);
+  }
+
+  PyObjectPtr fromtimestamp;
+  auto convert_element = [&](double t) -> PyObject* {
+    if (ISNAN(t)) {
+      Py_IncRef(Py_None);
+      return Py_None;
+    }
+
+    if (fromtimestamp.is_null()) {
+      PyObjectPtr datetime_mod(PyImport_ImportModule("datetime"));
+      if (datetime_mod.is_null())
+        throw PythonException(py_fetch_error());
+      PyObjectPtr datetime_cls(PyObject_GetAttrString(datetime_mod, "datetime"));
+      if (datetime_cls.is_null())
+        throw PythonException(py_fetch_error());
+      fromtimestamp.assign(PyObject_GetAttrString(datetime_cls, "fromtimestamp"));
+      if (fromtimestamp.is_null())
+        throw PythonException(py_fetch_error());
+    }
+
+    PyObjectPtr py_time(PyFloat_FromDouble(t));
+    if (py_time.is_null())
+      throw PythonException(py_fetch_error());
+
+    PyObject* py_dt = PyObject_CallFunctionObjArgs(
+      fromtimestamp.get(), py_time.get(), py_tz.get(), NULL);
+    if (py_dt == NULL)
+      throw PythonException(py_fetch_error());
+
+    return py_dt;
+  };
+
+  if (names != R_NilValue) {
+    PyObjectPtr dict(PyDict_New());
+    if (dict.is_null())
+      throw PythonException(py_fetch_error());
+
+    for (R_xlen_t i = 0; i < n; ++i) {
+      if (i % 32 == 0)
+        Rcpp::unwindProtect(check_posixt_interrupt, NULL);
+      double t = data ? data[i] : REAL_ELT(coerced, i);
+      PyObjectPtr item(convert_element(t));
+      Shield<SEXP> key(STRING_ELT(names, i));
+      const char* name = as_python_dict_key(key);
+      if (PyDict_SetItemString(dict, name, item) != 0)
+        throw PythonException(py_fetch_error());
+    }
+
+    return py_ref(dict.detach(), false);
+  }
+
+  PyObjectPtr list(PyList_New(n));
+  if (list.is_null())
+    throw PythonException(py_fetch_error());
+
+  for (R_xlen_t i = 0; i < n; ++i) {
+    if (i % 32 == 0)
+      Rcpp::unwindProtect(check_posixt_interrupt, NULL);
+    double t = data ? data[i] : REAL_ELT(coerced, i);
+    // PyList_SetItem steals the reference returned by convert_element.
+    if (PyList_SetItem(list, i, convert_element(t)) != 0)
+      throw PythonException(py_fetch_error());
+  }
+
+  return py_ref(list.detach(), false);
 
 }
 

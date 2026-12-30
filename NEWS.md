@@ -80,6 +80,10 @@
   column-major NumPy object arrays containing only strings and missing
   values. Both paths support the default `str` dtype in pandas 3.
 
+- String columns with a Python float `NaN` other than the `np.nan` object
+  itself, such as columns loaded with `pd.read_pickle()`, now convert to
+  character vectors instead of lists (@greglum, #2002).
+
 - `py_to_r()` now converts nullable pandas integer, floating-point, and
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
   the R vector once, even when large integers require doubles.

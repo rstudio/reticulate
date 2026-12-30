@@ -363,3 +363,15 @@ test_that("nested py_capture_output() calls work", {
   expect_identical(og_sys.__stderr___pd_id, py_id(sys$`__stderr__`))
 
 })
+
+test_that("Python output works as a text stream without a console", {
+  skip_if_no_python()
+
+  # Rgui on Windows starts Python with sys.stdout and sys.stderr set to None.
+  remap <- import("rpytools.output", convert = FALSE)$OutputRemap
+  stream <- remap(NULL, function(text) NULL)
+  expect_identical(py_to_r(stream$encoding), "utf-8")
+  expect_identical(py_to_r(stream$errors), "strict")
+  expect_false(py_to_r(stream$closed))
+  expect_false(py_has_attr(stream, "buffer"))
+})

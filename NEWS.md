@@ -268,6 +268,10 @@
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 
+- Python's `os.environ` now sees the original `PYTHONPATH` after startup.
+  This keeps Spyder from removing standard library directories from
+  `sys.path` when imported from R (#1690).
+  
 - If another Python interpreter has already been initialized, the
   `use_python()` error now includes both interpreter paths and explains how
   to switch interpreters (#1627).

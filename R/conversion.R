@@ -146,6 +146,18 @@ py_to_r.datetime.datetime <- function(x) {
 
 
 
+# py_to_r.datetime.datetime() calls x$timestamp(). That uses `$` on x, then
+# py_to_r_wrapper() and py_to_r() on the Python method it returns.
+has_datetime_method <- function(x) {
+  has_method <- function(generic, classes)
+    any(vapply(classes, function(class)
+      !is.null(utils::getS3method(generic, class, optional = TRUE)), NA))
+  timestamp <- py_filter_classes(c("python.builtin.builtin_function_or_method",
+                                   "python.builtin.object"))
+  has_method("$", setdiff(class(x), "python.builtin.object")) ||
+    has_method("py_to_r_wrapper", timestamp) || has_method("py_to_r", timestamp)
+}
+
 #' @export
 r_to_py.Date <- function(x, convert = FALSE) {
   r_convert_date(x, convert)

@@ -747,10 +747,20 @@ python_config_impl <- function(python) {
     stop(msg)
   }
 
+  # Let the shell start with R's library path. Python's libraries can be
+  # incompatible with the system shell (e.g. conda's libreadline, #1860).
+  env <- character()
+  if (is_linux()) {
+    libpath <- python_ld_library_path(python)
+    if (!is.null(libpath))
+      env <- paste0("LD_LIBRARY_PATH=", shQuote(libpath))
+  }
+
   script <- system.file("config/config.py", package = "reticulate")
   config <- tryCatch(system2(
     command = python,
     args    = shQuote(script),
+    env     = env,
     stdout  = TRUE,
     stderr  = FALSE
   ), error = function(e) {
@@ -793,20 +803,26 @@ local_prefix_python_lib_to_ld_library_path <- function(python, envir = parent.fr
 
 }
 
+python_ld_library_path <- function(python, old = Sys.getenv("LD_LIBRARY_PATH")) {
+  # Look in the virtual environment and the interpreter it links to.
+  python <- c(python, normalizePath(python, mustWork = FALSE))
+  libpath <- file.path(dirname(dirname(python)), "lib")
+  libpath <- unique(libpath[file.exists(libpath)])
+  if (!length(libpath))
+    return(NULL)
+  if (!is.na(old) && nzchar(old))
+    libpath <- c(libpath, old)
+  paste(libpath, collapse = ":")
+}
+
 prefix_python_lib_to_ld_library_path <- function(python) {
-  # might need to do something similar on macOS too, eventually.
   if(!is_linux())
     return(invisible())
 
-  # resolve the <prefix>/lib path for both the venv, and the venv starter
-  python <- c(python, normalizePath(python, mustWork = FALSE))
-  libpath <- file.path(dirname(dirname(python)), "lib")
-  libpath <- libpath[file.exists(libpath)]
   oldlibpath <- Sys.getenv("LD_LIBRARY_PATH", unset = NA)
-  if (length(libpath)) {
-    newlibpath <- paste0(c(libpath, oldlibpath), collapse = ":")
+  newlibpath <- python_ld_library_path(python, oldlibpath)
+  if (!is.null(newlibpath))
     Sys.setenv(LD_LIBRARY_PATH = newlibpath)
-  }
   invisible(oldlibpath)
 }
 
@@ -826,12 +842,6 @@ python_config <- function(python,
   # update and restore PATH when done
   oldpath <- python_munge_path(python)
   on.exit(Sys.setenv(PATH = oldpath), add = TRUE)
-
-  # set LD_LIBRARY_PATH on Linux as well, just to make sure Python libraries
-  # can be resolved if necessary (also need to guard against users who munge
-  # LD_LIBRARY_PATH in a way that breaks dynamic lookup of Python libraries)
-  if (is_linux())
-    local_prefix_python_lib_to_ld_library_path(python)
 
   # collect configuration information
   if (!is.null(required_module)) {

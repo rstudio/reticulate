@@ -85,6 +85,11 @@
   [\#1985](https://github.com/rstudio/reticulate/issues/1985)).
 
 - [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now keeps every column of a data frame with duplicate column names.
+  Previously, all columns with the same name got the values of the last
+  one ([@greglum](https://github.com/greglum)).
+
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reports Python’s `UnicodeDecodeError` for invalid strings marked
   as UTF-8. Previously, a single invalid string could crash R.
 

@@ -63,12 +63,12 @@ for _ in range(1000):
 long_cycle.append(link)
 d = {}
 d['back'] = (d,)
-a = [[1, 2]] * 2
+a = [[[1, 2]]] * 2
 ", local = TRUE, convert = FALSE)
   expect_error(py_to_r(obj$x), "recursive Python")
   # A small C stack can run out of room before the cycle repeats.
   expect_error(py_to_r(obj$long_cycle),
                "Use convert = FALSE to keep it as a Python object.", fixed = TRUE)
   expect_error(py_to_r(obj$d), "recursive Python")
-  expect_identical(py_to_r(obj$a), list(1:2, 1:2))
+  expect_identical(py_to_r(obj$a), list(list(1:2), list(1:2)))
 })

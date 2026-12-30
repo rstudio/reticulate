@@ -186,11 +186,30 @@ test_that("NumPy int64 can convert to integer64", {
 
   m <- np("arange(6, dtype='int64').reshape(2, 3) + 2**53")
   expected <- as.character(int64("9007199254740992") + c(0L, 3L, 1L, 4L, 2L, 5L))
+  expect_int64(as.vector(m), expected)
+  expect_identical(as.vector(m, "character"), expected)
+  small <- np("arange(3, dtype='int64')")
+  expect_identical(as.vector(small, "integer"), 0:2)
+  expect_identical(as.vector(small, "double"), c(0, 1, 2))
+
   for (array in list(m, m$copy(order = "F"), m$astype(">i8")))
     expect_int64(py_to_r(array), expected, dim = 2:3)
   expect_int64(py_to_r(py_get_item(m, tuple(py_slice(), py_slice(NULL, NULL, 2L)))),
                expected[c(1, 2, 5, 6)], dim = c(2L, 2L))
   expect_identical(py_to_r(np("array([2**64 - 1], dtype='uint64')")), array(2^64))
+})
+
+test_that("NumPy dimensions and lengths stay numeric with integer64 enabled", {
+  skip_if_no_numpy()
+  skip_if_not_installed("bit64")
+  skip_if(.Machine$sizeof.pointer < 8L)
+  withr::local_options(reticulate.int64_as_bit64 = TRUE)
+
+  # Broadcasting uses one scalar, even for a long array.
+  x <- py_eval("__import__('numpy').broadcast_to(0, (2**31, 1))", convert = FALSE)
+  expect_identical(length(x), 2^31)
+  expect_identical(dim(x), c(2^31, 1))
+  expect_match(capture.output(str(x)), "shape(2147483648,1)", fixed = TRUE)
 })
 
 test_that("pandas int64 values and labels can convert to integer64", {

@@ -318,8 +318,17 @@ py_to_r.pandas._libs.tslibs.nattype._NaT <- function(x) {
   NA
 }
 
+# R uses ordinary numbers for lengths and dimensions. Unlisting an
+# integer64 extent would discard its class and keep the raw bits.
+py_size_as_number <- function(x) {
+  if (inherits(x, "integer64")) as.double(x) else x
+}
+
 py_object_shape <- function(object) {
-  unlist(as_r_value(object$shape))
+  shape <- as_r_value(object$shape)
+  if (!length(shape))
+    return(integer())
+  unlist(lapply(shape, py_size_as_number))
 }
 
 #' @export

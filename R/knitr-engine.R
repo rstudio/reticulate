@@ -604,11 +604,9 @@ eng_python_knit_include_graphics <-
     number <- .engine_context$plot_number + 1L
     .engine_context$plot_number <- number
   }
-  paths <- knitr::fig_path(
-    suffix  = suffix %||% exts,
-    options = options,
-    number  = number
-  )
+  # Before knitr 1.49, fig_path() accepts only one suffix at a time.
+  paths <- vapply(suffix %||% exts, knitr::fig_path, character(1),
+                  options = options, number = number, USE.NAMES = FALSE)
   first_path <- paths[1]
 
   fig_process <- if (is.function(options$fig.process))
@@ -617,7 +615,7 @@ eng_python_knit_include_graphics <-
     options$fig.cur <- number
 
   for (i in seq_along(paths)) {
-    path <- paths[i]
+    path <- paths[[i]]
     # ensure parent path exists
     dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
 
@@ -626,9 +624,9 @@ eng_python_knit_include_graphics <-
 
     if (!is.null(fig_process)) {
       paths[i] <- if (length(formals(fig_process)) >= 3L) {
-        fig_process(options$fig.process, paths[i], options)
+        fig_process(options$fig.process, path, options)
       } else {
-        fig_process(options$fig.process, paths[i])
+        fig_process(options$fig.process, path)
       }
     }
   }

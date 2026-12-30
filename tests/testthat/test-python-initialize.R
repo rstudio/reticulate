@@ -125,3 +125,22 @@ test_that("__main__ initialized with only 'r'", {
     in_fresh_r(names(reticulate::import_main())),
     "r")
 })
+
+test_that("the temporary Python search path stays out of os.environ", {
+  unset <- in_fresh_r({
+    Sys.unsetenv("PYTHONPATH")
+    os <- reticulate::import("os")
+    list(Sys.getenv("PYTHONPATH", unset = NA_character_),
+         os$environ$get("PYTHONPATH"))
+  }, python = py_exe())
+  expect_identical(unset, list(NA_character_, NULL))
+
+  set <- in_fresh_r({
+    Sys.setenv(PYTHONPATH = tempdir())
+    os <- reticulate::import("os")
+    list(path = tempdir(), r = Sys.getenv("PYTHONPATH"),
+         python = os$environ$get("PYTHONPATH"))
+  }, python = py_exe())
+  expect_identical(set$r, set$path)
+  expect_identical(set$python, set$path)
+})

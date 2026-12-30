@@ -200,7 +200,6 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
   tryCatch({
 
     # set PYTHONPATH (required to load virtual environments in some cases?)
-    oldpythonpath <- Sys.getenv("PYTHONPATH")
     newpythonpath <- Sys.getenv(
       "RETICULATE_PYTHONPATH",
       unset = paste(
@@ -225,8 +224,7 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
       }
 
       # set PYTHONPATH while we initialize
-      Sys.setenv(PYTHONPATH = newpythonpath)
-      on.exit(Sys.setenv(PYTHONPATH = oldpythonpath), add = TRUE)
+      old <- withr::local_envvar(c(PYTHONPATH = newpythonpath))
 
       # A shim can select a venv without living next to its pyvenv.cfg.
       py_initialize(config$executable,
@@ -236,6 +234,17 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
                     config$version$minor,
                     interactive(),
                     numpy_load_error)
+
+      # os.environ caches the environment at startup. Keep the temporary
+      # search path in sys.path without passing it on to Python subprocesses.
+      if (was_python_initialized_by_reticulate()) {
+        os <- py_module_import("os", convert = FALSE)
+        environ <- py_get_attr(os, "environ")
+        if (is.na(old[["PYTHONPATH"]]))
+          environ$pop("PYTHONPATH", NULL)
+        else
+          py_set_item(environ, "PYTHONPATH", old[["PYTHONPATH"]])
+      }
 
     })
 

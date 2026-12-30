@@ -256,6 +256,10 @@
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 
+- Python's `os.environ` now sees the original `PYTHONPATH` after startup.
+  This keeps Spyder from removing standard library directories from
+  `sys.path` when imported from R (#1690).
+
 - reticulate now warns when the selected Python virtual environment does not
   satisfy `py_require(python_version = )` (@greglum, #1867).
 

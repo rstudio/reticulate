@@ -155,6 +155,10 @@
   objects much faster, including `Date` columns that came from R
   (@greglum, #2012).
 
+- `r_to_py()` now converts zoned `POSIXt` vectors and fallback `POSIXt`
+  columns in C++ instead of looping in R, reducing conversion time and R
+  memory allocations (@greglum).
+
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
   short calls and lets Python release large results without waiting for R's

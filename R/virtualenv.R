@@ -125,18 +125,19 @@ virtualenv_create <- function(
     }
   }
 
-  # for convenience, also accept a version constraint in the 2nd positional arg
-  # e.g.: virtualenv_create("r-foo", "3.10")
-  if(is.null(version) && is_string(python) &&
-     !grepl("[/\\]", python) && # not a file path
-     grepl("^[0-9.><=!,]+$", python)) # maybe a version constraint
-    python <- virtualenv_starter(python)
+  if (!missing(python)) {
+    # Also accept a constraint in the second position, e.g. "3.10".
+    if (is.null(version) && is_string(python) &&
+        grepl("^[0-9.><=!,]+$", python)) {
+      version <- python
+      python <- NULL
+    }
+    if (is.null(python))
+      python <- virtualenv_starter(version)
+  }
 
-  else if (is.null(python))
-    python <- virtualenv_starter(version)
-
-
-  local_prefix_python_lib_to_ld_library_path(python)
+  if (!is.null(python))
+    local_prefix_python_lib_to_ld_library_path(python)
   check_can_be_virtualenv_starter(python, version)
 
   module <- module %||% virtualenv_module(python)
@@ -426,8 +427,7 @@ virtualenv_default_python <- function(python = NULL) {
 virtualenv_module <- function(python) {
   py_version <- python_version(python)
 
-  # prefer 'venv' for Python 3, but allow for 'virtualenv' for both
-  # (note that 'venv' and 'virtualenv' are largely compatible)
+  # Prefer 'venv' where available on Python 3.6 and newer.
   modules <- "virtualenv"
   if (py_version >= "3.6")
     modules <- c("venv", modules)
@@ -456,8 +456,7 @@ virtualenv_module <- function(python) {
     if (python_has_module(python, "easy_install")) {
       commands$push(paste("$", python, "-m easy_install --upgrade --user pip"))
     } else if (is_ubuntu() && dirname(python) == "/usr/bin") {
-      package <- if (py_version < "3") "python-pip" else "python3-pip"
-      commands$push(paste("$ sudo apt-get install", package))
+      commands$push("$ sudo apt-get install python3-pip")
     } else {
       commands$push("$ curl https://bootstrap.pypa.io/get-pip.py -o get-pip.py")
       commands$push(paste("$", python, "get-pip.py"))
@@ -468,8 +467,7 @@ virtualenv_module <- function(python) {
   # then, recommend installation of virtualenv or venv with pip
   commands$push(paste("Install", modules[[1]], "with:"))
   if (is_ubuntu() && dirname(python) == "/usr/bin") {
-    packages <- if (py_version < "3") "python-virtualenv" else "python3-venv python3-pip python3-dev"
-    commands$push(paste("$ sudo apt-get install", packages))
+    commands$push("$ sudo apt-get install python3-venv python3-pip python3-dev")
   } else {
     commands$push(paste("$", python, "-m pip install --upgrade --user", module))
   }
@@ -510,7 +508,7 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
      is_string(version) &&
      file.exists(version) &&
      grepl("^python[0-9.]*(\\.exe)?$", basename(version))) {
-    if (python_is_free_threaded(version) || python_is_incompatible_arch(version))
+    if (python_is_unsupported_build(version) || python_is_incompatible_arch(version))
       return(NULL)
     return(version)
   }
@@ -563,18 +561,9 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
     p <- p[utils::file_test("-f", p)]
     v <- numeric_version(vapply(p, function(python_path)
       tryCatch({
-        env <- character()
-        if (is_linux()) {
-          libpath <- file.path(dirname(dirname(python_path)), "lib")
-          if (file.exists(libpath)) {
-            ldpath <- paste(libpath, Sys.getenv("LD_LIBRARY_PATH"), sep = ":")
-            env <- paste("LD_LIBRARY_PATH=", ldpath, sep = "")
-          }
-        }
+        local_prefix_python_lib_to_ld_library_path(python_path)
         v <- suppressWarnings(system2(
-          python_path, "-EV",
-          stdout = TRUE, stderr = TRUE,
-          env = env))
+          python_path, "-EV", stdout = TRUE, stderr = TRUE))
         # v should be something like "Python 3.10.6"
         if ((attr(v, "status") %||% 0) ||
             length(v) != 1L ||
@@ -585,9 +574,9 @@ virtualenv_starter <- function(version = NULL, all = FALSE) {
       }, error = function(e) NA_character_), ""), strict = FALSE)
     df <- data.frame(version = v, path = p,
                      row.names = NULL, stringsAsFactors = FALSE)
-    df <- df[!is.na(df$version), ]
-    is_free_threaded <- vapply(df$path, python_is_free_threaded, logical(1))
-    df <- df[!is_free_threaded, ]
+    df <- df[!is.na(df$version) & df$version >= "3", ]
+    unsupported <- vapply(df$path, python_is_unsupported_build, logical(1))
+    df <- df[!unsupported, ]
     # R can only load a Python built for its own architecture.
     is_incompatible <- vapply(df$path, python_is_incompatible_arch, logical(1))
     df <- df[!is_incompatible, ]
@@ -785,30 +774,17 @@ can_be_virtualenv_starter <- function(python) {
   if (is.null(python) || !file.exists(python))
     return(FALSE)
 
-  if (python_is_free_threaded(python))
+  if (python_is_unsupported_build(python))
     return(FALSE)
 
-  # get version
-  version <- tryCatch(
-    suppressWarnings(python_version(python)),
-    error = identity
-  )
-
-  if (inherits(version, "error"))
-    return(FALSE)
-
-  py2_modules <- c("pip", "virtualenv")
-  py3_modules <- c("pip", "venv")
-  modules <- ifelse(version < "3", py2_modules, py3_modules)
-
-  # ensure these modules are available
-  if (!python_has_modules(python, modules))
+  # virtualenv_create() selects the environment module separately.
+  if (!python_has_modules(python, "pip"))
     return(FALSE)
 
   # check if python was built with `--enable-shared` and for this R's
   # architecture, to make sure we don't bootstrap a venv that reticulate
   # can't bind to
-  config <- python_config(python, modules)
+  config <- python_config(python, "pip")
   if (is.null(config$libpython) || is_incompatible_arch(config))
     return(FALSE)
 

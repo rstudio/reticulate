@@ -156,7 +156,14 @@ pyenv_install <- function(version, force, pyenv = NULL, optimized = TRUE) {
   pyenv <- canonical_path(pyenv %||% pyenv_find())
   stopifnot(file.exists(pyenv))
 
-  if (optimized) {
+  vars <- c("PYTHON_CONFIGURE_OPTS", "PYTHON_CFLAGS")
+  supplied <- vars[!is.na(Sys.getenv(vars, unset = NA))]
+  if (!is_windows() && length(supplied)) {
+    warningf("Ignoring `optimized` and using %s.",
+             paste(supplied, collapse = " and "))
+    if (!"PYTHON_CONFIGURE_OPTS" %in% supplied)
+      withr::local_envvar(PYTHON_CONFIGURE_OPTS = "--enable-shared")
+  } else if (optimized) {
     withr::local_envvar(
       PYTHON_CONFIGURE_OPTS = "--enable-shared --enable-optimizations --with-lto",
       PYTHON_CFLAGS = "-march=native -mtune=native"

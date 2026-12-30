@@ -247,6 +247,12 @@
   ([@greglum](https://github.com/greglum),
   [\#2001](https://github.com/rstudio/reticulate/issues/2001)).
 
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts large data frames with integer row names faster and with
+  lower Python memory use by building the `int64` pandas `Index` from a
+  NumPy array instead of a Python list
+  ([@greglum](https://github.com/greglum)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now converts lists and pandas columns of Python `datetime.date`
   objects much faster, including `Date` columns that came from R

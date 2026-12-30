@@ -163,8 +163,17 @@
   Use `convert = FALSE` to keep the Python object and its default factory
   (#1823).
 
+- Assigning items on a pandas `DataFrame` or `Series` with `[<-` or
+  `py_set_item()` now works with pandas 3. Previously, assigning to an R-owned
+  object could fail with `ValueError: call stack is not deep enough`
+  (@greglum).
+
 - Converting a pandas DataFrame with an integer index now keeps the labels
   as integer row names. Previously, label 100000 became "1e+05" (@greglum, #2001).
+
+- `r_to_py()` now converts large data frames with integer row names faster
+  and with lower Python memory use by building the `int64` pandas `Index` from
+  a NumPy array instead of a Python list (@greglum).
 
 - `py_to_r()` now converts lists and pandas columns of Python `datetime.date`
   objects much faster, including `Date` columns that came from R
@@ -209,6 +218,10 @@
 
 - In Python chunks, knitr now preserves the order of printed text and
   Matplotlib plots displayed with `plt.show()` inside a loop.
+
+- Python knitr chunks now respect the `fig.process` chunk option, invoking
+  it for each saved figure device with `options$fig.cur` set and using the
+  returned path for the included figure (@greglum, #1007).
 
 - In Python chunks, `fig.show = "hold"` now groups saved figures after
   the code and text output. Hidden text no longer splits the code into
@@ -353,6 +366,11 @@
 - `py_require()` now matches package names per PEP 503 when checking
   already-declared requirements after Python has initialized and when warning
   about missing packages in a selected virtual environment (@greglum, #1997).
+
+- `py_list_packages()` now separates package names from direct URLs in
+  `pip freeze` output, including URLs with a revision after `@`. This avoids
+  unnecessary installation attempts by `configure_environment()` for local
+  wheels requested by name (#1795).
 
 # reticulate 1.48.0
 

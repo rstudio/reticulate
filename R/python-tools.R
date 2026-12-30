@@ -28,7 +28,8 @@ python_version <- function(python) {
   numeric_version(sanitized)
 }
 
-python_is_free_threaded <- function(python) {
+python_is_unsupported_build <- function(python) {
+  local_prefix_python_lib_to_ld_library_path(python)
   args <- c("-E", "-VV")
   output <- tryCatch(
     system2(python, args, stdout = TRUE, stderr = TRUE),
@@ -41,7 +42,8 @@ python_is_free_threaded <- function(python) {
   if (status != 0L || !length(output))
     return(FALSE)
 
-  any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
+  any(startsWith(output, "Python 2.")) ||
+    any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
 }
 
 python_module_version <- function(python, module) {
@@ -55,7 +57,7 @@ python_module_version <- function(python, module) {
 # given the path to a python binary, or an environment path,
 # try to find the path to the associated python binary, and
 # figure out if it's a virtualenv, conda environment, or none
-python_info <- function(path) {
+python_info <- function(path, known_executable = FALSE) {
 
   path <- path.expand(path)
   parent <- dirname(path)
@@ -73,8 +75,9 @@ python_info <- function(path) {
   else
     c("python", "python3")
 
-  # placeholder for a discovered system python
-  systemPython <- NULL
+  # A probed interpreter may have no python or python3 alias. Still check
+  # its parent directories for virtualenv and Conda markers.
+  systemPython <- if (known_executable) path
 
   while (path != parent) {
 

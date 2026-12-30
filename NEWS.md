@@ -40,6 +40,10 @@
   These methods also find `py_to_r()` methods defined in the caller's
   environment.
 
+- `head()` and `tail()` now select the correct rows of Python Polars data
+  frames. Previously, `head()` skipped the first row and `tail()` could
+  raise an out-of-bounds error (#1703).
+
 - The default `[` and `[[` methods for Python objects no longer truncate
   fractional numeric keys. For example, `series$loc[0.5]` now looks up `0.5`
   instead of `0`. Whole numbers are still passed as Python integers, and `[[`

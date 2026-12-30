@@ -57,3 +57,23 @@ test_that("[[ loads delayed modules", {
   expect_true((result - import("time")$time()) < 10)
 
 })
+
+test_that("the first assignment through py reaches Python", {
+  result <- in_fresh_r({
+    library(reticulate)
+    invisible(names(py))
+    stopifnot(!py_available())
+    py$answer <- 42L
+    py_eval("globals().get('answer')")
+  }, python = py_exe())
+  expect_identical(result, 42L)
+})
+
+test_that("names resolves explicitly delayed main modules", {
+  loaded <- in_fresh_r({
+    library(reticulate)
+    m <- import_main(delay_load = function() py_run_string("added_by_hook = 41"))
+    "added_by_hook" %in% names(m)
+  }, python = py_exe())
+  expect_true(loaded)
+})

@@ -65,14 +65,11 @@ py_version <- function(patch = FALSE) {
 #'
 #' @export
 py_exe <- function() {
+  current_python_config()$python
+}
 
-  # if python has already been initialized, use that
-  if (!is.null(.globals$py_config))
-    return(.globals$py_config$python)
-
-  # otherwise, guess what version of python we'd use
-  py_discover_config()$python
-
+current_python_config <- function() {
+  .globals$py_config %||% py_discover_config()
 }
 
 
@@ -369,9 +366,11 @@ py_discover_config <- function(required_module = NULL, use_environment = NULL) {
   if (is_windows()) {
     df <- py_versions_windows()
     if (nrow(df)) {
-      windows_registry_python <- windows_python_candidates(
-        df$executable_path[df$type == "PythonCore"]
-      )
+      arch <- switch(R.version$arch, x86_64 = "x64", aarch64 = "arm64", R.version$arch)
+      candidates <- df$type == "PythonCore" |
+        (df$type == "Astral" & df$arch == arch)
+      registry <- windows_python_candidates(df$executable_path[candidates])
+      windows_registry_python <- setdiff(canonical_path(registry), python_versions)
       append(python_versions) <- windows_registry_python
     }
 
@@ -564,7 +563,8 @@ py_versions_windows <- function() {
   rbind(
     read_python_versions_from_registry("HCU", key = "PythonCore"),
     read_python_versions_from_registry("HLM", key = "PythonCore"),
-    windows_registry_anaconda_versions()
+    windows_registry_anaconda_versions(),
+    read_python_versions_from_registry("HCU", key = "Astral")
   )
 }
 
@@ -747,10 +747,20 @@ python_config_impl <- function(python) {
     stop(msg)
   }
 
+  # Let the shell start with R's library path. Python's libraries can be
+  # incompatible with the system shell (e.g. conda's libreadline, #1860).
+  env <- character()
+  if (is_linux()) {
+    libpath <- python_ld_library_path(python)
+    if (!is.null(libpath))
+      env <- paste0("LD_LIBRARY_PATH=", shQuote(libpath))
+  }
+
   script <- system.file("config/config.py", package = "reticulate")
   config <- tryCatch(system2(
     command = python,
     args    = shQuote(script),
+    env     = env,
     stdout  = TRUE,
     stderr  = FALSE
   ), error = function(e) {
@@ -793,20 +803,26 @@ local_prefix_python_lib_to_ld_library_path <- function(python, envir = parent.fr
 
 }
 
+python_ld_library_path <- function(python, old = Sys.getenv("LD_LIBRARY_PATH")) {
+  # Look in the virtual environment and the interpreter it links to.
+  python <- c(python, normalizePath(python, mustWork = FALSE))
+  libpath <- file.path(dirname(dirname(python)), "lib")
+  libpath <- unique(libpath[file.exists(libpath)])
+  if (!length(libpath))
+    return(NULL)
+  if (!is.na(old) && nzchar(old))
+    libpath <- c(libpath, old)
+  paste(libpath, collapse = ":")
+}
+
 prefix_python_lib_to_ld_library_path <- function(python) {
-  # might need to do something similar on macOS too, eventually.
   if(!is_linux())
     return(invisible())
 
-  # resolve the <prefix>/lib path for both the venv, and the venv starter
-  python <- c(python, normalizePath(python, mustWork = FALSE))
-  libpath <- file.path(dirname(dirname(python)), "lib")
-  libpath <- libpath[file.exists(libpath)]
   oldlibpath <- Sys.getenv("LD_LIBRARY_PATH", unset = NA)
-  if (length(libpath)) {
-    newlibpath <- paste0(c(libpath, oldlibpath), collapse = ":")
+  newlibpath <- python_ld_library_path(python, oldlibpath)
+  if (!is.null(newlibpath))
     Sys.setenv(LD_LIBRARY_PATH = newlibpath)
-  }
   invisible(oldlibpath)
 }
 
@@ -826,12 +842,6 @@ python_config <- function(python,
   # update and restore PATH when done
   oldpath <- python_munge_path(python)
   on.exit(Sys.setenv(PATH = oldpath), add = TRUE)
-
-  # set LD_LIBRARY_PATH on Linux as well, just to make sure Python libraries
-  # can be resolved if necessary (also need to guard against users who munge
-  # LD_LIBRARY_PATH in a way that breaks dynamic lookup of Python libraries)
-  if (is_linux())
-    local_prefix_python_lib_to_ld_library_path(python)
 
   # collect configuration information
   if (!is.null(required_module)) {
@@ -1012,14 +1022,17 @@ format.py_config <- function(x, ...) {
   if (is_windows())
     out <- paste0(out, "Architecture:   ", x$architecture, "\n")
 
+  numpy_requested <- identical(x$required_module, "numpy")
   if (!is.null(x$numpy)) {
     out <- paste0(out, "numpy:          ", x$numpy$path, "\n")
     out <- paste0(out, "numpy_version:  ", as.character(x$numpy$version), "\n")
+  } else if (numpy_requested && !is.null(x$required_module_path)) {
+    out <- paste0(out, "numpy:          ", x$required_module_path, " [IMPORT FAILED]\n")
   } else {
     out <- paste0(out, "numpy:           [NOT FOUND]\n")
   }
 
-  if (!is.null(x$required_module)) {
+  if (!is.null(x$required_module) && !numpy_requested) {
     out <- paste0(out, sprintf("%-16s", paste0(x$required_module, ":")))
     if (!is.null(x$required_module_path))
       out <- paste0(out, x$required_module_path, "\n")
@@ -1189,13 +1202,26 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
 
           # determine install_path and executable_path
           install_path <- version_dir
-          executable_path <- file.path(install_path, "python.exe")
+          executable_path <- if (type == "Astral")
+            version_key$InstallPath$ExecutablePath
+          else
+            file.path(install_path, "python.exe")
 
           # proceed if it exists
-          if (file.exists(executable_path)) {
+          if (is_string(executable_path) && file.exists(executable_path)) {
 
             # determine version and arch
-            if (type == "Anaconda") {
+            if (type == "Astral") {
+              # uv's SysArchitecture records only pointer width. Its installation
+              # key distinguishes ARM64 from x64 and identifies variant builds.
+              install_key <- tolower(basename(install_path))
+              pattern <- "^cpython-(3\\.[0-9]+\\.[0-9]+)-windows-(aarch64|i686|x86_64)-none$"
+              parts <- regmatches(install_key, regexec(pattern, install_key))[[1L]]
+              if (length(parts) != 3L || tolower(version) != paste0("cpython", parts[[2L]]))
+                next
+              version <- parts[[2L]]
+              arch <- switch(parts[[3L]], aarch64 = "arm64", i686 = "32", x86_64 = "64")
+            } else if (type == "Anaconda") {
               matches <- regexec("^Anaconda.*(32|64).*$", version)
               matches <- regmatches(version, matches)[[1]]
               if (length(matches) == 2) {
@@ -1215,12 +1241,10 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
                 version <- paste(matches[[2]], matches[[3]], sep = ".")
                 arch <- tolower(matches[[4]])
                 if (!nzchar(arch)) {
-                  if (numeric_version(version) >= "3.0")
-                    arch <- "64"
-                  else {
-                    python_arch <- python_arch(executable_path)
-                    arch <- gsub("bit", "", python_arch, fixed = TRUE)
-                  }
+                  # Avoid running Python 2 to determine its architecture.
+                  if (numeric_version(version) < "3")
+                    next
+                  arch <- "64"
                 }
               } else {
                 warning("Unexpected format for PythonCore version: ", version)
@@ -1260,23 +1284,6 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
   )
 }
 
-
-# get the architecture from a python binary
-python_arch <- function(python) {
-
-  # run command
-  result <- system2(python, stdout = TRUE, args = c("-c", shQuote(
-    "import sys; import platform; sys.stdout.write(platform.architecture()[0])")))
-
-  # check for error
-  error_status <- attr(result, "status")
-  if (!is.null(error_status))
-    stop("Error ", error_status, " occurred while checking for python architecture", call. = FALSE)
-
-  # return arch
-  result
-
-}
 
 # Windows targets from sysconfig.get_platform(), keyed by R's build architecture.
 windows_python_platform <- function() {

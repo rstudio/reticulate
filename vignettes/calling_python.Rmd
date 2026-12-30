@@ -60,9 +60,10 @@ When calling into Python, R data types are automatically converted to their equi
 
 | R  | Python | Examples |
 |---|---|---|
-| Single-element vector   | Scalar |  `1`, `1L`, `TRUE`, `"foo"` |
-| Multi-element vector | List  |  `c(1.0, 2.0, 3.0)`, `c(1L, 2L, 3L)` |
-| List of multiple types  | Tuple  |  `list(1L, TRUE, "foo")`
+| Single-element atomic vector | Scalar | `1`, `1L`, `TRUE`, `"foo"` |
+| Multi-element atomic vector | List | `c(1.0, 2.0, 3.0)`, `c(1L, 2L, 3L)` |
+| Unnamed list | List | `list(42L)`, `list(1L, 2L)`, `list(1L, TRUE, "foo")` |
+| Explicit tuple | Tuple | `tuple(list(1L, TRUE, "foo"))` |
 | Named list | Dict  |  `list(a = 1L, b = 2.0)`, `dict(x = x_data)`
 | Matrix/Array | NumPy ndarray  | `matrix(c(1,2,3,4), nrow = 2, ncol = 2)`
 | Data Frame | Pandas DataFrame | ` data.frame(x = c(1,2,3), y = c("a", "b", "c"))`  |
@@ -169,19 +170,49 @@ For example, if a Python API requires a list and you pass a single element R vec
 foo$bar(indexes = list(42L))
 ```
 
-Similarly, a Python API might require a `tuple` rather than a list. In that case you can use the `tuple()` function:
+If a Python API requires a tuple, pass the elements or an existing R list to
+`tuple()`. Both calls below create the same Python tuple.
 
 ```r
 tuple("a", "b", "c")
+tuple(list("a", "b", "c"))
 ```
 
-R named lists are converted to Python dictionaries however you can also explicitly create a Python dictionary using the `dict()` function:
+Named R lists become Python dictionaries. You can also create a Python
+dictionary with `dict()`.
 
 ```r
 dict(foo = "bar", index = 42L)
 ```
 
 This might be useful if you need to pass a dictionary that uses a more complex object (as opposed to a string) as its key.
+
+### Attributes and items
+
+For a Python object in R, `x$name` reads the Python attribute `x.name`.
+The default methods for `x["name"]` and `x[["name"]]` look for the item
+`x["name"]` first when the object supports item lookup. If that fails,
+they also look for an attribute with that name.
+
+For example, a pandas DataFrame can have a column named `pop` and a method
+with the same name. Use `convert = FALSE` to keep the DataFrame in Python.
+
+```r
+pd <- import("pandas", convert = FALSE)
+df <- pd$DataFrame(list(pop = c(1L, 2L)))
+df$pop         # the method
+df[["pop"]]    # the column
+```
+
+Python dictionaries have their own methods. With `$`, a dictionary looks
+for an attribute first and then a key. Both `[` and `[[` look up keys only.
+
+```r
+d <- r_to_py(list(items = 42L, value = 9L))
+d$value        # the value at the key "value"
+d$items        # the method
+d[["items"]]   # the value at the key "items"
+```
 
 ### Dates and datetimes
 
@@ -213,19 +244,17 @@ This means that when a Python API expects an integer, you need to be sure to use
 foo$bar(index = 42L)
 ```
 
-Python collections are addressed using 0-based indices rather than the 1-based indices you might be familiar with from R. So to address the first item of an array in R you would write:
+Python sequences start at index zero. Once converted to an R list, the
+first element is at index one.
 
 ```r
-items[[1]]
+items <- r_to_py(list("a", 2L))
+items[[0]]            # first element of the Python list
+py_to_r(items)[[1]]   # first element after conversion to R
 ```
 
-Whereas if you are calling a method in Python via reticulate that takes an index you would write this to address the first item:
-
-```r
-items$get(0L)
-```
-
-Note the use of the 0-based index as well as the `L` to indicate t that the value is an integer.
+The default bracket methods pass whole numbers such as `0` to Python as
+integers. When passing an index as a function argument, use `0L`.
 
 ## Arrays
 
@@ -286,6 +315,11 @@ df$id <- as.character(py_to_r(index$values))
 Pandas datetime columns convert to `POSIXct`, and timedelta columns convert to
 `difftime` in seconds. Missing temporal values become `NA`. These conversions
 also apply to standalone pandas Series.
+
+For pandas timestamps, `py_to_r()` sets the R `tzone` attribute from a
+`zoneinfo` or `pytz` identifier, `datetime.timezone.utc`, or a named Arrow
+time zone. Naive timestamps and numeric offsets such as `+03:00` leave
+`tzone` unset.
 
 Pandas categoricals convert to R factors. For timestamp categories,
 `py_to_r()` uses the UTC offsets supplied by pandas. Before pandas 2.0.0,

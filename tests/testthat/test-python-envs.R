@@ -158,28 +158,34 @@ test_that("Python version checker does not support pattern 'x.*.x'", {
   expect_false(check[[1]]("4.1"))
 })
 
-test_that("python_is_free_threaded matches interpreter config", {
+test_that("virtual environments exclude unsupported Python builds", {
   skip_if_no_python()
 
-  python <- Sys.which("python3")
-  if (!nzchar(python))
-    python <- Sys.which("python")
-  if (!nzchar(python))
-    skip("No python interpreter available for testing")
+  if (!is_windows()) {
+    prefix <- withr::local_tempdir()
+    dir.create(file.path(prefix, "bin"))
+    dir.create(file.path(prefix, "lib"))
+    python <- file.path(prefix, "bin", "python")
+    writeLines(c(
+      "#!/bin/sh",
+      # Simulate a shared build that needs its own lib directory on Linux.
+      if (is_linux()) 'test "${LD_LIBRARY_PATH%%:*}" = "${0%/bin/python}/lib" || exit 1',
+      "echo 'Python 2.7.18' >&2"
+    ), python)
+    Sys.chmod(python, "0755")
+    withr::local_envvar(RETICULATE_VIRTUALENV_STARTER = python)
 
-  expect_identical(
-    python_is_free_threaded(python),
-    python_is_free_threaded_via_vv(python)
-  )
-})
-
-test_that("virtualenv_starter excludes free-threaded Python builds", {
-  skip_if_no_python()
+    expect_null(virtualenv_starter(python))
+    testthat::local_mocked_bindings(check_forbidden_install = function(...) NULL)
+    expect_error(virtualenv_create(tempfile(), python = python, packages = FALSE),
+                 "Suitable Python installation for creating a venv not found")
+  }
 
   starters <- virtualenv_starter(all = TRUE)
   if (!nrow(starters))
     skip("No virtualenv starters found")
 
+  expect_true(all(starters$version >= "3"))
   is_free_threaded <- vapply(
     starters$path,
     python_is_free_threaded_via_vv,
@@ -187,6 +193,17 @@ test_that("virtualenv_starter excludes free-threaded Python builds", {
     USE.NAMES = FALSE
   )
   expect_false(any(is_free_threaded))
+})
+
+test_that("virtualenv_create reports an unmatched version constraint", {
+  testthat::local_mocked_bindings(
+    check_forbidden_install = function(...) NULL,
+    virtualenv_starter = function(version) NULL
+  )
+  expect_error(virtualenv_create(tempfile(), version = "2.7"),
+               "Requested version constraint: 2.7", fixed = TRUE)
+  expect_error(virtualenv_create(tempfile(), ">=99"),
+               "Requested version constraint: >=99", fixed = TRUE)
 })
 
 test_that("virtualenv_starter rejects explicitly requested free-threaded Python", {
@@ -232,11 +249,7 @@ test_that("virtualenv_starter ignores Python modules in the working directory", 
 test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   skip_if_no_python()
 
-  python <- Sys.which("python3")
-  if (!nzchar(python))
-    python <- Sys.which("python")
-  if (!nzchar(python))
-    skip("No python interpreter available for testing")
+  python <- py_exe()
   if (python_is_free_threaded_via_vv(python))
     skip("Python interpreter is a free-threaded build")
   if (python_is_incompatible_arch(python))
@@ -245,6 +258,8 @@ test_that("virtualenv_starter respects RETICULATE_VIRTUALENV_STARTER paths", {
   python <- normalizePath(python, winslash = "/", mustWork = TRUE)
   if (is_windows() && is_windows_app_store_python(python))
     skip("Python interpreter is a Windows App Store alias")
+
+  expect_identical(virtualenv_starter(python), python)
 
   # An absolute path, which on Windows starts with a drive letter and colon.
   # Precede it with a path that does not exist, to check that entries are

@@ -28,7 +28,8 @@ python_version <- function(python) {
   numeric_version(sanitized)
 }
 
-python_is_free_threaded <- function(python) {
+python_is_unsupported_build <- function(python) {
+  local_prefix_python_lib_to_ld_library_path(python)
   args <- c("-E", "-VV")
   output <- tryCatch(
     system2(python, args, stdout = TRUE, stderr = TRUE),
@@ -41,7 +42,8 @@ python_is_free_threaded <- function(python) {
   if (status != 0L || !length(output))
     return(FALSE)
 
-  any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
+  any(startsWith(output, "Python 2.")) ||
+    any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
 }
 
 python_module_version <- function(python, module) {

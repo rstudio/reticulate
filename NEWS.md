@@ -253,6 +253,9 @@
   With `convert = TRUE`, Python can now catch errors caused by embedded NULs
   in string arguments.
 
+- `virtualenv_starter()` and `virtualenv_create()` now exclude Python 2
+  interpreters (#1232).
+
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 

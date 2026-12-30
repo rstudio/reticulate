@@ -120,20 +120,15 @@ pip_freeze <- function(python) {
     system2(python, c("-m", "pip", "freeze"), stdout = TRUE)
   }
 
-  # match explicit version requests + direct references
-  matches <- strsplit(output, "(==|@)")
-
-  # keep original output string
-  matches <- .mapply(c, list(matches, output), MoreArgs = NULL)
-
-  # drop unmatched lines
-  n <- vapply(matches, length, FUN.VALUE = numeric(1))
-  matches <- matches[n == 3]
+  # Split only after the package name. Direct URLs can contain another @.
+  pattern <- "^([A-Za-z0-9_.-]+)\\s*(?:==|@)\\s*(.+)$"
+  matches <- regmatches(output, regexec(pattern, output, perl = TRUE))
+  matches <- matches[lengths(matches) > 0L]
 
   # build output columns
-  packages    <- vapply(matches, `[[`, 1L, FUN.VALUE = character(1))
-  versions    <- vapply(matches, `[[`, 2L, FUN.VALUE = character(1))
-  requirement <- vapply(matches, `[[`, 3L, FUN.VALUE = character(1))
+  packages    <- vapply(matches, `[[`, 2L, FUN.VALUE = character(1))
+  versions    <- vapply(matches, `[[`, 3L, FUN.VALUE = character(1))
+  requirement <- vapply(matches, `[[`, 1L, FUN.VALUE = character(1))
 
   # return as data.frame
   data.frame(

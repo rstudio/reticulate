@@ -126,6 +126,22 @@ test_that("virtualenv utility functions work as expected", {
 
 })
 
+test_that("py_list_packages preserves direct references from pip freeze", {
+  env <- withr::local_tempdir()
+  file.create(file.path(env, "pyvenv.cfg"))
+  references <- c("file:///tmp/local-1.0-py3-none-any.whl", "git+https://example.org/repo@v2")
+  requirements <- c("pinned==1.2", paste(c("local", "remote"), "@", references))
+  testthat::local_mocked_bindings(
+    uv_binary = function(...) "uv",
+    uv_exec = function(...) requirements
+  )
+
+  packages <- py_list_packages(env)
+  expect_identical(packages$package, c("pinned", "local", "remote"))
+  expect_identical(packages$version, c("1.2", references))
+  expect_identical(packages$requirement, requirements)
+})
+
 test_that("py_list_packages() works for virtualenv-created environments when uv is installed", {
   skip_if_no_test_environments()
   skip_if(is.null(uv_binary(bootstrap_install = FALSE)), "uv not installed")

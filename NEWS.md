@@ -79,6 +79,10 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- On macOS and Linux, `install_python()` now respects `PYTHON_CONFIGURE_OPTS`
+  and `PYTHON_CFLAGS`. If either is set, it warns and ignores `optimized`
+  (#1799).
+
 - On macOS and Linux, `conda_run2()` now stops with the activation failure
   status when conda environment activation fails, instead of running the
   command in the wrong environment. It also quotes the `activate` script path

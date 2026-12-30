@@ -34,6 +34,13 @@
   ([@greglum](https://github.com/greglum),
   [\#1986](https://github.com/rstudio/reticulate/issues/1986)).
 
+- If a virtual environment lacks pip,
+  [`virtualenv_install()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md)
+  and
+  [`py_install()`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
+  now show how to run `ensurepip` with that environment’s Python
+  ([\#963](https://github.com/rstudio/reticulate/issues/963)).
+
 - Attribute access is much faster now. Reading scalar Python attributes
   with `$` or `[[` took about 70% less time in local benchmarks. The
   default `$`, `[[`, and `[` methods for Python objects and `$` for

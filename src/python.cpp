@@ -2933,7 +2933,10 @@ PythonCallResult actually_call_r_function(PyObject* args, PyObject* keywords) {
     return cl;
   }();
 
-  RObject call_r_func_call(Rf_lang4(call_r_function_s, rFunction, rArgs, rKeywords));
+  RObject call_r_func_call(
+    TYPEOF(rFunction) == CLOSXP
+      ? Rf_lang4(call_r_function_s, rFunction, rArgs, rKeywords)
+      : Rf_lang5(call_r_function_s, rFunction, rArgs, rKeywords, Rf_ScalarLogical(TRUE)));
 
   PyObject* exception = NULL;
   SEXP err_cnd = NULL;

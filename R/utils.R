@@ -105,7 +105,7 @@ convert_callback_arg <- function(x) {
   tryCatch(list(py_to_r(x)), error = identity, interrupt = identity)
 }
 
-call_r_function <- function(fn, args, named_args) {
+call_r_function <- function(fn, args, named_args, primitive = FALSE) {
   withRestarts(
 
     withCallingHandlers(
@@ -113,7 +113,7 @@ call_r_function <- function(fn, args, named_args) {
       return(list(
         # A primitive such as `return`, or a quoted argument to any primitive,
         # is evaluated in the calling function.
-        if (is.primitive(fn))
+        if (primitive)
           (function() do.call(fn, c(args, named_args)))()
         else
           do.call(fn, c(args, named_args)),

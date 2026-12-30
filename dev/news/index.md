@@ -144,6 +144,12 @@
   directories to `PATH` instead ([@greglum](https://github.com/greglum),
   [\#1996](https://github.com/rstudio/reticulate/issues/1996)).
 
+- [`conda_list()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
+  now finds individual environments with Mamba 2. Previously,
+  [`conda_create()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
+  could report that a newly created environment was missing
+  ([\#1815](https://github.com/rstudio/reticulate/issues/1815)).
+
 - [`py_discover_config()`](https://rstudio.github.io/reticulate/dev/reference/py_discover_config.md)
   now resolves duplicate environment hints and repeated module-derived
   `r-<module>` environment names once per call, avoiding redundant Conda

@@ -144,6 +144,12 @@
   ([@greglum](https://github.com/greglum),
   [\#2001](https://github.com/rstudio/reticulate/issues/2001)).
 
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts lists and pandas columns of Python `datetime.date`
+  objects much faster, including `Date` columns that came from R
+  ([@greglum](https://github.com/greglum),
+  [\#2012](https://github.com/rstudio/reticulate/issues/2012)).
+
 - Automatic conversion of Python function results now skips a temporary
   R wrapper for values such as scalars, lists, and NumPy arrays. This
   speeds up short calls and lets Python release large results without

@@ -26,11 +26,15 @@
     if (!is.null(main))
       return(main)
 
-    # attempt to initialize main
-    if (is_python_initialized())
-      main <<- import_main(convert = TRUE)
+    # Reading py during installation must not start Python or influence
+    # discovery. Returning NULL here would turn py$x <- value into an R list.
+    if (!is_python_initialized()) {
+      proxy <- new_module_proxy("__main__", convert = TRUE)
+      attr(proxy, "implicit") <- TRUE
+      return(proxy)
+    }
 
-    # return value of main
+    main <<- import_main(convert = TRUE)
     main
 
   })

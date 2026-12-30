@@ -1,15 +1,28 @@
 
 pip_version <- function(python) {
 
-  # if we don't have pip, just return a placeholder version
+  # if we don't have Python, just return a placeholder version
   if (!file.exists(python))
     return(numeric_version("0.0"))
 
   local_prefix_python_lib_to_ld_library_path(python)
 
-  # otherwise, ask pip what version it is
-  command <- "import sys; import pip; sys.stdout.write(pip.__version__)"
-  version <- system2(python, c("-c", shQuote(command)), stdout = TRUE, stderr = TRUE)
+  # Check for pip without parsing a Python traceback. A broken installation
+  # should still report the original import error.
+  command <- paste(
+    "import importlib.util, sys;",
+    "sys.stdout.write(__import__('pip').__version__",
+    "if importlib.util.find_spec('pip') else 'no pip')"
+  )
+  version <- suppressWarnings(
+    system2(python, c("-c", shQuote(command)), stdout = TRUE, stderr = TRUE)
+  )
+  if (!is.null(attr(version, "status")))
+    stopf("Failed to check the pip version with %s:\n%s",
+          shQuote(python), paste(version, collapse = "\n"))
+  if ("no pip" %in% version)
+    stopf("This virtual environment has no pip. If ensurepip is available, run:\n  %s -m ensurepip",
+          shQuote(python))
 
   # remove any beta components from version string
   idx <- regexpr("[[:alpha:]]", version)

@@ -120,3 +120,22 @@ test_that("StringDtype arrays convert correctly", {
 
   expect_identical(py_to_r(x), array(data))
 })
+
+test_that("StringDType missing values convert to NA", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  skip_if(!py_has_attr(np, "dtypes") || !py_has_attr(np$dtypes, "StringDType"))
+
+  check <- function(na, expected) {
+    dtype <- np$dtypes$StringDType(na_object = na)
+    x <- np$array(list(list("a", "NA"), list(na, "b")), dtype = dtype)
+    expect_identical(py_to_r(x), matrix(c("a", expected, "NA", "b"), 2L))
+  }
+  check(np$nan, NA_character_)
+  check(NULL, NA_character_)
+  check(import_builtins(convert = FALSE)$object(), NA_character_)
+
+  # NumPy treats a string sentinel as ordinary text.
+  check("NA", "NA")
+  check(np$str_("NA"), "NA")
+})

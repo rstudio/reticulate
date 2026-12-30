@@ -1354,18 +1354,22 @@ int scalar_list_type(PyObject* x) {
   return scalarType;
 }
 
-// Return a new reference to pd.NA or pd.NaT without importing pandas.
-PyObject* get_pandas_singleton(PyObject* name) {
-  static PyObject* pandas_name = as_python_str("pandas");
-  PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
+// Return a new reference without importing the module or running __getattr__.
+static PyObject* get_loaded_module_attr(PyObject* module_name, PyObject* name) {
+  PyObject* module = PyDict_GetItem(PyImport_GetModuleDict(), module_name);
   // Python uses None in sys.modules to block an import.
-  if (pandas == NULL || !PyModule_Check(pandas))
+  if (module == NULL || !PyModule_Check(module))
     return NULL;
+  PyObject* value = PyDict_GetItem(PyModule_GetDict(module), name); // borrowed
+  if (value)
+    Py_IncRef(value);
+  return value;
+}
+
+PyObject* get_pandas_singleton(PyObject* name) {
   // Compare by identity because NAType's module changes across pandas versions.
-  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), name); // borrowed
-  if (na)
-    Py_IncRef(na);
-  return na;
+  static PyObject* pandas_name = as_python_str("pandas");
+  return get_loaded_module_attr(pandas_name, name);
 }
 
 PyObject* get_pandas_na() {
@@ -1785,6 +1789,20 @@ struct TemporalScalars {
   }
 };
 
+// PyDate_CheckExact uses DateType, the first field of PyDateTime_CAPI in
+// datetime.h. The Python name datetime.date can be rebound to a subclass.
+static PyTypeObject* datetime_date_type() {
+  static PyObject* datetime = as_python_str("datetime");
+  static PyObject* capi = as_python_str("datetime_CAPI");
+  PyObjectPtr capsule(get_loaded_module_attr(datetime, capi));
+  const char* name = "datetime.datetime_CAPI";
+  if (!PyCapsule_IsValid(capsule, name))
+    return NULL;
+  PyTypeObject* type;
+  memcpy(&type, PyCapsule_GetPointer(capsule, name), sizeof(type));
+  return type;
+}
+
 // Convert a datetime.date like py_to_r.datetime.date(), without calling R.
 static SEXP py_date_to_r(PyObject* date) {
   PyObjectPtr ordinal(PyObject_CallMethod(date, "toordinal", NULL));
@@ -1841,12 +1859,12 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     SET_VECTOR_ELT(values, i, value);
     if (simplify)
       simplify = scalars.accepts(item, input, value);
-    // Other types, such as subclasses, can have their own methods. A class
-    // filter can rename any type, so check the name in Python and in R.
+    // Class filters can rename a date, and other types can share its name.
+    // Require both the usual R class and the exact Python type.
     if (date_type == NULL && is_py_object(input) &&
-        std::strcmp(Py_TYPE(item)->tp_name, "datetime.date") == 0 &&
         std::strcmp(CHAR(STRING_ELT(Rf_getAttrib(input, R_ClassSymbol), 0)),
-                    "datetime.date") == 0)
+                    "datetime.date") == 0 &&
+        Py_TYPE(item) == datetime_date_type())
       date_type = Py_TYPE(item);
   }
   if (!simplify || scalars.klass == R_NilValue)

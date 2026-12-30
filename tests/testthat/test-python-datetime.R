@@ -338,8 +338,8 @@ test_that("lists of Python dates convert like single dates", {
   on.exit(rm(list = method, envir = environment(py_to_r)$.__S3MethodsTable__.))
   expect_identical(py_to_r(mixed), list(dates[4], "custom", dates[5]))
 
-  # Another type can have the same name.
-  same_name <- py_eval("[type('date', (), {'__module__': 'datetime',
+  # Another type can have the same name in both Python and R.
+  same_name <- py_eval("[type('datetime.date', (), {'__module__': '',
     'isoformat': lambda self: '2020-01-01'})()] * 2", convert = FALSE)
   expect_identical(py_to_r(same_name), as.Date(c("2020-01-01", "2020-01-01")))
 

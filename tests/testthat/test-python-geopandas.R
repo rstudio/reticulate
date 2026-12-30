@@ -165,7 +165,8 @@ test_that("mixed-dimension multipart geometries raise a clear error", {
     fixed = TRUE
   )
   shapely <- import("shapely", convert = FALSE)
-  if (numeric_version(clean_version(as_r_value(shapely$`__version__`))) >= "2.1") {
+  if (numeric_version(clean_version(py_to_r(shapely$`__version__`))) >= "2.1" &&
+      numeric_version(paste(unlist(py_to_r(shapely$geos_version)), collapse = ".")) >= "3.12") {
     mls_zm <- geom$MultiLineString(list(
       shapely$from_wkt("LINESTRING Z (1 2 3, 4 5 6)"),
       shapely$from_wkt("LINESTRING M (7 8 9, 10 11 12)")
@@ -261,8 +262,10 @@ test_that("a GeoDataFrame without one clear geometry stays a data frame", {
   active <- gpd$GeoDataFrame(dict(a = 1L, geom = geoms, other = geoms), geometry = "geom")
   renamed <- active$rename(columns = dict(geom = "renamed"))
   duplicated <- active$rename(columns = dict(other = "geom"))
+  py_clear_last_error()
   for (gdf in list(inactive, renamed, duplicated)) {
     df <- py_to_r(gdf)
+    expect_null(py_last_error())
     expect_s3_class(df, "data.frame", exact = TRUE)
     expect_s3_class(df[[2L]], "sfc_POINT")
   }

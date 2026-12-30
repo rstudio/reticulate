@@ -86,13 +86,15 @@ py_to_r.geopandas.geodataframe.GeoDataFrame <- function(x) {
   if (!requireNamespace("sf", quietly = TRUE))
     return(df)
 
-  # Accessing `geometry` is an error if there is no active geometry column.
+  # Inactive frames have no geometry attribute. A duplicate label can
+  # select a whole frame instead of a single column.
+  column <- py_get_attr(x, "geometry", silent = TRUE)
+  if (!inherits(column, "geopandas.geoseries.GeoSeries"))
+    return(df)
+
   # Column labels need not be strings, so format them like names(df).
   bt <- import_builtins(convert = FALSE)
-  geometry <- tryCatch(
-    as_r_value(bt$str(x$geometry$name)),
-    error = function(e) NULL
-  )
+  geometry <- as_r_value(bt$str(column$name))
   if (!is_geometry_column(df, geometry))
     return(df)
 

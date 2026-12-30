@@ -105,62 +105,69 @@ convert_callback_arg <- function(x) {
   tryCatch(list(py_to_r(x)), error = identity, interrupt = identity)
 }
 
-call_r_function <- function(fn, args, named_args, primitive = FALSE) {
-  withRestarts(
+# Capturing the flag here saves a binding and a promise per closure call.
+make_r_callback <- function(primitive) {
+  force(primitive)
 
-    withCallingHandlers(
+  # A quoted argument must not change how later callbacks are dispatched.
+  lockEnvironment(environment(), bindings = TRUE)
 
-      return(list(
-        # A primitive such as `return`, or a quoted argument to any primitive,
-        # is evaluated in the calling function.
-        if (primitive)
-          (function() do.call(fn, c(args, named_args)))()
-        else
-          do.call(fn, c(args, named_args)),
-        NULL
-      )),
+  function(fn, args, named_args) {
+    withRestarts(
 
-      python.builtin.BaseException = function(e) {
-        # check if rethrowing an exception that we've already seen
-        # and if so, make sure the r_trace attr is still present
-        r_trace <- as_r_value(py_get_attr(e, "trace", TRUE))
-        if(is.null(r_trace)) {
-          r_trace <- get_r_trace(maybe_use_cached = TRUE, trim_tail = 2)
-          py_set_attr(e, "trace", py_capsule(r_trace))
+      withCallingHandlers(
+
+        return(list(
+          # A primitive such as `return`, or a quoted argument to any primitive,
+          # is evaluated in the calling function.
+          if (primitive)
+            (function() do.call(fn, c(args, named_args)))()
+          else
+            do.call(fn, c(args, named_args)),
+          NULL
+        )),
+
+        python.builtin.BaseException = function(e) {
+          # check if rethrowing an exception that we've already seen
+          # and if so, make sure the r_trace attr is still present
+          r_trace <- as_r_value(py_get_attr(e, "trace", TRUE))
+          if(is.null(r_trace)) {
+            r_trace <- get_r_trace(maybe_use_cached = TRUE, trim_tail = 2)
+            py_set_attr(e, "trace", py_capsule(r_trace))
+          }
+
+          if(!py_has_attr(e, "call")) {
+            py_set_attr(e, "call", py_capsule(r_trace$full_call[[nrow(r_trace)]]))
+          }
+
+          invokeRestart("raise_py_exception", e)
+        },
+
+        interrupt = function(e) {
+          invokeRestart("raise_py_exception", "KeyboardInterrupt")
+        },
+
+        error = function(e) {
+          # we're encountering an R error that has not yet been converted to Python
+          .globals$last_r_trace <- e$trace <-
+            e$trace %||% get_r_trace(maybe_use_cached = FALSE, trim_tail = 2)
+          invokeRestart("raise_py_exception", e)
         }
+      ), # end withCallingHandlers()
 
-        if(!py_has_attr(e, "call")) {
-          py_set_attr(e, "call", py_capsule(r_trace$full_call[[nrow(r_trace)]]))
-        }
-
-        invokeRestart("raise_py_exception", e)
+      raise_py_exception = function(e) {
+        list(NULL, e)
       },
 
-      interrupt = function(e) {
-        invokeRestart("raise_py_exception", "KeyboardInterrupt")
-      },
+      abort = function(cnd = NULL, ...) {
+        if (!inherits(cnd, "condition"))
+          cnd <- simpleError("R evaluation aborted")
 
-      error = function(e) {
-        # we're encountering an R error that has not yet been converted to Python
-        .globals$last_r_trace <- e$trace <-
-          e$trace %||% get_r_trace(maybe_use_cached = FALSE, trim_tail = 2)
-        invokeRestart("raise_py_exception", e)
+        list(NULL, cnd)
       }
-    ), # end withCallingHandlers()
-
-    raise_py_exception = function(e) {
-      list(NULL, e)
-    },
-
-    abort = function(cnd = NULL, ...) {
-      if (!inherits(cnd, "condition"))
-        cnd <- simpleError("R evaluation aborted")
-
-      list(NULL, cnd)
-    }
-  ) # end withRestarts()
+    ) # end withRestarts()
+  }
 }
-
 
 as_r_value <- function(x) py_to_r(x)
 

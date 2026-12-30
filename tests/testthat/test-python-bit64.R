@@ -87,7 +87,9 @@ test_that("integer64 data frame columns keep S3 methods", {
   custom <- function(x, convert = FALSE) np_array(rep("custom", length(x)))
   registerS3method("r_to_py", "my_int64", custom)
   x <- structure(int64(c("1", "2")), class = c("my_int64", "integer64"))
-  expect_repr(r_to_py(data.frame(x = x))$x$tolist(), "['custom', 'custom']")
+  df_sub <- data.frame(x = seq_along(x))
+  df_sub$x <- x
+  expect_repr(r_to_py(df_sub)$x$tolist(), "['custom', 'custom']")
 
   registerS3method("r_to_py", "AsIs", custom)
   df_asis <- data.frame(

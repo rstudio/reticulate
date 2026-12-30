@@ -112,46 +112,18 @@ conda_list <- function(conda = "auto") {
   local_conda_paths(conda)
 
   if (startsWith(basename(conda), "micromamba")) {
-    conda_envs <- system2(conda, c("env", "list", "--json"),
-                          stdout = TRUE, stderr = FALSE)
-
+    info <- conda_list_info(conda, c("env", "list", "--json"))
   } else {
-  # list envs -- discard stderr as Anaconda may emit warnings that can
-  # otherwise be ignored; see e.g. https://github.com/rstudio/reticulate/issues/474
-    conda_envs <- suppressWarnings(
-      system2(conda, args = c("info", "--json"),
-              stdout = TRUE, stderr = FALSE)
-    )
+    info <- conda_list_info(conda, c("info", "--json"))
   }
 
-  # check for error
-  status <- attr(conda_envs, "status") %||% 0L
-  if (status != 0L) {
-
-    # show warning if conda_diagnostics are enabled
-    if (getOption("reticulate.conda_diagnostics", default = FALSE)) {
-      errmsg <- attr(status, "errmsg")
-      warning("Error ", status, " occurred running ", conda, " ", errmsg)
-    }
-
-    # return empty data frame
-    return(data.frame(
-      name = character(),
-      python = character(),
-      stringsAsFactors = FALSE)
-    )
-
+  # Mamba 1 uses Conda's output. Mamba 2 reports the base prefix and
+  # environment directories in info, but lists individual prefixes separately.
+  if (startsWith(basename(conda), "mamba") && !is.null(info[["base environment"]])) {
+    info$root_prefix <- info[["base environment"]]
+    info$envs <- conda_list_info(conda, c("env", "list", "--json"))[["envs"]]
   }
-
-  # strip out anaconda cloud prefix (not valid json)
-  if (length(conda_envs) > 0 && grepl("Anaconda Cloud", conda_envs[[1]], fixed = TRUE))
-    conda_envs <- conda_envs[-1]
-
-  # parse conda info
-  info <- fromJSON(conda_envs)
-
-  # convert to json
-  conda_envs <- info$envs
+  conda_envs <- info[["envs"]]
 
   # normalize and remove duplicates (seems necessary on Windows as Anaconda
   # may report both short-path and long-path versions of the same environment)
@@ -187,6 +159,27 @@ conda_list <- function(conda = "auto") {
     stringsAsFactors = FALSE
   )
 
+}
+
+conda_list_info <- function(conda, args) {
+  # Discard warnings printed to stderr by Anaconda (#474).
+  conda_envs <- suppressWarnings(
+    system2(conda, args, stdout = TRUE, stderr = FALSE)
+  )
+  status <- attr(conda_envs, "status") %||% 0L
+  if (status != 0L) {
+    if (getOption("reticulate.conda_diagnostics", default = FALSE)) {
+      errmsg <- attr(status, "errmsg")
+      warning("Error ", status, " occurred running ", conda, " ", errmsg)
+    }
+    return(list(envs = character()))
+  }
+
+  # strip out anaconda cloud prefix (not valid json)
+  if (length(conda_envs) > 0 && grepl("Anaconda Cloud", conda_envs[[1]], fixed = TRUE))
+    conda_envs <- conda_envs[-1]
+
+  fromJSON(conda_envs)
 }
 
 #' @returns

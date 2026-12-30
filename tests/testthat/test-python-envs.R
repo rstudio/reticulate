@@ -15,6 +15,30 @@ python_is_free_threaded_via_vv <- function(python) {
   any(grepl("free-thread(?:ed|ing) build", output, ignore.case = TRUE))
 }
 
+test_that("conda_list distinguishes Mamba's base from a namesake environment", {
+  root <- file.path(withr::local_tempdir(), "miniforge")
+  named <- file.path(root, "envs", "miniforge")
+  dir.create(named, recursive = TRUE)
+  mamba <- file.path(root, "mamba")
+  file.create(mamba)
+  envs <- c(root, named)
+  testthat::local_mocked_bindings(
+    system2 = function(command, args, ...) {
+      switch(paste(args, collapse = " "),
+        "info --base" = root,
+        "info --json" = jsonlite::toJSON(info, auto_unbox = TRUE),
+        "env list --json" = jsonlite::toJSON(list(envs = envs))
+      )
+    },
+    .package = "base"
+  )
+
+  info <- list(root_prefix = root, envs = envs) # Mamba 1 uses Conda
+  expect_identical(conda_list(mamba)$name, c("base", "miniforge"))
+  info <- list("base environment" = root, "envs directories" = dirname(named))
+  expect_identical(conda_list(mamba)$name, c("base", "miniforge"))
+})
+
 test_that("conda_create distinguishes Python from packages with a python prefix", {
   captured <- NULL
   testthat::local_mocked_bindings(

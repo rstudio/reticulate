@@ -109,7 +109,7 @@
 - `py_register_load_hook()` now checks Python's `sys.modules` directly for a
   single module name instead of converting the entire `sys.modules`
   dictionary to an R list. This speeds up load hook checks and Python knitr
-  chunks in sessions with many loaded modules (@greglum).
+  chunks in sessions with many loaded modules (@greglum, #2014).
 
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.

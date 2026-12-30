@@ -1215,12 +1215,10 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
                 version <- paste(matches[[2]], matches[[3]], sep = ".")
                 arch <- tolower(matches[[4]])
                 if (!nzchar(arch)) {
-                  if (numeric_version(version) >= "3.0")
-                    arch <- "64"
-                  else {
-                    python_arch <- python_arch(executable_path)
-                    arch <- gsub("bit", "", python_arch, fixed = TRUE)
-                  }
+                  # Avoid running Python 2 to determine its architecture.
+                  if (numeric_version(version) < "3")
+                    next
+                  arch <- "64"
                 }
               } else {
                 warning("Unexpected format for PythonCore version: ", version)
@@ -1260,23 +1258,6 @@ read_python_versions_from_registry <- function(hive, key, type=key) {
   )
 }
 
-
-# get the architecture from a python binary
-python_arch <- function(python) {
-
-  # run command
-  result <- system2(python, stdout = TRUE, args = c("-c", shQuote(
-    "import sys; import platform; sys.stdout.write(platform.architecture()[0])")))
-
-  # check for error
-  error_status <- attr(result, "status")
-  if (!is.null(error_status))
-    stop("Error ", error_status, " occurred while checking for python architecture", call. = FALSE)
-
-  # return arch
-  result
-
-}
 
 # Windows targets from sysconfig.get_platform(), keyed by R's build architecture.
 windows_python_platform <- function() {

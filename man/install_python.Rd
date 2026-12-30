@@ -58,13 +58,20 @@ For example, on macOS you can pre-run:
 \if{html}{\out{<div class="sourceCode">}}\preformatted{brew install openssl readline sqlite3 xz zlib tcl-tk@8 libb2
 }\if{html}{\out{</div>}}
 
-If \code{optimized = TRUE}, (the default) Python is build with:
+On macOS and Linux, setting \code{PYTHON_CONFIGURE_OPTS} or \code{PYTHON_CFLAGS},
+even to an empty string, overrides \code{optimized}. \code{install_python()} warns
+and passes your settings to pyenv unchanged. If you set only
+\code{PYTHON_CFLAGS}, it also sets \code{PYTHON_CONFIGURE_OPTS=--enable-shared}.
+Reticulate requires a shared Python library.
+
+If neither variable is set, \code{install_python()} uses the following
+settings for \code{optimized = TRUE} (the default).
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{PYTHON_CONFIGURE_OPTS="--enable-shared --enable-optimizations --with-lto"
 PYTHON_CFLAGS="-march=native -mtune=native"
 }\if{html}{\out{</div>}}
 
-If \code{optimized = FALSE}, Python is built with:
+With \code{optimized = FALSE}, it requests only a shared library.
 
 \if{html}{\out{<div class="sourceCode">}}\preformatted{PYTHON_CONFIGURE_OPTS=--enable-shared
 }\if{html}{\out{</div>}}

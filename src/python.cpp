@@ -1702,9 +1702,18 @@ SEXP py_to_r(PyObject* x, bool convert) {
   return py_to_r_dispatch(py_to_r_cpp(x, true));
 }
 
-// R's tzone can be missing or just a display name. Compare pytz and
-// zoneinfo identifiers when available, otherwise compare the tzinfo objects.
-// An offset can't identify a zone and utcoffset(None) needn't be supported.
+// pytz uses zone and zoneinfo uses key. A display name or offset alone
+// cannot identify a time zone.
+static PyObject* timezone_identifier(PyObject* tz) {
+  for (auto name : {"zone", "key"}) {
+    PyObjectPtr id(get_optional_attr(tz, name));
+    if (!id.is_null() && PyUnicode_Check(id.get()))
+      return id.detach();
+  }
+  return NULL;
+}
+
+// Compare tzinfo objects directly when no identifier is available.
 PyObject* datetime_zone_key(PyObject* item) {
   // NumPy datetime64 has no time zone. Avoid a failed lookup per scalar.
   PyObjectPtr tz(isPyArrayScalar(item) ? NULL : get_optional_attr(item, "tzinfo"));
@@ -1712,12 +1721,8 @@ PyObject* datetime_zone_key(PyObject* item) {
     Py_IncRef(Py_None);
     return Py_None;
   }
-  for (auto name : {"zone", "key"}) {
-    PyObjectPtr id(get_optional_attr(tz, name));
-    if (!id.is_null() && PyUnicode_Check(id.get()))
-      return id.detach();
-  }
-  return tz.detach();
+  PyObject* id = timezone_identifier(tz);
+  return id ? id : tz.detach();
 }
 
 // Use the scalar conversions so that dates and datetimes keep their usual
@@ -4749,6 +4754,31 @@ bool pandas_can_format_categories(PyObject* values) {
   return Rf_asLogical(eval_call(can_format, classes));
 }
 
+// Both conversions read UTC counts. Restore the zone from the dtype even
+// if every value is missing, without changing the instants.
+static void set_pandas_timezone(RObject& result, PyObject* tz) {
+  if (!tz || tz == Py_None)
+    return;
+  if (PyUnicode_Check(tz)) {
+    // Arrow also accepts numeric offsets such as +03:00, which R cannot
+    // use as time zone identifiers.
+    std::string name = as_std_string(tz);
+    if (!name.empty() && name[0] != '+' && name[0] != '-')
+      result.attr("tzone") = name;
+  } else if (PyObjectPtr id{timezone_identifier(tz)}) {
+    result.attr("tzone") = Rf_ScalarString(as_r_char(id));
+  } else {
+    // pandas also uses datetime.timezone.utc, which has no zone or key.
+    PyObjectPtr datetime(PyImport_ImportModule("datetime"));
+    if (datetime.is_null())
+      throw PythonException(py_fetch_error());
+    PyObjectPtr timezone(get_attr(datetime, "timezone"));
+    PyObjectPtr utc(get_attr(timezone, "utc"));
+    if (tz == utc.get())
+      result.attr("tzone") = "UTC";
+  }
+}
+
 // Leave final S3 dispatch to the Series or DataFrame converter.
 // [[Rcpp::export]]
 SEXP py_convert_pandas_series(PyObjectRef series_) {
@@ -4862,14 +4892,14 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
         throw PythonException(py_fetch_error());
 
       TemporalType type = TemporalType::Duration;
-      PyObjectPtr utc;
+      PyObjectPtr utc, timezone;
       if (kind == "M") {
         // Only Arrow timestamps expose tz, which is None for naive timestamps.
         PyObjectPtr arrow_type(get_attr(arrow, "type"));
         PyObject* tz;
         if (PyObject_GetOptionalAttrString(arrow_type, "tz", &tz) < 0)
           throw PythonException(py_fetch_error());
-        PyObjectPtr timezone(tz);
+        timezone.assign(tz);
         type = timezone.is_null() ? TemporalType::Date : TemporalType::Timestamp;
         if (tz && tz != Py_None) {
           // PyArrow 10 promotes zoned timestamps to nanoseconds in to_numpy().
@@ -4888,7 +4918,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
       if (nulls.is_null())
         throw PythonException(py_fetch_error());
-      return numpy_temporal_to_r(array, IntegerVector(), type, nulls);
+      RObject result = numpy_temporal_to_r(array, IntegerVector(), type, nulls);
+      set_pandas_timezone(result, timezone);
+      return result;
     }
 
     if (kind == "m") {
@@ -4898,7 +4930,11 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
 
     requireNumPy();
     PyObjectPtr array;
-    if (py_has_attr(dtype, "tz")) {
+    PyObject* tz;
+    if (PyObject_GetOptionalAttrString(dtype, "tz", &tz) < 0)
+      throw PythonException(py_fetch_error());
+    PyObjectPtr timezone(tz);
+    if (tz) {
       // Without an explicit dtype, zoned timestamps become Python objects.
       // Request UTC instants in the original unit to avoid nanosecond overflow.
       PyObjectPtr unit(get_attr(dtype, "unit"));
@@ -4909,7 +4945,9 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
     }
     if (array.is_null())
       throw PythonException(py_fetch_error());
-    return py_to_r_cpp(array, true);
+    RObject result = py_to_r_cpp(array, true);
+    set_pandas_timezone(result, timezone);
+    return result;
 
   } else if (nullable != nullable_dtypes.end()) {
     // Request the native NumPy dtype and fill missing values with zero.

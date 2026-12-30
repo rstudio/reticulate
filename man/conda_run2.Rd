@@ -11,7 +11,9 @@ conda_run2(
   envname = NULL,
   cmd_line = paste(shQuote(cmd), paste(args, collapse = " ")),
   intern = FALSE,
-  echo = !intern
+  echo = !intern,
+  ignore.stdout = FALSE,
+  ignore.stderr = FALSE
 )
 }
 \arguments{
@@ -38,11 +40,15 @@ return value is the error code (\code{0} for success).}
 
 \item{echo}{A logical (not \code{NA}) which indicates whether to echo the command to
 the console before running it.}
+
+\item{ignore.stdout, ignore.stderr}{Whether to discard standard output or
+standard error. Setting \code{ignore.stdout = TRUE} also disables command
+echoing and cannot be combined with \code{intern = TRUE}.}
 }
 \value{
 \code{conda_run2()} runs a command in the desired conda environment. If
 \code{intern = TRUE} the output is returned as a character vector; if \code{intern = FALSE} (the
-deafult), then the return value is the error code (0 for success). See
+default), then the return value is the error code (0 for success). See
 \code{\link[=shell]{shell()}} (on windows) or \code{\link[=system2]{system2()}} on macOS or Linux for more details.
 }
 \description{
@@ -51,7 +57,7 @@ This function runs a command in a chosen conda environment.
 \details{
 Note that, whilst the syntax is similar to \code{\link[=system2]{system2()}}, the function
 dynamically generates a shell script with commands to activate the chosen
-conda environent. This avoids issues with quoting, as discussed in this
+conda environment. This avoids issues with quoting, as discussed in this
 \href{https://github.com/conda/conda/issues/10972}{GitHub issue}.
 }
 \seealso{

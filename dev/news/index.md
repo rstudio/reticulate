@@ -199,6 +199,11 @@
   [\#2002](https://github.com/rstudio/reticulate/issues/2002)).
 
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts missing values in NumPy 2 `StringDType(na_object = ...)`
+  arrays to `NA_character_` instead of text such as `"nan"` or `"None"`
+  ([@greglum](https://github.com/greglum)).
+
+- [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now converts nullable pandas integer, floating-point, and Boolean
   columns in bulk using `to_numpy()` and `isna()`. It allocates the R
   vector once, even when large integers require doubles.

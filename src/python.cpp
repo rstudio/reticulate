@@ -1891,10 +1891,12 @@ SEXP py_to_r_objects(const ConversionPath& container, R_xlen_t len, GetItem get,
   if (!simplify || scalars.klass == R_NilValue)
     return values;
 
+  // Inlining Rcpp's subscript checks can put an 8 KiB warning buffer
+  // on the stack at every level of a nested list.
   NumericVector result = no_init(len);
   for (R_xlen_t i = 0; i < len; ++i) {
-    double x = Rf_asReal(values[i]);
-    result[i] = ISNAN(x) ? NA_REAL : x;
+    double x = Rf_asReal(VECTOR_ELT(values, i));
+    SET_REAL_ELT(result, i, ISNAN(x) ? NA_REAL : x);
   }
   result.attr("class") = scalars.klass;
   if (scalars.tz != R_NilValue)

@@ -410,6 +410,12 @@ Pandas datetime columns convert to `POSIXct`, and timedelta columns
 convert to `difftime` in seconds. Missing temporal values become `NA`.
 These conversions also apply to standalone pandas Series.
 
+For pandas timestamps,
+[`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+sets the R `tzone` attribute from a `zoneinfo` or `pytz` identifier,
+`datetime.timezone.utc`, or a named Arrow time zone. Naive timestamps
+and numeric offsets such as `+03:00` leave `tzone` unset.
+
 Pandas categoricals convert to R factors. For timestamp categories,
 [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
 uses the UTC offsets supplied by pandas. Before pandas 2.0.0, converting

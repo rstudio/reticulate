@@ -477,6 +477,11 @@ string labels into an <code>id</code> column in the converted data frame
 timedelta columns convert to <code>difftime</code> in seconds. Missing
 temporal values become <code>NA</code>. These conversions also apply to
 standalone pandas Series.</p>
+<p>For pandas timestamps, <code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> sets the R
+<code>tzone</code> attribute from a <code>zoneinfo</code> or
+<code>pytz</code> identifier, <code>datetime.timezone.utc</code>, or a
+named Arrow time zone. Naive timestamps and numeric offsets such as
+<code>+03:00</code> leave <code>tzone</code> unset.</p>
 <p>Pandas categoricals convert to R factors. For timestamp categories,
 <code><a href="../reference/r-py-conversion.html">py_to_r()</a></code> uses the UTC offsets supplied by pandas. Before
 pandas 2.0.0, converting a <code>DatetimeIndex</code> with a

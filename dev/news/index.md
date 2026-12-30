@@ -169,6 +169,11 @@
   follow `fig.show` independently of `results`. The `to_html()` fallback
   now checks that the method can be called without arguments.
 
+- Plots in Python chunks now work with knitr devices whose name isn’t a
+  file extension, such as `dev = "ragg_png"`, `"cairo_pdf"`, or
+  `"svglite"` ([@greglum](https://github.com/greglum),
+  [\#2004](https://github.com/rstudio/reticulate/issues/2004)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now uses a compact R sequence for pandas Series names and DataFrame
   column names when the index is a contiguous `RangeIndex` and its

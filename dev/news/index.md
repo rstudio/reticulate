@@ -30,6 +30,10 @@
   [`py_dict()`](https://rstudio.github.io/reticulate/dev/reference/dict.md)
   now take less time and allocate fewer R objects.
 
+- [`iterate()`](https://rstudio.github.io/reticulate/dev/reference/iterate.md)
+  is now much faster with its default function
+  ([@greglum](https://github.com/greglum)).
+
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character ([@greglum](https://github.com/greglum),
   [\#1994](https://github.com/rstudio/reticulate/issues/1994)).

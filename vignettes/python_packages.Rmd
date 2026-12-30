@@ -218,19 +218,17 @@ conda (e.g., [CRAN](https://cran.r-project.org/), or
 
 ## Simple Installation
 
-The reticulate package includes a `py_install()` function that can be used to
-install one or more Python packages. The packages will be by default be
-installed within a virtualenv or Conda environment named "r-reticulate". For
-example:
+Use `py_install()` to install one or more Python packages.
 
 ``` r
 library(reticulate)
 py_install("pandas")
 ```
 
-This provides a straightforward high-level interface to package installation and
-helps encourage the use of a common default environment ("r-reticulate") across
-the installation of distinct Python packages.
+By default, `py_install()` uses the selected Python interpreter's virtualenv
+or Conda environment. If there isn't one, it uses the environment named by
+`RETICULATE_PYTHON_ENV`, or `r-reticulate` if that variable is unset.
+You can specify a different environment with the `envname` argument.
 
 There are also functions available for directly managing both Conda and
 virtualenvs for situations where you want more control over how packages are

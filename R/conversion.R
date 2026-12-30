@@ -100,14 +100,16 @@ r_to_py.POSIXt <- function(x, convert = FALSE) {
 }
 
 python_datetimes <- function(x, tz, scalar = length(x) == 1L) {
-  fromtimestamp <- import("datetime", convert = FALSE)$datetime$fromtimestamp
-  datetime <- function(time) {
-    if (is.na(time)) py_none() else fromtimestamp(time, tz = tz)
+  if (scalar) {
+    if (is.na(x))
+      return(py_none())
+    fromtimestamp <- import("datetime", convert = FALSE)$datetime$fromtimestamp
+    return(fromtimestamp(x, tz = tz))
   }
-  if (scalar)
-    datetime(x)
-  else
-    r_to_py_impl(lapply(x, datetime), convert = FALSE)
+
+  # Avoid forcing `tz` when there are no non-missing timestamps to convert.
+  py_tz <- if (length(x) && (!is.na(x[[1L]]) || !all(is.na(x)))) tz
+  r_convert_posixt(x, py_tz)
 }
 
 
@@ -168,6 +170,12 @@ py_to_r.collections.OrderedDict <- function(x) {
 
   names(result) <- py_dict_get_keys_as_str(x)
   result
+}
+
+
+#' @export
+py_to_r.collections.defaultdict <- function(x) {
+  import_builtins()$dict(x)
 }
 
 

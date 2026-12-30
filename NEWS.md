@@ -161,6 +161,11 @@
 - In Python chunks, knitr now preserves the order of printed text and
   Matplotlib plots displayed with `plt.show()` inside a loop.
 
+- In Python chunks, `fig.show = "hold"` now groups saved figures after
+  the code and text output. Hidden text no longer splits the code into
+  separate blocks. Figure filenames now count from one in each chunk
+  (#1144).
+
 - When a Python object's `_repr_html_()` or `_repr_markdown_()` returns `None`,
   knitr now tries the next available representation. For `(data, metadata)`
   pairs, it displays only the data. Consecutive Markdown displays now form

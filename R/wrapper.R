@@ -94,8 +94,7 @@ py_function_wrapper <- function(python_function, r_prefix = NULL, r_function = N
 #' @export
 py_function_docs <- function(python_function) {
 
-  # eval so that python loads
-  eval(parse(text = python_function))
+  target <- eval(parse(text = python_function))
 
   # get components
   components <- strsplit(python_function, "\\$")[[1]]
@@ -105,12 +104,16 @@ py_function_docs <- function(python_function) {
   # get function docs
   function_docs <- help_handler(type = "completion", topic, source)
 
-  # get parameter docs
-  parameter_docs <- help_handler(type = "parameter", NULL, python_function)
-
-  # create a named list with parameters
-  parameters <- parameter_docs$arg_descriptions
-  names(parameters) <- parameter_docs$args
+  # Python's / and * markers aren't valid R formals. Keep the existing
+  # zero-argument scaffold for built-ins, including the delegated call.
+  if (inherits(target, "python.builtin.builtin_function_or_method")) {
+    function_docs$signature <- paste0(topic, "()")
+    parameters <- NULL
+  } else {
+    parameter_docs <- help_handler(type = "parameter", NULL, python_function)
+    parameters <- parameter_docs$arg_descriptions
+    names(parameters) <- parameter_docs$args
+  }
 
   # create a new list with all doc info
   list(name = function_docs$title,

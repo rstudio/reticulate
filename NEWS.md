@@ -97,9 +97,10 @@
   named `callable` or `list2` now work, and `return()` in an argument exits
   the calling R function before the Python call runs.
 
-- Argument completion and parameter help now use Python's signature for
-  built-in functions when available. For example, `sorted()` offers `key`
-  and `reverse` and omits the positional-only argument `iterable` (#318).
+- Completion hints now show the full signature of Python built-ins when
+  available. For example, the hint for `sorted()` includes the positional-only
+  argument `iterable`, while argument completion offers only `key` and
+  `reverse` (#318).
 
 - `conda_run2()` can now suppress standard output and standard error
   independently with `ignore.stdout` and `ignore.stderr` (#1779).

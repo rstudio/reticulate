@@ -141,6 +141,19 @@ test_that("py_list_packages() works for virtualenv-created environments when uv 
   expect_true(all(c("numpy", "pip") %in% pkgs$package))
 })
 
+test_that("virtualenv_install shows how to install pip when it is missing", {
+  withr::local_envvar(PYTHONPATH = NA, PYTHON_COLORS = "1")
+  withr::local_dir(withr::local_tempdir())
+  dir.create("pi") # Python 3.15 can suggest this module in the traceback.
+  venv <- file.path(getwd(), "no pip")
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+
+  expect_error(
+    virtualenv_install(venv, "pip", pip_options = "--no-index"),
+    paste(shQuote(virtualenv_python(venv)), "-m ensurepip"), fixed = TRUE
+  )
+})
+
 test_that("Python version checker support a 'x.x.*' pattern", {
   check <- as_version_constraint_checkers("==3.12.*")
   expect_false(check[[1]]("3.9"))

@@ -190,7 +190,7 @@ use_condaenv <- function(condaenv = NULL, conda = "auto", required = NULL) {
   # check for condaenv supplied by path
   condaenv <- condaenv_resolve(condaenv)
   if (grepl("[/\\]", condaenv) && is_condaenv(condaenv)) {
-    python <- conda_python(condaenv)
+    python <- python_binary_path(condaenv)
     use_python(python, required = required)
     return(invisible(NULL))
   }

@@ -473,6 +473,10 @@ test_that("conda_run2 stops on activation failure and python_munge_path falls ba
 test_that("use_condaenv() accepts a path to an environment named python*", {
   env <- file.path(withr::local_tempdir(), "python311")
   dir.create(file.path(env, "conda-meta"), recursive = TRUE)
+
+  expect_no_error(use_condaenv(env, required = FALSE))
+  expect_error(use_condaenv(env, required = TRUE), "does not exist")
+
   dir.create(file.path(env, "bin"))
   python <- file.path(env, if (is_windows()) "python.exe" else "bin/python")
   file.create(python)

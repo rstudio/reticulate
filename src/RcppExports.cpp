@@ -713,6 +713,18 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// r_convert_posixt
+PyObjectRef r_convert_posixt(SEXP seconds, SEXP tz);
+RcppExport SEXP _reticulate_r_convert_posixt(SEXP secondsSEXP, SEXP tzSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< SEXP >::type seconds(secondsSEXP);
+    Rcpp::traits::input_parameter< SEXP >::type tz(tzSEXP);
+    rcpp_result_gen = Rcpp::wrap(r_convert_posixt(seconds, tz));
+    return rcpp_result_gen;
+END_RCPP
+}
 // py_list_length
 SEXP py_list_length(PyObjectRef x);
 RcppExport SEXP _reticulate_py_list_length(SEXP xSEXP) {
@@ -917,6 +929,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_numpy_datetime64", (DL_FUNC) &_reticulate_numpy_datetime64, 3},
     {"_reticulate_r_convert_dataframe", (DL_FUNC) &_reticulate_r_convert_dataframe, 2},
     {"_reticulate_r_convert_date", (DL_FUNC) &_reticulate_r_convert_date, 2},
+    {"_reticulate_r_convert_posixt", (DL_FUNC) &_reticulate_r_convert_posixt, 2},
     {"_reticulate_py_list_length", (DL_FUNC) &_reticulate_py_list_length, 1},
     {"_reticulate_py_len_impl", (DL_FUNC) &_reticulate_py_len_impl, 2},
     {"_reticulate_py_bool_impl", (DL_FUNC) &_reticulate_py_bool_impl, 2},

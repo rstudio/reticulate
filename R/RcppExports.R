@@ -319,6 +319,10 @@ r_convert_date <- function(dates, convert) {
     .Call(`_reticulate_r_convert_date`, dates, convert)
 }
 
+r_convert_posixt <- function(seconds, tz) {
+    .Call(`_reticulate_r_convert_posixt`, seconds, tz)
+}
+
 py_list_length <- function(x) {
     .Call(`_reticulate_py_list_length`, x)
 }

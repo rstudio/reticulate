@@ -17,6 +17,8 @@
   with `tuple()` and `py_dict()` now take less time and allocate fewer R
   objects.
 
+- `iterate()` is now much faster with its default function (@greglum).
+
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character (@greglum, #1994).
 
@@ -98,6 +100,10 @@
 - `conda_run2()` can now suppress standard output and standard error
   independently with `ignore.stdout` and `ignore.stderr` (#1779).
 
+- `use_condaenv()` now accepts a path to a conda environment whose name starts
+  with "python", such as `~/envs/python311`. Previously, it treated the path as
+  a Python binary (@greglum).
+
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
@@ -121,6 +127,11 @@
   `conda_create()` could report that a newly created environment was missing
   (#1815).
 
+- On Linux, Python discovery now sets `LD_LIBRARY_PATH` for Python without
+  changing the library path of the shell that starts it. This lets
+  `use_python()` inspect Conda environments whose `libreadline` is
+  incompatible with the system shell (#1860).
+
 - `py_discover_config()` now resolves duplicate environment hints and repeated
   module-derived `r-<module>` environment names once per call, avoiding
   redundant Conda environment lookups during Python discovery (@greglum, #2015).
@@ -134,6 +145,10 @@
 - String columns with a Python float `NaN` other than the `np.nan` object
   itself, such as columns loaded with `pd.read_pickle()`, now convert to
   character vectors instead of lists (@greglum, #2002).
+
+- `py_to_r()` now converts missing values in NumPy 2 `StringDType(na_object = ...)`
+  arrays to `NA_character_` instead of text such as `"nan"` or `"None"`
+  (@greglum).
 
 - `py_to_r()` now converts nullable pandas integer, floating-point, and
   Boolean columns in bulk using `to_numpy()` and `isna()`. It allocates
@@ -160,6 +175,10 @@
   objects much faster, including `Date` columns that came from R
   (@greglum, #2012).
 
+- `r_to_py()` now converts zoned `POSIXt` vectors and fallback `POSIXt`
+  columns in C++ instead of looping in R, reducing conversion time and R
+  memory allocations (@greglum).
+
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
   short calls and lets Python release large results without waiting for R's
@@ -172,6 +191,10 @@
 
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
+
+- `repl_python()` now saves and restores R history using a temporary file.
+  It can start in a read-only directory and leaves the project's
+  `.Rhistory` untouched (#466).
 
 - In `repl_python()`, system command output can now be assigned to names
   longer than one character, attributes, and tuple targets, as in

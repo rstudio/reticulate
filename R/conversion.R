@@ -459,11 +459,14 @@ py_to_r.pandas.core.frame.DataFrame <- function(x) {
     }
 
     # int64 labels arrive as doubles, and as.character(100000) is "1e+05".
+    # Check the bounds without allocating two vectors the size of the index.
+    # Including zero keeps min() and max() defined for empty indexes.
     if (is.double(converted) && !is.object(converted) &&
         (is_range ||
          isTRUE(tryCatch(py_to_r(index$dtype$kind) %in% c("i", "u"),
                          error = function(e) FALSE))) &&
-        isTRUE(all(abs(converted) <= .Machine$integer.max))) {
+        isTRUE(min(0, converted) >= -.Machine$integer.max &&
+               max(0, converted) <= .Machine$integer.max)) {
       converted <- as.integer(converted)
       # Shifted range labels stay text, so they don't return as other integers.
       if (is_range)

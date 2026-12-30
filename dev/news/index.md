@@ -236,6 +236,12 @@
   Use `convert = FALSE` to keep the Python object and its default
   factory ([\#1823](https://github.com/rstudio/reticulate/issues/1823)).
 
+- Assigning items on a pandas `DataFrame` or `Series` with `[<-` or
+  [`py_set_item()`](https://rstudio.github.io/reticulate/dev/reference/py_get_item.md)
+  now works with pandas 3. Previously, assigning to an R-owned object
+  could fail with `ValueError: call stack is not deep enough`
+  ([@greglum](https://github.com/greglum)).
+
 - Converting a pandas DataFrame with an integer index now keeps the
   labels as integer row names. Previously, label 100000 became “1e+05”
   ([@greglum](https://github.com/greglum),

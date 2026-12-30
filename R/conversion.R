@@ -694,10 +694,17 @@ r_convert_dataframe_column <- function(column, columns, i) {
   if (is.factor(column)) {
     # Both representations store category codes; pandas uses -1 for missing.
     codes <- as.integer(column) - 1L
+    categories <- levels(column)
+    if (anyNA(categories)) {
+      # pandas categories can't be missing, unlike levels made by addNA()
+      present <- which(!is.na(categories))
+      codes <- match(codes, present - 1L) - 1L
+      categories <- categories[present]
+    }
     codes[is.na(codes)] <- -1L
     categorical <- pd$Categorical$from_codes(
       np_array(codes),
-      categories = as.list(levels(column)),
+      categories = as.list(categories),
       ordered = inherits(column, "ordered")
     )
     # Older pandas keeps the categorical's potentially read-only code buffer

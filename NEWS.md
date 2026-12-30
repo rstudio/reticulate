@@ -58,6 +58,10 @@
   those created by `df$z <- scale(df$x)`. Previously, pandas rejected them
   (@greglum, #1985).
 
+- `r_to_py()` now converts a missing factor level, such as from `addNA()`, to
+  a missing value in a pandas data frame instead of the text `"NA"`
+  (@greglum).
+  
 - `r_to_py()` now keeps every column of a data frame with duplicate column
   names. Previously, all columns with the same name got the values of the last
   one (@greglum).

@@ -314,3 +314,37 @@ test_that("timezone information is not lost during conversion", {
   }
 
 })
+
+test_that("lists of Python dates convert like single dates", {
+  skip_if_no_python()
+
+  date <- import("datetime", convert = FALSE)$date
+  dates <- as.Date(c("0001-01-01", "1969-12-31", "1970-01-01", "2000-02-29",
+                     "9999-12-31"))
+  py_dates <- lapply(strsplit(format(dates, "%Y %m %d"), " "), function(x)
+    do.call(date, as.list(as.integer(x))))
+  expect_identical(py_to_r(r_to_py(py_dates)), dates)
+  expect_identical(py_to_r(r_to_py(c(py_dates[4:5], "x"))),
+                   list(dates[4], dates[5], "x"))
+
+  # Subclasses keep their own methods.
+  local_date <- py_eval("type('LocalDate', (__import__('datetime').date,), {})",
+                        convert = FALSE)(2024L, 3L, 15L)
+  mixed <- r_to_py(list(py_dates[[4]], local_date, py_dates[[5]]))
+  expect_identical(py_to_r(mixed), c(dates[4], as.Date("2024-03-15"), dates[5]))
+  method <- paste0("py_to_r.", class(local_date)[[1L]])
+  registerS3method("py_to_r", class(local_date)[[1L]], function(x) "custom",
+                   asNamespace("reticulate"))
+  on.exit(rm(list = method, envir = environment(py_to_r)$.__S3MethodsTable__.))
+  expect_identical(py_to_r(mixed), list(dates[4], "custom", dates[5]))
+
+  # Another type can have the same name in both Python and R.
+  same_name <- py_eval("[type('datetime.date', (), {'__module__': '',
+    'isoformat': lambda self: '2020-01-01'})()] * 2", convert = FALSE)
+  expect_identical(py_to_r(same_name), as.Date(c("2020-01-01", "2020-01-01")))
+
+  skip_if_no_pandas()
+  pd <- import("pandas", convert = FALSE)
+  df <- pd$DataFrame(list(d = list(py_dates[[4]], NULL, NaN, pd$NaT, py_dates[[5]])))
+  expect_identical(py_to_r(df)$d, dates[c(4, NA, NA, NA, 5)])
+})

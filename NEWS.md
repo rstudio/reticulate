@@ -61,6 +61,10 @@
 - `r_to_py()` now converts a missing factor level, such as from `addNA()`, to
   a missing value in a pandas data frame instead of the text `"NA"`
   (@greglum).
+  
+- `r_to_py()` now keeps every column of a data frame with duplicate column
+  names. Previously, all columns with the same name got the values of the last
+  one (@greglum).
 
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
@@ -82,6 +86,10 @@
   restores `PATH` on exit on every platform. If finding a conda environment's
   `PATH` fails, reticulate adds the environment's Python directories to
   `PATH` instead (@greglum, #1996).
+
+- `py_discover_config()` now resolves duplicate environment hints and repeated
+  module-derived `r-<module>` environment names once per call, avoiding
+  redundant Conda environment lookups during Python discovery (@greglum, #2015).
 
 - `py_to_r()` now reads Arrow-backed pandas strings directly from Arrow
   buffers, avoiding an intermediate array of Python strings. It also
@@ -105,10 +113,19 @@
 - Converting a pandas DataFrame with an integer index now keeps the labels
   as integer row names. Previously, label 100000 became "1e+05" (@greglum, #2001).
 
+- `py_to_r()` now converts lists and pandas columns of Python `datetime.date`
+  objects much faster, including `Date` columns that came from R
+  (@greglum, #2012).
+
 - Automatic conversion of Python function results now skips a temporary R
   wrapper for values such as scalars, lists, and NumPy arrays. This speeds up
   short calls and lets Python release large results without waiting for R's
   garbage collector.
+
+- `py_register_load_hook()` now checks Python's `sys.modules` directly for a
+  single module name instead of converting the entire `sys.modules`
+  dictionary to an R list. This speeds up load hook checks and Python knitr
+  chunks in sessions with many loaded modules (@greglum, #2014).
 
 - Calling a Python function or reading a Python property from R now preserves
   the random seed restored by `withr::with_seed()` in an R callback.
@@ -227,6 +244,9 @@
 - `py_str()` now uses Python's `str()` for NumPy byte strings and subclasses
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.
+
+- Python background threads can now pass a keyword argument named `f`
+  to an R callback. Previously, Python raised a `TypeError`.
 
 - R callbacks with `convert = FALSE` now propagate Python errors raised
   while converting keyword names. Previously, these errors could crash R.

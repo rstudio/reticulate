@@ -1354,18 +1354,22 @@ int scalar_list_type(PyObject* x) {
   return scalarType;
 }
 
-// Return a new reference to pd.NA or pd.NaT without importing pandas.
-PyObject* get_pandas_singleton(PyObject* name) {
-  static PyObject* pandas_name = as_python_str("pandas");
-  PyObject* pandas = PyDict_GetItem(PyImport_GetModuleDict(), pandas_name);
+// Return a new reference without importing the module or running __getattr__.
+static PyObject* get_loaded_module_attr(PyObject* module_name, PyObject* name) {
+  PyObject* module = PyDict_GetItem(PyImport_GetModuleDict(), module_name);
   // Python uses None in sys.modules to block an import.
-  if (pandas == NULL || !PyModule_Check(pandas))
+  if (module == NULL || !PyModule_Check(module))
     return NULL;
+  PyObject* value = PyDict_GetItem(PyModule_GetDict(module), name); // borrowed
+  if (value)
+    Py_IncRef(value);
+  return value;
+}
+
+PyObject* get_pandas_singleton(PyObject* name) {
   // Compare by identity because NAType's module changes across pandas versions.
-  PyObject* na = PyDict_GetItem(PyModule_GetDict(pandas), name); // borrowed
-  if (na)
-    Py_IncRef(na);
-  return na;
+  static PyObject* pandas_name = as_python_str("pandas");
+  return get_loaded_module_attr(pandas_name, name);
 }
 
 PyObject* get_pandas_na() {
@@ -1785,6 +1789,32 @@ struct TemporalScalars {
   }
 };
 
+// PyDate_CheckExact uses DateType, the first field of PyDateTime_CAPI in
+// datetime.h. The Python name datetime.date can be rebound to a subclass.
+static PyTypeObject* datetime_date_type() {
+  static PyObject* datetime = as_python_str("datetime");
+  static PyObject* capi = as_python_str("datetime_CAPI");
+  PyObjectPtr capsule(get_loaded_module_attr(datetime, capi));
+  const char* name = "datetime.datetime_CAPI";
+  if (!PyCapsule_IsValid(capsule, name))
+    return NULL;
+  PyTypeObject* type;
+  memcpy(&type, PyCapsule_GetPointer(capsule, name), sizeof(type));
+  return type;
+}
+
+// Convert a datetime.date like py_to_r.datetime.date(), without calling R.
+static SEXP py_date_to_r(PyObject* date) {
+  PyObjectPtr ordinal(PyObject_CallMethod(date, "toordinal", NULL));
+  if (ordinal.is_null())
+    throw PythonException(py_fetch_error());
+  // date(1970, 1, 1).toordinal() is 719163.
+  Shield<SEXP> days(Rf_ScalarReal(PyLong_AsLong(ordinal) - 719163.0));
+  Shield<SEXP> cls(Rf_mkString("Date"));
+  Rf_setAttrib(days, R_ClassSymbol, cls);
+  return days;
+}
+
 template <typename GetItem>
 SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   List values(len);
@@ -1793,6 +1823,7 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
 
   TemporalScalars scalars;
   bool simplify = true;
+  PyTypeObject* date_type = NULL;
   for (R_xlen_t i = 0; i < len; ++i) {
     PyObject* item = get(i); // borrowed
     if (item == NULL)
@@ -1800,6 +1831,14 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     // A custom conversion can remove the item from the source list.
     Py_IncRef(item);
     PyObjectPtr protect(item);
+
+    // The first date went through py_to_r() and scalars.accepts() below. The
+    // rest only need its class.
+    if (Py_TYPE(item) == date_type) {
+      Shield<SEXP> value(py_date_to_r(item));
+      SET_VECTOR_ELT(values, i, value);
+      continue;
+    }
 
     SEXP input = py_to_r_cpp(item, true);
     if (!Rf_isObject(input)) {
@@ -1820,6 +1859,13 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     SET_VECTOR_ELT(values, i, value);
     if (simplify)
       simplify = scalars.accepts(item, input, value);
+    // Class filters can rename a date, and other types can share its name.
+    // Require both the usual R class and the exact Python type.
+    if (date_type == NULL && is_py_object(input) &&
+        std::strcmp(CHAR(STRING_ELT(Rf_getAttrib(input, R_ClassSymbol), 0)),
+                    "datetime.date") == 0 &&
+        Py_TYPE(item) == datetime_date_type())
+      date_type = Py_TYPE(item);
   }
   if (!simplify || scalars.klass == R_NilValue)
     return values;

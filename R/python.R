@@ -1502,12 +1502,20 @@ py_module_onload <- function(module) {
 }
 
 py_module_loaded <- function(module) {
-  if(is_python_initialized()) {
-    sys <- import("sys", convert = TRUE)
-    modules <- names(sys$modules)
-  } else
-    modules <- NULL
-  module %in% modules
+  if (!is_python_initialized())
+    return(module %in% NULL)
+
+  if (is.character(module) && is.null(attributes(module)) &&
+      length(module) == 1L && !is.na(module) &&
+      Encoding(module) != "bytes" && validUTF8(module)) {
+    modules <- import("sys", convert = FALSE)$modules
+    builtins <- import_builtins(convert = FALSE)
+    if (identical(py_id(builtins$type(modules)), py_id(builtins$dict)))
+      return(py_to_r(modules$`__contains__`(module)))
+  }
+
+  sys <- import("sys", convert = TRUE)
+  module %in% names(sys$modules)
 }
 
 

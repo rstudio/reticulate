@@ -79,7 +79,7 @@ an object at the REPL invokes the builtin <code>repr()</code>.</p>
 <p>In <span style="R">R</span>, the default print method for python objects invokes <code>py_repr()</code>, and
 the default <code><a href="https://rdrr.io/r/base/format.html" class="external-link">format()</a></code> and <code><a href="https://rdrr.io/r/base/character.html" class="external-link">as.character()</a></code> methods invoke <code>py_str()</code>.</p>
 <p>For historical reasons, <code>py_str()</code> is also an <span style="R">R</span> S3 method that allows R
-authors to customize the the string representation of a Python object from R.
+authors to customize the string representation of a Python object from R.
 New code is recommended to provide a <code><a href="https://rdrr.io/r/base/format.html" class="external-link">format()</a></code> and/or <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> S3 R method
 for python objects instead.</p>
 <p>The default implementation will call <code>PyObject_Str</code> on the object.</p>

@@ -36,8 +36,8 @@ and the default [`format()`](https://rdrr.io/r/base/format.html) and
 `py_str()`.
 
 For historical reasons, `py_str()` is also an R S3 method that allows R
-authors to customize the the string representation of a Python object
-from R. New code is recommended to provide a
+authors to customize the string representation of a Python object from
+R. New code is recommended to provide a
 [`format()`](https://rdrr.io/r/base/format.html) and/or
 [`print()`](https://rdrr.io/r/base/print.html) S3 R method for python
 objects instead.

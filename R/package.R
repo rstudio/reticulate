@@ -314,30 +314,26 @@ initialize_python <- function(required_module = NULL, use_environment = NULL) {
     }
   }
 
-  if (nzchar(config$virtualenv)) {
-    check_required_packages <- Sys.getenv("RETICULATE_CHECK_REQUIRED_PACKAGES", "true")
-    check_required_packages <- tolower(check_required_packages) %in% c("true", "1", "yes")
-    if (check_required_packages) {
-      tryCatch(check_virtualenv_required_packages(config), error = function(e) {
-        # ignore errors, this should never block initialization
-      })
-    }
+  if (should_check_virtualenv_requirements(config)) {
+    tryCatch({
+      check_virtualenv_python_version(config, py_require()$python_version)
+      check_virtualenv_required_packages(config)
+    }, error = function(e) {
+      # ignore errors, this should never block initialization
+    })
   }
 
   # return config
   config
 }
 
-#' @returns Invisibly returns TRUE if all required packages are installed.
-#'  It returns `NULL` if it is unable to perform the check.
-#'  Returns `FALSE` if required packages are missing, but also issues warnings
-#'  containing more details about the missing packages.
-#'  Also warns (without changing the return value) if the Python version does not satisfy `py_require()`.
-check_virtualenv_required_packages <- function(config) {
+should_check_virtualenv_requirements <- function(config) {
+  !is.null(config) && nzchar(config$virtualenv) &&
+    tolower(Sys.getenv("RETICULATE_CHECK_REQUIRED_PACKAGES", "true")) %in%
+      c("true", "1", "yes")
+}
 
-  # TODO: also warn if py_require() is called after reticulate has initialize Python.
-
-  required <- py_require()$python_version
+check_virtualenv_python_version <- function(config, required) {
   # skip constraints the checkers can't compare, like "3.14.0rc1" or "~=3.12"
   comparable <- grep("^([<>]=?|[!=]=)?\\s*[0-9]+(\\.[0-9]+)*(\\.\\*)?$", required, value = TRUE)
   version <- if (
@@ -363,7 +359,13 @@ check_virtualenv_required_packages <- function(config) {
       }
     }
   }
+}
 
+#' @returns Invisibly returns TRUE if all required packages are installed.
+#'  It returns `NULL` if it is unable to perform the check.
+#'  Returns `FALSE` if required packages are missing, but also issues warnings
+#'  containing more details about the missing packages.
+check_virtualenv_required_packages <- function(config) {
   # we don't install uv if it's not yet installed
   uv <- uv_binary(bootstrap_install = FALSE)
   if (is.null(uv)) {

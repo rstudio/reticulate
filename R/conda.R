@@ -179,6 +179,13 @@ conda_list_info <- function(conda, args) {
   if (length(conda_envs) > 0 && grepl("Anaconda Cloud", conda_envs[[1]], fixed = TRUE))
     conda_envs <- conda_envs[-1]
 
+  # cmd.exe's cls leaves a form feed immediately before the JSON object (#1274).
+  start <- match(TRUE, startsWith(conda_envs, "\f{"))
+  if (!is.na(start)) {
+    conda_envs <- conda_envs[start:length(conda_envs)]
+    conda_envs[[1L]] <- substring(conda_envs[[1L]], 2L)
+  }
+
   fromJSON(conda_envs)
 }
 

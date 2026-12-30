@@ -92,6 +92,9 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- `conda_list()` can now read Conda's JSON output when a Windows command
+  prompt clears its startup messages with `cls` (#1274).
+
 - On Windows, `py_versions_windows()` now lists CPython releases registered
   by uv for the current user. With `RETICULATE_USE_MANAGED_VENV=no`,
   reticulate considers them after Python on `PATH` and PythonCore registry

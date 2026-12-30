@@ -5,6 +5,7 @@
 #define RCPP_NO_SUGAR
 
 #include <Rcpp.h>
+#include <Rcpp/unwindProtect.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -5572,8 +5573,13 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   { // open scope so we can invoke c++ destructors before
     // calling UNPROTECT on the out object
 
-  // List to return
-  std::vector<RObject> list;
+  // List to return, extended as needed
+  RObject list = Rf_allocVector(VECSXP, 64);
+  R_xlen_t list_size = 0;
+
+  // skip the default function, unless it's being traced
+  bool is_identity = !Rf_isObject(f) &&
+    (SEXP) f == reticulate_get_var(Rf_install("identity"), R_BaseEnv);
 
   // get the iterator
   PyObjectPtr iterator(PyObject_GetIter(x));
@@ -5584,6 +5590,10 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   int outType = simplify && convert ? NILSXP : VECSXP;
   // loop over it
   while (true) {
+
+    // calling an R function checks for interrupts and time limits
+    if (is_identity && list_size % 32 == 0)
+      Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
 
     // check next item
     PyObjectPtr item(PyIter_Next(iterator));
@@ -5597,8 +5607,9 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
     }
 
     // get sexp (PyObjectRef or converted r obj)
-    SEXP ret = py_to_r(item, convert);
-    RObject value = f(ret);
+    RObject value = py_to_r(item, convert);
+    if (!is_identity)
+      value = f(value);
 
     // Check each result while collecting, including the first one.
     if (outType == NILSXP) {
@@ -5618,10 +5629,11 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
         (TYPEOF(value) != outType || Rf_isObject(value) || Rf_xlength(value) != 1))
       outType = VECSXP;
 
-    list.push_back(value);
+    if (list_size == Rf_xlength(list))
+      list = Rf_xlengthgets(list, 2 * list_size);
+    SET_VECTOR_ELT(list, list_size++, value);
   }
 
-  auto list_size = list.size();
   if (list_size == 0)
     outType = VECSXP;
   // allocate an R object of type outType
@@ -5631,41 +5643,41 @@ SEXP py_iterate(PyObjectRef x, Function f, bool simplify = true) {
   {
   case LGLSXP: {
       int *pout = LOGICAL(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = LOGICAL_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = LOGICAL_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case INTSXP: {
       int *pout = INTEGER(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = INTEGER_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = INTEGER_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case REALSXP: {
       double *pout = REAL(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = REAL_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = REAL_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case CPLXSXP: {
       Rcomplex *pout = COMPLEX(out);
-      for (size_t i = 0; i < list_size; i++)
-          pout[i] = COMPLEX_ELT(list[i], 0);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          pout[i] = COMPLEX_ELT(VECTOR_ELT(list, i), 0);
       break;
   }
 
   case STRSXP: {
-      for (size_t i = 0; i < list_size; i++)
-          SET_STRING_ELT(out, i, STRING_ELT(list[i], 0));
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_STRING_ELT(out, i, STRING_ELT(VECTOR_ELT(list, i), 0));
       break;
   }
 
   case VECSXP: {
-      for (size_t i = 0; i < list_size; i++)
-          SET_VECTOR_ELT(out, i, list[i]);
+      for (R_xlen_t i = 0; i < list_size; i++)
+          SET_VECTOR_ELT(out, i, VECTOR_ELT(list, i));
       break;
   }
 

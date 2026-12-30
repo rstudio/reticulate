@@ -13,6 +13,8 @@
   with `tuple()` and `py_dict()` now take less time and allocate fewer R
   objects.
 
+- `iterate()` is now much faster with its default function (@greglum).
+
 - Long Python error messages are no longer cut in the middle of a UTF-8
   character (@greglum, #1994).
 

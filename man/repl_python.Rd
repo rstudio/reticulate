@@ -30,6 +30,11 @@ persist in the Python session after the REPL is detached.
 When working with R and Python scripts interactively, one can activate
 the Python REPL with \code{repl_python()}, run Python code, and later run \code{exit}
 to return to the \R console.
+
+With GNU readline's bracketed paste, pressing Enter submits the pasted
+text as a single Python block. Send magic and shell commands separately.
+A large paste can split if a newline falls exactly at the end of a
+64 KiB console buffer. Before \R 4.5, oversized input can be discarded.
 }
 \section{Magics}{
  A handful of magics are supported in \code{repl_python()}:

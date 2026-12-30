@@ -312,6 +312,14 @@ py_compile_eval <- function(code, compile_mode = "single", capture = py_capture_
   # newline follows the code to be submitted
   code <- sub("\\s*$", "\n", code)
 
+  # The 'single' parser accepts just one statement. For a paste, parse
+  # the whole suite first, then keep interactive expression display.
+  if (compile_mode == "interactive") {
+    ast <- import("ast", convert = FALSE)
+    code <- ast$Interactive(body = ast$parse(code, "<string>")$body)
+    compile_mode <- "single"
+  }
+
   # compile and eval the code -- use 'single' to auto-print statements
   # as they are evaluated, or 'exec' to avoid auto-print
   compiled <- builtins$compile(code, '<string>', compile_mode)

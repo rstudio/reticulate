@@ -105,12 +105,20 @@ convert_callback_arg <- function(x) {
   tryCatch(list(py_to_r(x)), error = identity, interrupt = identity)
 }
 
-call_r_function <- function(fn, args, named_args) {
+call_r_function <- function(fn, args, named_args, primitive = FALSE) {
   withRestarts(
 
     withCallingHandlers(
 
-      return(list(do.call(fn, c(args, named_args)), NULL)),
+      return(list(
+        # A primitive such as `return`, or a quoted argument to any primitive,
+        # is evaluated in the calling function.
+        if (primitive)
+          (function() do.call(fn, c(args, named_args)))()
+        else
+          do.call(fn, c(args, named_args)),
+        NULL
+      )),
 
       python.builtin.BaseException = function(e) {
         # check if rethrowing an exception that we've already seen
@@ -642,10 +650,15 @@ debuglog <- function(fmt, ...) {
 
 system2t <- function(command, args = character(), ...) {
   # system2, with a trace
+  system2_echo(command, args)
+  system2(command, args, ...)
+}
+
+system2_echo <- function(command, args, to_stdout = FALSE) {
   # mimic bash's set -x usage of a "+" prefix for now
   # maybe someday take a dep on {cli} and make it prettier
-  message(paste("+", maybe_shQuote(command), paste0(args, collapse = " ")))
-  system2(command, args, ...)
+  text <- paste("+", maybe_shQuote(command), paste0(args, collapse = " "))
+  if (to_stdout) writeLines(text) else message(text)
 }
 
 maybe_shQuote <- function(x) {
@@ -749,19 +762,11 @@ expand_env_vars <- function(x) {
 
 is_package_loading <- function(calls = sys.calls()) {
   for (call in calls) {
-    if (length(call) < 2L)
+    if (length(call) < 2L || !identical(call[[1L]], quote(runHook)))
       next
 
-    hook <- call[[2L]]
-    if (is.symbol(hook))
-      hook <- as.character(hook)
-
-    match <-
-      identical(call[[1L]], as.name("runHook")) &&
-      is.character(hook) &&
-      hook %in% c(".onLoad", ".onAttach")
-
-    if (match)
+    if ((is.symbol(call[[2L]]) || is.character(call[[2L]])) &&
+        as.character(call[[2L]]) %in% c(".onLoad", ".onAttach"))
       return(TRUE)
   }
 

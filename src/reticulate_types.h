@@ -15,6 +15,7 @@ SEXP py_callable_as_function(SEXP refenv, PyObject* object);
 SEXP py_class_names(PyObject*, bool exception);
 SEXP py_to_r_wrapper(SEXP ref);
 bool is_py_object(SEXP x);
+bool is_r_primitive(PyObject* x);
 bool try_py_resolve_module_proxy(SEXP);
 SEXP new_refenv(SEXP parent = R_EmptyEnv);
 SEXP py_exception_as_condition(PyObject*, SEXP refenv);
@@ -52,7 +53,8 @@ public:
     Rf_defineVar(sym_convert, Rf_ScalarLogical(convert), refenv);
     bool callable = PyCallable_Check(object);
     bool exception = !callable && PyExceptionInstance_Check(object);
-    if (callable || exception || !simple)
+    // An R primitive is callable but can still be simplified by py_to_r().
+    if ((callable && !is_r_primitive(object)) || exception || !simple)
       Rf_defineVar(sym_simple, Rf_ScalarLogical(false), refenv);
     Rf_setAttrib(refenv, R_ClassSymbol, py_class_names(object, exception));
 

@@ -114,6 +114,13 @@
   directories to `PATH` instead ([@greglum](https://github.com/greglum),
   [\#1996](https://github.com/rstudio/reticulate/issues/1996)).
 
+- [`py_discover_config()`](https://rstudio.github.io/reticulate/dev/reference/py_discover_config.md)
+  now resolves duplicate environment hints and repeated module-derived
+  `r-<module>` environment names once per call, avoiding redundant Conda
+  environment lookups during Python discovery
+  ([@greglum](https://github.com/greglum),
+  [\#2015](https://github.com/rstudio/reticulate/issues/2015)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now reads Arrow-backed pandas strings directly from Arrow buffers,
   avoiding an intermediate array of Python strings. It also avoids

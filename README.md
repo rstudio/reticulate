@@ -117,13 +117,11 @@ Markdown](https://rmarkdown.rstudio.com/) with the following features:
     object (e.g. `r.x` would access to `x` variable created within R
     from Python)
 
-Built in conversion for many Python object types is provided, including
-[NumPy](https://numpy.org/) arrays and
-[Pandas](https://pandas.pydata.org/) data frames. For example, you can
-use Pandas to read and manipulate data then easily plot the Pandas data
-frame using [ggplot2](https://ggplot2.tidyverse.org/):
-
-![](man/figures/rmarkdown_engine_zoomed.png)
+Reticulate automatically converts [NumPy](https://numpy.org/) arrays and
+[pandas](https://pandas.pydata.org/) data frames to R objects. The
+[flights example](https://rstudio.github.io/reticulate/articles/r_markdown.html#calling-python-from-r)
+shows how to filter a data frame in Python and plot it with
+[ggplot2](https://ggplot2.tidyverse.org/) in R.
 
 Note that the reticulate Python engine is enabled by default within R
 Markdown whenever reticulate is installed.
@@ -182,15 +180,21 @@ def read_flights(file):
   return flights
 ```
 
-Then you can source the script and call the `read_flights()` function as
-follows:
+Save the script as `flights.py` in your working directory. Install the R
+packages **nycflights13** and **ggplot2**. If you manage your own Python
+environment, install pandas there.
 
 ``` r
+library(reticulate)
+py_require("pandas")
+flights_csv <- tempfile(fileext = ".csv")
+write.csv(nycflights13::flights, flights_csv, row.names = FALSE)
+
 source_python("flights.py")
-flights <- read_flights("flights.csv")
+flights <- read_flights(flights_csv)
 
 library(ggplot2)
-ggplot(flights, aes(carrier, arr_delay)) + geom_point() + geom_jitter()
+ggplot(flights, aes(carrier, arr_delay)) + geom_jitter()
 ```
 
 See the `source_python()` documentation for additional details on

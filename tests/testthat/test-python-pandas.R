@@ -122,7 +122,8 @@ test_that("data.frame construction preserves column order and shape", {
 
   frames <- list(
     data.frame(z = 1L),
-    data.frame(z = 1:3, a = c("c", "b", "a"), row.names = c("x", "y", "z"))
+    data.frame(z = 1:3, a = c("c", "b", "a"), row.names = c("x", "y", "z")),
+    data.frame(z = 1:3, a = 4:6, z = c("x", "y", "z"), check.names = FALSE)
   )
 
   for (before in frames) {
@@ -131,10 +132,10 @@ test_that("data.frame construction preserves column order and shape", {
     expect_identical(after, before)
   }
 
-  before <- data.frame(z = 1:3, a = 4:6, z = 7:9, check.names = FALSE)
+  # A missing name becomes "NA" in Python.
+  before <- stats::setNames(data.frame(1:2, 3:4), c("NA", NA))
   after <- py_to_r(r_to_py(before))
-  expect_identical(names(after), names(before))
-  expect_identical(dim(after), dim(before))
+  expect_identical(list(after[[1]], after[[2]]), list(1:2, 3:4))
 })
 
 test_that("one-row data frames preserve both scalar and list inputs", {

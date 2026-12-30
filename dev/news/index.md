@@ -163,6 +163,12 @@
   ([@greglum](https://github.com/greglum),
   [\#1993](https://github.com/rstudio/reticulate/issues/1993)).
 
+- Python’s `sys.stdout` and `sys.stderr` now behave like text streams in
+  Rgui on Windows. Previously, attributes such as `encoding` were `0`,
+  and importing libraries such as `sentence_transformers` failed
+  ([@greglum](https://github.com/greglum),
+  [\#1790](https://github.com/rstudio/reticulate/issues/1790)).
+
 - Python chunks with no visible output no longer fail with
   `attempt to set an attribute on NULL` in knitr 1.53.
 

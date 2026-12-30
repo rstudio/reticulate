@@ -104,6 +104,21 @@ test_that("conda utility functions work as expected", {
 
 })
 
+test_that("conda_list ignores console output cleared before the JSON", {
+  root <- withr::local_tempdir()
+  conda <- file.path(root, "conda")
+  file.create(conda)
+  testthat::local_mocked_bindings(
+    system2 = function(command, args, ...) {
+      if (identical(args, c("info", "--base")))
+        return(root)
+      c("", "D:\\>doskey net=abc", "", "D:\\>cls", "\f{", '  "envs": ["analysis"]', "}")
+    },
+    .package = "base"
+  )
+  expect_identical(conda_list(conda)$name, "analysis")
+})
+
 test_that("virtualenv utility functions work as expected", {
   skip_if_no_test_environments()
 

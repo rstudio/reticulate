@@ -13,6 +13,8 @@ test_that("head and tail select rows of a Polars DataFrame", {
   expect_identical(values(tail(df, -2)), 3:12)
   expect_equal(py_len(tail(df, 0)), 0L)
   expect_equal(py_len(head(df, Inf)), 12L)
+  expect_equal(py_len(tail(df, -Inf)), 0L)
+  expect_equal(py_len(head(df, 2^31)), 12L)
   expect_equal(py_len(head(df, FALSE)), 0L)
   expect_identical(values(tail(df, TRUE)), 12L)
 })

@@ -788,13 +788,14 @@ function(x, row.names = NULL, optional = FALSE, ...) {
 }
 
 # R's default methods pass one-based row indices to Python.
-# Use the native Polars methods with a bounded integer count.
+# Polars accepts signed integers and handles negative counts itself.
 polars_row_count <- function(x, n) {
   if (is.logical(n))
     n <- as.integer(n)
   stopifnot(is_scalar_integerish(n), !is.na(n))
-  size <- py_len(x)
-  py_int(if (n < 0) max(0, size + n) else min(size, n))
+  if (is.infinite(n))
+    n <- if (n > 0) py_len(x) else 0L
+  if (abs(n) <= .Machine$integer.max) as.integer(n) else py_int(n)
 }
 
 #' @export

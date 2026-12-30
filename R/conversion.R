@@ -694,6 +694,11 @@ py_to_r.scipy.sparse.coo.coo_matrix <- function(x) {
 
 
 
+# Called from C++ for integer64 data frame columns to keep custom S3 methods.
+has_r_to_py_integer64_method <- function(asis = FALSE)
+  !is.null(utils::getS3method("r_to_py", "integer64", optional = TRUE)) ||
+  (asis && !is.null(utils::getS3method("r_to_py", "AsIs", optional = TRUE)))
+
 r_convert_dataframe_column <- function(column, columns, i) {
 
   pd <- import("pandas", convert = FALSE)

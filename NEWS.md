@@ -80,6 +80,12 @@
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
 
+- `r_to_py()` now converts `bit64::integer64` vectors to exact Python ints,
+  NumPy `int64` arrays, and pandas `int64` (or nullable `Int64`) columns. The
+  integer64 `NA` becomes the smallest 64-bit integer, just as `NA_integer_`
+  becomes the smallest 32-bit one. Previously, the values became tiny doubles,
+  so `as.integer64(1)` arrived as `5e-324` (@greglum).
+
 - Python can now call R primitive functions such as `sum`, `sqrt`, and `log`,
   for example with `r.sum(1, 2)` or as a callback. Previously, these calls
   failed with "'PyCapsule' object is not callable". Converting the function

@@ -451,7 +451,11 @@ py_maybe_convert <- function(x, convert) {
 
 #' @export
 `[[.python.builtin.object` <- function(x, name) {
-  if (is.object(name) && is.numeric(name))
+  # A single integer64 with a dim would become a NumPy array.
+  if (inherits(name, "integer64")) {
+    if (length(name) == 1L)
+      dim(name) <- NULL
+  } else if (is.object(name) && is.numeric(name))
     name <- as.integer(name)
   py_get_attr_or_item(x, name, FALSE, parent.frame())
 }

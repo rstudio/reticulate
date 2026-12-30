@@ -9,6 +9,8 @@
 
 #' @export
 `[.python.builtin.dict` <- function(x, name) {
+  if (inherits(name, "integer64") && length(name) == 1L)
+    dim(name) <- NULL
   py_dict_get_item(x, name)
 }
 
@@ -17,6 +19,8 @@
 
 #' @export
 `$<-.python.builtin.dict` <- function(x, key, value) {
+  if (inherits(key, "integer64") && length(key) == 1L)
+    dim(key) <- NULL
   if(is.null(value))
     py_del_item(x, key)
   else

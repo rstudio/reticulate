@@ -51,6 +51,7 @@ Imports:
     rlang,
     withr
 Suggests:
+    bit64,
     callr,
     knitr,
     glue,

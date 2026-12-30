@@ -67,6 +67,7 @@ SEXP r_func_convert_callback_arg;
 SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
 SEXP r_func_r_convert_dataframe_column;
+SEXP r_func_has_r_to_py_integer64_method;
 SEXP r_func_py_resolve_module_proxy;
 
 #ifdef _WIN32
@@ -118,6 +119,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
   r_func_r_convert_dataframe_column = reticulate_get_ns_var("r_convert_dataframe_column");
+  r_func_has_r_to_py_integer64_method = reticulate_get_ns_var("has_r_to_py_integer64_method");
   r_func_py_resolve_module_proxy = reticulate_get_ns_var("py_resolve_module_proxy");
 
   initialize_main_thread();
@@ -531,6 +533,36 @@ npy_intp PyArray_ITEMSIZE(PyArrayObject* array) {
 
 int narrow_array_typenum(PyArray_Descr* descr) {
   return narrow_array_typenum(descr->type_num);
+}
+
+// bit64::integer64 stores the bits of a C int64 in each double, with
+// INT64_MIN as NA. NumPy's int64 is NPY_LONGLONG where long has 32 bits.
+constexpr int kNpyInt64 = sizeof(long) == 8 ? NPY_LONG : NPY_LONGLONG;
+
+static inline bool is_integer64(SEXP x) {
+  return TYPEOF(x) == REALSXP && Rf_isObject(x) && Rf_inherits(x, "integer64");
+}
+
+// Subclasses keep their S3 methods. I() alone doesn't need them.
+static inline bool is_plain_integer64(SEXP x) {
+  if (!is_integer64(x))
+    return false;
+  R_xlen_t n = Rf_xlength(Rf_getAttrib(x, R_ClassSymbol));
+  return n == 1 || (n == 2 && Rf_inherits(x, "AsIs"));
+}
+
+// Copy the bits. Reading the double as a number would lose them.
+static inline int64_t read_int64(double x) {
+  int64_t value;
+  std::memcpy(&value, &x, sizeof(value));
+  return value;
+}
+
+static PyObject* py_int64(int64_t value) {
+  PyObject* out = PyLong_FromLongLong(value);
+  if (out == NULL)
+    throw PythonException(py_fetch_error());
+  return out;
 }
 
 bool is_numpy_str(PyObject* x) {
@@ -2548,7 +2580,7 @@ PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
       typenum = NPY_INT;
     data = &(INTEGER(sexp)[0]);
   } else if (type == REALSXP) {
-    typenum = NPY_DOUBLE;
+    typenum = is_integer64(sexp) ? kNpyInt64 : NPY_DOUBLE;
     data = &(REAL(sexp)[0]);
   } else if (type == LGLSXP) {
     typenum = NPY_BOOL;
@@ -2711,6 +2743,11 @@ static PyObject* r_atomic_vector_to_py(SEXP sexp) {
 
   if (type == REALSXP) {
     double* psexp = REAL(sexp);
+    if (is_integer64(sexp)) {
+      return r_vector_to_py(XLENGTH(sexp), [psexp](R_xlen_t i) {
+        return py_int64(read_int64(psexp[i]));
+      });
+    }
     return r_vector_to_py(XLENGTH(sexp), [psexp](R_xlen_t i) {
       return PyFloat_FromDouble(psexp[i]);
     });
@@ -5148,6 +5185,11 @@ PyObject* na_mask (SEXP x) {
       data[i] = (INTEGER_ELT(x, i) == NA_INTEGER);
     break;
   case REALSXP:
+    if (is_integer64(x)) {
+      for (i = 0; i < n; i++)
+        data[i] = (read_int64(REAL_ELT(x, i)) == INT64_MIN);
+      break;
+    }
     for (i = 0; i < n; i++)
       data[i] = ISNAN(REAL_ELT(x, i));
     break;
@@ -5169,7 +5211,8 @@ PyObject* na_mask (SEXP x) {
 PyObject* r_to_py_pandas_nullable_series(const RObject& column, SEXP dim) {
 
   PyObject* constructor;
-  switch (TYPEOF(column)) {
+  // integer64 columns become nullable Int64 columns.
+  switch (is_integer64(column) ? INTSXP : TYPEOF(column)) {
   case INTSXP:
     const static PyObject* IntArray(
         PyObject_GetAttrString(pandas_arrays(), "IntegerArray")
@@ -5294,14 +5337,25 @@ SEXP numpy_datetime64(NumericVector seconds, bool zoned = false,
   return py_ref(values.detach(), false);
 }
 
+// Plain and I() integer64 columns share an int64 NumPy buffer, unless an
+// r_to_py() method for integer64 (or AsIs when wrapped in I()) is defined.
+static bool is_native_integer64_column(SEXP x) {
+  if (!is_plain_integer64(x))
+    return false;
+  Shield<SEXP> asis(Rf_ScalarLogical(Rf_inherits(x, "AsIs")));
+  RObject call(Rf_lang2(r_func_has_r_to_py_integer64_method, asis));
+  return !Rf_asLogical(Rcpp_fast_eval(call, ns_reticulate));
+}
+
 static bool is_single_column_matrix(SEXP x, SEXP dim) {
   if (dim == R_NilValue || Rf_length(dim) != 2 ||
       INTEGER_ELT(dim, 1) != 1 || !Rf_isVectorAtomic(x))
     return false;
 
-  // I() alone can use the vector conversion, including nullable dtypes.
-  // Preserve S3 dispatch for matrix subclasses, even when wrapped in I().
-  return !Rf_isObject(x) ||
+  // I() alone can use the vector conversion, including nullable dtypes, and
+  // so can integer64. Preserve S3 dispatch for matrix subclasses, even when
+  // wrapped in I().
+  return !Rf_isObject(x) || is_native_integer64_column(x) ||
     (Rf_length(Rf_getAttrib(x, R_ClassSymbol)) == 1 && Rf_inherits(x, "AsIs"));
 }
 
@@ -5332,9 +5386,10 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
     SEXP dim = Rf_getAttrib(column, R_DimSymbol);
     if (is_single_column_matrix(column, dim)) {
       dim = R_NilValue;
-    } else if (Rf_isObject(column)) {
+    } else if (Rf_isObject(column) && !is_native_integer64_column(column)) {
       // An object with a class attribute, we dispatch to the S3 method
-      // and continue to the next column.
+      // and continue to the next column. integer64 columns share the
+      // NumPy buffer below.
       // See r_to_py_protected() for why we preserve the result first.
       RObject ref_(r_convert_dataframe_column(column, columns, i + 1));
       PyObjectRef ref(ref_);
@@ -5543,6 +5598,10 @@ PyObjectRef py_slice(SEXP start = R_NilValue, SEXP stop = R_NilValue, SEXP step 
     if (x == R_NilValue) {
       return NULL;
     }
+    if (is_integer64(x))
+      return XLENGTH(x) == 1
+        ? py_int64(read_int64(REAL_ELT(x, 0)))
+        : r_to_py(x, false);
     if (TYPEOF(x) == INTSXP || TYPEOF(x) == REALSXP) {
       return PyLong_FromLong(Rf_asInteger(x));
     }

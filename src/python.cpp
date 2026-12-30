@@ -1492,13 +1492,23 @@ PyObject* pandas_arrays () {
   STATIC_MODULE("pandas.arrays")
 }
 
+static inline bool is_unicode_string(PyObject* x) {
+  // Avoid a call to PyType_GetFlags() for ordinary Python strings.
+  return PyUnicode_CheckExact(x) || PyUnicode_Check(x);
+}
+
 bool is_pandas_na_like(PyObject* x, PyObject* na) {
-  const static PyObject* np_nan = PyObject_GetAttrString(numpy(), "nan");
-  return x == na || x == Py_None || x == np_nan;
+  if (x == na || x == Py_None)
+    return true;
+  // np.nan is not the only NaN object, for example after unpickling.
+  // np.float64 is a subclass of float.
+  return PyObject_TypeCheck(x, (PyTypeObject*)Py_TYPE(Py_Float)) &&
+    ISNAN(PyFloat_AsDouble(x));
 }
 
 void set_string_element(SEXP rArray, int i, PyObject* pyStr, PyObject* na) {
-  SEXP value = is_pandas_na_like(pyStr, na) ? NA_STRING : as_r_char(pyStr);
+  bool missing = !is_unicode_string(pyStr) && is_pandas_na_like(pyStr, na);
+  SEXP value = missing ? NA_STRING : as_r_char(pyStr);
   SET_STRING_ELT(rArray, i, value);
 }
 
@@ -1845,7 +1855,9 @@ static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
   bool can_borrow = (PyArray_FLAGS(array) & NPY_ARRAY_FARRAY_RO) == NPY_ARRAY_FARRAY_RO;
   PyObject** items = can_borrow ? static_cast<PyObject**>(PyArray_DATA(array)) : copy();
   for (npy_intp i = 0; i < len; ++i) {
-    if (is_python_str(items[i]) || is_pandas_na_like(items[i], na))
+    // Check missing values before the more expensive NumPy scalar lookup.
+    if (is_unicode_string(items[i]) || is_pandas_na_like(items[i], na) ||
+        is_numpy_str(items[i]))
       continue;
 
     // A custom py_to_r() method can mutate the remaining elements.
@@ -2558,10 +2570,12 @@ PyObject* r_to_py_numpy(SEXP sexp, SEXP dim) {
 
 }
 
-PyObject* r_to_py_cpp(const RObject& x, bool convert);
+PyObject* r_to_py_cpp(SEXP sexp, bool convert);
 
-// returns a new reference
-PyObject* r_to_py(RObject x, bool convert) {
+// Return a new Python reference. Keep the input protected across R dispatch.
+static PyObject* r_to_py_protected(const Shield<SEXP>& shield, bool convert) {
+  SEXP x = shield;
+
   // if the object bit is not set, we can skip R dispatch
   if (Rf_isObject(x) == 0)
     return r_to_py_cpp(x, convert);
@@ -2592,6 +2606,11 @@ PyObject* r_to_py(RObject x, bool convert) {
   return obj;
 }
 
+PyObject* r_to_py(SEXP x, bool convert) {
+  // VECTOR_ELT() can produce a fresh value. Protect it across callbacks
+  // without allocating an RObject preservation cell for every element.
+  return r_to_py_protected(Shield<SEXP>(x), convert);
+}
 
 template <typename Convert>
 PyObject* r_vector_to_py(R_xlen_t length, Convert convert) {
@@ -2662,12 +2681,13 @@ static PyObject* r_atomic_vector_to_py(SEXP sexp) {
   return PyByteArray_FromStringAndSize(data, n);
 }
 
+// The caller protects sexp during conversion. Capsules preserve R objects
+// that Python retains, including functions and shared NumPy buffers.
 // Return a new reference. The convert flag applies to R functions wrapped in Python.
-PyObject* r_to_py_cpp(const RObject& x, bool convert) {
+PyObject* r_to_py_cpp(SEXP sexp, bool convert) {
   GILScope _gil;
-  SEXP sexp = x.get__();
 
-  if (x.isNULL()) {
+  if (sexp == R_NilValue) {
     Py_IncRef(Py_None);
     return Py_None;
   }
@@ -2693,12 +2713,13 @@ PyObject* r_to_py_cpp(const RObject& x, bool convert) {
     R_xlen_t len = XLENGTH(sexp);
 
     // create a dict for names
-    if (x.hasAttribute("names")) {
+    Shield<SEXP> names(Rf_getAttrib(sexp, R_NamesSymbol));
+    if (names != R_NilValue) {
       PyObjectPtr dict(PyDict_New());
-      CharacterVector names = x.attr("names");
-      SEXP namesSEXP = names;
       for (R_xlen_t i = 0; i<len; i++) {
-        const char* name = as_python_dict_key(STRING_ELT(namesSEXP, i));
+        // The translated name may borrow a string from a deferred vector.
+        Shield<SEXP> key(STRING_ELT(names, i));
+        const char* name = as_python_dict_key(key);
         PyObjectPtr item(r_to_py(VECTOR_ELT(sexp, i), convert));
         if (PyDict_SetItemString(dict, name, item))
           throw PythonException(py_fetch_error());
@@ -2725,11 +2746,12 @@ PyObject* r_to_py_cpp(const RObject& x, bool convert) {
   if (type == CLOSXP) {
 
     // create an R object capsule for the R function
-    PyObjectPtr capsule(py_capsule_new(x));
+    PyObjectPtr capsule(py_capsule_new(sexp));
     PyCapsule_SetContext(capsule, (void*)convert);
 
-    // check for a py_function_name attribute
-    PyObjectPtr pyFunctionName(r_to_py(x.attr("py_function_name"), convert));
+    // Protect the attribute here so rchk can see it is safe across conversion.
+    SEXP name = Rf_getAttrib(sexp, Rf_install("py_function_name"));
+    PyObjectPtr pyFunctionName(r_to_py_protected(Shield<SEXP>(name), convert));
 
     static PyObject* make_python_function = NULL;
     if (make_python_function == NULL) {
@@ -4469,10 +4491,10 @@ public:
 
 template <int RTYPE, typename T>
 RObject pandas_nullable_copy(const PandasBuffer<T>& data,
-                            const PandasBuffer<npy_bool>& mask) {
+                            const PandasBuffer<npy_bool>* mask) {
   Vector<RTYPE> output = no_init(data.size());
   for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
-    if (mask[i])
+    if (mask && (*mask)[i])
       output[i] = Rcpp::traits::get_na<RTYPE>();
     else if (RTYPE == LGLSXP)
       output[i] = data[i] != 0;
@@ -4487,20 +4509,25 @@ RObject pandas_nullable_copy(const PandasBuffer<T>& data,
 template <typename T, int RTYPE = INTSXP>
 RObject pandas_nullable_values(PyObject* values, PyObject* missing) {
   PandasBuffer<T> data(values);
+  auto copy = [&](const PandasBuffer<npy_bool>* mask) {
+    // Choose the result type before allocating it. R reserves INT_MIN for NA.
+    // Missing entries were filled with zero, which is always in range.
+    if (RTYPE == INTSXP && sizeof(T) >= sizeof(int)) {
+      for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
+        double value = data[i];
+        if (value <= INT_MIN || value > INT_MAX)
+          return pandas_nullable_copy<REALSXP>(data, mask);
+      }
+    }
+    return pandas_nullable_copy<RTYPE>(data, mask);
+  };
+
+  if (!missing)
+    return copy(nullptr);
   PandasBuffer<npy_bool> mask(missing);
   if (data.size() != mask.size())
     stop("Nullable values and mask differ in length");
-
-  // Choose the result type before allocating it. R reserves INT_MIN for NA.
-  // to_numpy() filled missing entries with zero, which is always in range.
-  if (RTYPE == INTSXP && sizeof(T) >= sizeof(int)) {
-    for (Py_ssize_t i = 0, n = data.size(); i < n; ++i) {
-      double value = data[i];
-      if (value <= INT_MIN || value > INT_MAX)
-        return pandas_nullable_copy<REALSXP>(data, mask);
-    }
-  }
-  return pandas_nullable_copy<RTYPE>(data, mask);
+  return copy(&mask);
 }
 
 // String Series retain the one-dimensional shape of the NumPy conversion.
@@ -4867,19 +4894,41 @@ SEXP py_convert_pandas_series(PyObjectRef series_) {
       if (arrow_dtype->second == "string")
         return py_convert_arrow_strings(PyObjectRef(extension.detach(), true));
 
-      PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
-      if (nulls.is_null())
-        throw PythonException(py_fetch_error());
-      PyObjectPtr missing(PyObject_CallMethod(nulls, "to_numpy", NULL));
-      if (missing.is_null())
-        throw PythonException(py_fetch_error());
+      auto count = [&](const char* attr) {
+        PyObjectPtr value(get_attr(arrow, attr));
+        Py_ssize_t n = PyLong_AsSsize_t(value);
+        if (n == -1 && PyErr_Occurred())
+          throw PythonException(py_fetch_error());
+        return n;
+      };
+      PyObjectPtr source, missing;
+      bool has_nulls = count("null_count") != 0;
+      bool combine = !has_nulls && count("num_chunks") > 1;
+      if (has_nulls) {
+        PyObjectPtr nulls(PyObject_CallMethod(arrow, "is_null", NULL));
+        if (nulls.is_null())
+          throw PythonException(py_fetch_error());
+        missing.assign(PyObject_CallMethod(nulls, "to_numpy", NULL));
+        if (missing.is_null())
+          throw PythonException(py_fetch_error());
 
-      // Fill nulls first. Otherwise integers with nulls become doubles.
-      PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
-      PyObjectPtr filled(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
-      if (filled.is_null())
+        // Fill nulls first. Otherwise integers with nulls become doubles.
+        PyObjectPtr zero(kind == "b" ? PyBool_FromLong(0) : PyLong_FromLong(0));
+        source.assign(PyObject_CallMethod(arrow, "fill_null", "O", zero.get()));
+      } else if (combine) {
+        // Let Arrow combine the buffers. NumPy conversion of chunked floats
+        // can otherwise visit each element individually.
+        source.assign(PyObject_CallMethod(arrow, "combine_chunks", NULL));
+      } else {
+        source.assign(arrow.detach());
+      }
+      if (source.is_null())
         throw PythonException(py_fetch_error());
-      PyObjectPtr values(PyObject_CallMethod(filled, "to_numpy", NULL));
+      // Array needs zero_copy_only=False for bit-packed Booleans. Older
+      // versions of ChunkedArray.to_numpy() accept no arguments.
+      PyObjectPtr values(combine
+        ? PyObject_CallMethod(source, "to_numpy", "O", Py_False)
+        : PyObject_CallMethod(source, "to_numpy", NULL));
       if (values.is_null())
         throw PythonException(py_fetch_error());
       return nullable_dtypes.at(arrow_dtype->second)(values, missing);
@@ -5173,7 +5222,7 @@ PyObjectRef r_convert_dataframe(RObject dataframe, bool convert) {
     } else if (Rf_isObject(column)) {
       // An object with a class attribute, we dispatch to the S3 method
       // and continue to the next column.
-      // see comment in r_to_py() for why indirection in constructor is needed.
+      // See r_to_py_protected() for why we preserve the result first.
       RObject ref_(r_convert_dataframe_column(column, columns, i + 1));
       PyObjectRef ref(ref_);
       status = PyDict_SetItem(dict, name, ref.get());

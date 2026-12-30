@@ -332,7 +332,14 @@ py_reqs_plan <- function(current, request, initialized) {
   if (!is.null(request$packages)) {
     switch(request$action,
       add = {
+        # Repeated declarations usually match without normalizing either side.
         added <- setdiff(request$packages, current$packages)
+        if (length(added)) {
+          added <- added[
+            !py_requirement_name(added, keep_spec = TRUE) %in%
+              py_requirement_name(current$packages, keep_spec = TRUE)
+          ]
+        }
         if (length(added)) {
           added_names <- py_requirement_name(added)
           current_names <- py_requirement_name(current$packages)
@@ -355,7 +362,9 @@ py_reqs_plan <- function(current, request, initialized) {
           stop("After Python has initialized, only `action = 'add'` is supported.")
       },
       set = {
-        if (!setequal(request$packages, current$packages))
+        if (!setequal(request$packages, current$packages) &&
+            !setequal(py_requirement_name(request$packages, keep_spec = TRUE),
+                      py_requirement_name(current$packages, keep_spec = TRUE)))
           stop("After Python has initialized, only `action = 'add'` is supported.")
       }
     )
@@ -365,22 +374,29 @@ py_reqs_plan <- function(current, request, initialized) {
 }
 
 
-py_requirement_name <- function(requirement) {
+py_requirement_name <- function(requirement, keep_spec = FALSE) {
   # Canonicalize named requirements, but leave unnamed paths and URLs distinct.
-  requirement <- trimws(requirement, which = "left")
+  requirement <- trimws(requirement)
   match <- regexpr("^[[:alnum:]][[:alnum:]_.-]*", requirement)
   match_length <- attr(match, "match.length")
-  named <- match == 1L
+  named <- !is.na(match) & match == 1L
   remainder <- requirement
   remainder[named] <- substring(
     requirement[named],
     match_length[named] + 1L
   )
-  named <- named & grepl("^$|^[[:space:]\\[(@<>=!~;]", remainder)
+  matched <- substring(requirement, 1L, pmax(match_length, 0L))
+  # Check what follows any extras. A directory can also contain brackets.
+  suffix <- sub("^[[:space:]]*(\\[[^]]*\\][[:space:]]*)?", "", remainder)
+  # Keep bare archive names literal, including formats recognized by older uv.
+  archive <- grepl("\\.(whl|zip|t[bglx]z|tar(\\.(gz|bz2|xz|lz|lzma))?)$", matched)
+  named <- named & (grepl("^[@(<>=!~]", suffix) |
+                    (!archive & grepl("^($|;)", suffix)))
 
   name <- requirement
-  name[named] <- substring(requirement[named], 1L, match_length[named])
-  name[named] <- tolower(gsub("[-_.]+", "-", name[named]))
+  name[named] <- tolower(gsub("[-_.]+", "-", matched[named]))
+  if (keep_spec && any(named))
+    name[named] <- paste0(name[named], remainder[named])
   name
 }
 

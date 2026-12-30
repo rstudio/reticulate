@@ -179,6 +179,20 @@ local_output_logger <- function(name, envir = parent.frame()) {
        stdout_handler = stdout_handler, stderr_handler = stderr_handler)
 }
 
+test_that("a logger that follows stderr stays on stderr during a stdout capture", {
+  log <- local_output_logger("reticulate.test.stderr")
+  log$logger$handlers <- list(import("logging")$lastResort)
+
+  outer <- py_capture_output({
+    inner <- py_capture_output(type = "stdout", {
+      log$logger$warning("diagnostic")
+      py_run_string("print('result')")
+    })
+  })
+  expect_identical(inner, "result\n")
+  expect_identical(outer, "diagnostic\n")
+})
+
 for (logger_name in c("", "reticulate.test.output")) {
   logger_label <- if (nzchar(logger_name)) "named" else "root"
 
@@ -348,4 +362,16 @@ test_that("nested py_capture_output() calls work", {
   expect_identical(og_sys.__stdout___pd_id, py_id(sys$`__stdout__`))
   expect_identical(og_sys.__stderr___pd_id, py_id(sys$`__stderr__`))
 
+})
+
+test_that("Python output works as a text stream without a console", {
+  skip_if_no_python()
+
+  # Rgui on Windows starts Python with sys.stdout and sys.stderr set to None.
+  remap <- import("rpytools.output", convert = FALSE)$OutputRemap
+  stream <- remap(NULL, function(text) NULL)
+  expect_identical(py_to_r(stream$encoding), "utf-8")
+  expect_identical(py_to_r(stream$errors), "strict")
+  expect_false(py_to_r(stream$closed))
+  expect_false(py_has_attr(stream, "buffer"))
 })

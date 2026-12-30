@@ -1,0 +1,67 @@
+```{r setup, cache=FALSE, include=FALSE}
+knitr::opts_knit$set(reticulate.cache = TRUE)
+knitr::opts_chunk$set(error = FALSE, echo = FALSE)
+offset <- 1L
+```
+
+```{python}
+current = 10
+unrelated = (i for i in range(2))
+if current == 10:  # Preload the optional dependency only on the first render.
+    import local_data.optional
+del r
+```
+
+```{python define, cache=TRUE}
+from math import *
+import local_data
+if "current" not in globals():
+    current = 0
+lookup = {}
+lookup[tuple(current for current in range(2))] = local_data.value
+bridge = r
+def calculate():
+    return sqrt(lookup[(0, 1)]) + current + r.offset
+def optional():
+    import local_data.optional
+open('ran', 'w').close()
+print('cached output')
+```
+
+```{r}
+cat("from R:", reticulate::py$calculate())
+```
+
+```{python type, cache=TRUE, cache.vars=c('Box', 'web')}
+class Box: pass
+alias = Box
+import urllib as web
+import urllib.robotparser
+```
+
+```{python update, cache=TRUE, cache.vars='Box'}
+Box.value = 20
+```
+
+```{python select, cache=TRUE, cache.vars=c('y', 'session'), include=FALSE}
+import __main__ as session
+y = Box()
+excluded = (i for i in range(2))
+```
+
+```{python}
+assert web.robotparser.RobotFileParser
+assert isinstance(y, Box)
+assert session is __import__('__main__')
+print('result:', calculate() + y.value)
+print('live bridge:', bridge is r)
+print('excluded:', 'excluded' in globals())
+```
+
+```{python custom-r, cache=TRUE}
+r = 'custom'
+```
+
+```{python}
+print('r:', r)
+```

@@ -229,3 +229,109 @@ test_that("freezing requirements pins an initialized managed Python", {
   expect_match(session, "resolved: 3.11.9", fixed = TRUE, all = FALSE)
   expect_true(attr(session, "status", exact = TRUE) != 0L)
 })
+
+test_that("py_require() matches PEP 503 equivalent requirements after init", {
+  session <- r_session(echo = FALSE, {
+    library(reticulate)
+    py_require(c("numpy", "PyYAML>=1", "python-dateutil"))
+    import("sys")
+    py_require("NumPy")
+    py_require("pyyaml>=1")
+    py_require("python_dateutil")
+    py_require(c("NumPy", "pyyaml>=1", "python_dateutil"), action = "set")
+    expect_err <- function(expr) stopifnot(tryCatch({ expr; FALSE }, error = function(e) TRUE))
+    expect_err(py_require("numpy>=2"))
+    expect_err(py_require("NumPy>2"))
+    expect_err(py_require("pyyaml"))
+    expect_err(py_require(c("NumPy", "pyyaml"), action = "set"))
+  })
+  expect_null(attr(session, "status", exact = TRUE), info = paste(session, collapse = "\n"))
+
+  # Archive names and paths are literal. Named .zip specs normalize.
+  archives <- r_session(force_managed_python = FALSE, echo = FALSE, {
+    library(reticulate)
+    expect_err <- function(expr) stopifnot(tryCatch({ expr; FALSE }, error = function(e) TRUE))
+    files <- c("pip-26.3.1-py3-none-any.whl", "pip-26.3.1.tar", "pkg_name-1.0.tar.xz",
+               "my_dir\\ok-1.0-py3-none-any.whl", "my_dir[old]/pkg-1.0-py3-none-any.whl")
+    other <- c("pip-26.3-1-py3-none-any.whl", "pip-26.3-1.tar", "pkg-name-1.0.tar.xz",
+               "my-dir\\ok-1.0-py3-none-any.whl", "my-dir[old]/pkg-1.0-py3-none-any.whl")
+    declared <- c(files, "stream.zip>=0.0.70", "pkg_name[extra]>=1")
+    py_require(declared, action = "set")
+    activated <- character()
+    testthat::with_mocked_bindings({
+      for (i in seq_along(other)) {
+        expect_err(py_require(replace(declared, i, other[i]), action = "set"))
+        tryCatch(py_require(other[i]), error = function(e) NULL)
+      }
+      py_require("Stream_Zip>=0.0.70")
+      py_require("pkg-name[extra]>=1")
+      expect_err(py_require("stream.zip>=0.0.80"))
+    },
+    is_ephemeral_venv_initialized = function(...) TRUE,
+    py_reqs_activate = function(manifest) {
+      activated <<- c(activated, manifest$packages[[1L]])
+      stop("activation triggered")
+    }, .package = "reticulate")
+    stopifnot(identical(activated, other))
+  })
+  expect_null(attr(archives, "status", exact = TRUE), info = paste(archives, collapse = "\n"))
+})
+
+test_that("py_require() virtualenv warning uses exact PEP 503 package names", {
+  uv <- uv_binary()
+  skip_if(is.null(uv), "uv is not available")
+  py_base <- tryCatch(if (py_available(TRUE) && py_version() < "3.15") py_config()$base_executable, error = function(e) NULL)
+  python_arg <- if (is.character(py_base) && length(py_base) == 1L && nzchar(py_base) && file.exists(py_base)) py_base else ">=3,<3.15"
+  venv <- tempfile("venv-reqnames-")
+  on.exit(unlink(venv, recursive = TRUE), add = TRUE)
+  status <- system2(uv, c("venv", "--no-project", "--quiet", "--python", shQuote(python_arg), shQuote(venv)), stdout = FALSE, stderr = FALSE)
+  skip_if(!identical(status, 0L), "failed to create uv virtualenv")
+  venv <- normalizePath(venv, winslash = "/")
+
+  sp <- system2(virtualenv_python(venv), c("-c", shQuote("import sysconfig; print(sysconfig.get_path('purelib'))")), stdout = TRUE)[[1L]]
+  for (dist in list(c("polars_runtime_32-2.2.0.dist-info", "polars-runtime-32", "2.2.0"),
+                    c("python_dateutil-2.9.0.dist-info", "python-dateutil", "2.9.0"))) {
+    dir.create(file.path(sp, dist[[1L]]), recursive = TRUE)
+    writeLines(c("Metadata-Version: 2.1", paste("Name:", dist[[2L]]), paste("Version:", dist[[3L]])),
+               file.path(sp, dist[[1L]], "METADATA"))
+  }
+
+  expr <- bquote({
+    library(reticulate)
+    use_virtualenv(.(venv), required = TRUE)
+    py_require(c("polars", "polars-runtime-32", "PyYAML>=6.0", "python_dateutil", "zope.interface"), action = "set")
+    msgs <- character()
+    withCallingHandlers(py_config(), warning = function(w) {
+      msgs <<- c(msgs, conditionMessage(w)); invokeRestart("muffleWarning")
+    })
+    stopifnot(length(msgs) == 1L)
+    listed <- strsplit(trimws(strsplit(msgs, "\n", fixed = TRUE)[[1L]][[2L]]), " ", fixed = TRUE)[[1L]]
+    stopifnot(identical(listed, c("polars", "PyYAML>=6.0", "zope.interface")))
+  })
+  res <- do.call(r_session, list(force_managed_python = FALSE, echo = FALSE, exprs = expr))
+  expect_null(attr(res, "status", exact = TRUE), info = paste(res, collapse = "\n"))
+
+  expr_direct <- bquote({
+    library(reticulate)
+    use_virtualenv(.(venv), required = TRUE)
+    named <- "pip @ file:///tmp/pip-26.3.1-py3-none-any.whl"
+    py_require(c(named, "NumPy==2.6.0", "widget-1.0-py3-none-any.whl"), action = "set")
+    msgs <- character()
+    testthat::with_mocked_bindings(
+      withCallingHandlers(py_config(), warning = function(w) {
+        msgs <<- c(msgs, conditionMessage(w)); invokeRestart("muffleWarning")
+      }),
+      uv_binary = function(...) "/fake/uv",
+      uv_exec = function(...) c("Would install 3 packages", " ~ numpy==2.6.0",
+                                " - pip==26.2",
+                                " + pip @ file:///tmp/pip-26.3.1-py3-none-any.whl",
+                                " + widget @ file:///tmp/widget-1.0-py3-none-any.whl"),
+      .package = "reticulate"
+    )
+    stopifnot(length(msgs) == 1L)
+    listed <- trimws(strsplit(msgs, "\n", fixed = TRUE)[[1L]][[2L]])
+    stopifnot(identical(listed, paste(named, "NumPy==2.6.0 widget")))
+  })
+  res_direct <- do.call(r_session, list(force_managed_python = FALSE, echo = FALSE, exprs = expr_direct))
+  expect_null(attr(res_direct, "status", exact = TRUE), info = paste(res_direct, collapse = "\n"))
+})

@@ -72,6 +72,9 @@
 - Automatic conversion of a Python function's return value now finds
   `py_to_r()` methods defined in the caller's environment.
 
+- `conda_binary()` now looks for Mambaforge installations. On Windows, it
+  also searches for Conda installations under `LOCALAPPDATA` (#1351).
+
 - Calling Python functions from R uses fewer allocations. Python parameters
   named `callable` or `list2` now work, and `return()` in an argument exits
   the calling R function before the Python call runs.

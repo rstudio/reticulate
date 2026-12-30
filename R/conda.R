@@ -761,7 +761,12 @@ find_conda <- function() {
 
   # otherwise, search common locations for conda
   prefixes <- c("~/opt/", "~/", "/opt/", "/")
-  names <- c("anaconda", "miniconda", "miniforge")
+  if (is_windows()) {
+    appdata <- Sys.getenv("LOCALAPPDATA")
+    if (nzchar(appdata))
+      prefixes <- c(paste0(appdata, "/"), prefixes)
+  }
+  names <- c("anaconda", "miniconda", "miniforge", "mambaforge")
   versions <- c("", "2", "3", "4")
   combos <- expand.grid(versions, names, prefixes, KEEP.OUT.ATTRS = FALSE, stringsAsFactors = FALSE)
   combos <- combos[rev(seq_along(combos))]

@@ -225,6 +225,11 @@
   ([@greglum](https://github.com/greglum),
   [\#2012](https://github.com/rstudio/reticulate/issues/2012)).
 
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts zoned `POSIXt` vectors and fallback `POSIXt` columns in
+  C++ instead of looping in R, reducing conversion time and R memory
+  allocations ([@greglum](https://github.com/greglum)).
+
 - Automatic conversion of Python function results now skips a temporary
   R wrapper for values such as scalars, lists, and NumPy arrays. This
   speeds up short calls and lets Python release large results without

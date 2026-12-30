@@ -33,10 +33,24 @@ def get_argspec(func):
         return None
 
 
-def get_arguments(func):
-    func = normalize_func(func)
-    if func is None:
+def _builtin_signature(func: object) -> "inspect.Signature | None":
+    try:
+        return inspect.signature(func)
+    except (TypeError, ValueError):
         return None
+
+
+def get_arguments(func: object) -> "list[str] | None":
+    if inspect.isbuiltin(func):
+        signature = _builtin_signature(func)
+        if signature is None:
+            return None
+        return [
+            p.name
+            for p in signature.parameters.values()
+            if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+        ]
+
     argspec = get_argspec(func)
     if argspec is None:
         return None
@@ -88,9 +102,9 @@ def get_r_representation(default):
 def generate_signature_for_function(func):
     """Given a function, returns a string representing its args."""
 
-    func = normalize_func(func)
-    if func is None:
-        return None
+    if inspect.isbuiltin(func):
+        signature = _builtin_signature(func)
+        return str(signature) if signature is not None else None
 
     args_list = []
 

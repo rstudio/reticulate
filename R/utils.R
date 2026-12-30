@@ -642,10 +642,15 @@ debuglog <- function(fmt, ...) {
 
 system2t <- function(command, args = character(), ...) {
   # system2, with a trace
+  system2_echo(command, args)
+  system2(command, args, ...)
+}
+
+system2_echo <- function(command, args, to_stdout = FALSE) {
   # mimic bash's set -x usage of a "+" prefix for now
   # maybe someday take a dep on {cli} and make it prettier
-  message(paste("+", maybe_shQuote(command), paste0(args, collapse = " ")))
-  system2(command, args, ...)
+  text <- paste("+", maybe_shQuote(command), paste0(args, collapse = " "))
+  if (to_stdout) writeLines(text) else message(text)
 }
 
 maybe_shQuote <- function(x) {

@@ -969,7 +969,9 @@ Run `miniconda_update('%s')` to update conda.", conda)
 #'   return value is the error code (`0` for success).
 #' @param echo A logical (not `NA`) which indicates whether to echo the command to
 #'   the console before running it.
-#'
+#' @param ignore.stdout,ignore.stderr Whether to discard standard output or
+#'   standard error. Setting `ignore.stdout = TRUE` also disables command
+#'   echoing and cannot be combined with `intern = TRUE`.
 #'
 #' @returns
 #' `conda_run2()` runs a command in the desired conda environment. If
@@ -983,24 +985,27 @@ Run `miniconda_update('%s')` to update conda.", conda)
 # https://github.com/conda/conda/issues/10972
 conda_run2 <- function(cmd, args = c(), conda = "auto", envname = NULL,
                        cmd_line = paste(shQuote(cmd), paste(args, collapse = " ")),
-                       intern = FALSE, echo = !intern) {
+                       intern = FALSE, echo = !intern,
+                       ignore.stdout = FALSE, ignore.stderr = FALSE) {
+  if (intern && ignore.stdout)
+    stop("Cannot capture and ignore stdout at the same time.", call. = FALSE)
+
   run <- if (is_windows()) conda_run2_windows else conda_run2_nix
   run(
     conda = conda,
     envname = envname,
     cmd_line = cmd_line,
     intern = intern,
-    echo = echo
+    echo = echo && !ignore.stdout,
+    ignore.stdout = ignore.stdout,
+    ignore.stderr = ignore.stderr
   )
-
 }
 
 conda_run2_windows <-
-  function(cmd, args = c(), conda = "auto", envname = NULL,
-           cmd_line = paste(shQuote(cmd), paste(args, collapse = " ")),
-           intern = FALSE, echo = !intern) {
+  function(conda, envname, cmd_line, intern, echo, ignore.stdout, ignore.stderr) {
   conda <- normalizePath(conda_binary(conda))
-  local_conda_paths(conda)
+  local_conda_paths(conda, ignore.stderr = ignore.stderr)
 
   if (identical(envname, "base"))
     envname <- file.path(dirname(conda), "../..")
@@ -1028,13 +1033,12 @@ conda_run2_windows <-
     cmd_line
   ), fi)
 
-  shell(fi, intern = intern)
+  shell(fi, intern = intern, ignore.stdout = ignore.stdout,
+        ignore.stderr = ignore.stderr)
 }
 
 conda_run2_nix <-
-  function(cmd, args = c(), conda = "auto", envname = NULL,
-           cmd_line = paste(shQuote(cmd), paste(args, collapse = " ")),
-           intern = FALSE, echo = !intern) {
+  function(conda, envname, cmd_line, intern, echo, ignore.stdout, ignore.stderr) {
   conda <- normalizePath(conda_binary(conda))
   local_conda_paths(conda)
 
@@ -1047,15 +1051,17 @@ conda_run2_nix <-
   fi <- tempfile(fileext = ".sh")
   on.exit(unlink(fi), add = TRUE)
 
-  stdout <- if (identical(intern, FALSE)) "" else intern
+  stdout <- if (ignore.stdout) FALSE else if (intern) TRUE else ""
+  stderr <- if (ignore.stderr) FALSE else ""
 
   if (startsWith(basename(conda), "micromamba")) {
 
     envflag <- if(grepl("[/\\]", envname)) "-p" else "-n"
-    if(echo)
-      system2 <- system2t
-    result <- system2(conda, c('run', envflag, envname, cmd_line),
-                      stdout = stdout)
+    # Keep the whole command, including any redirections, inside the environment.
+    args <- c("run", envflag, shQuote(envname), "sh", "-c", shQuote(cmd_line))
+    if (echo)
+      system2_echo(conda, args, to_stdout = ignore.stderr)
+    result <- system2(conda, args, stdout = stdout, stderr = stderr)
 
     error_status <- attr(result, "status")
     if (!is.null(error_status))
@@ -1089,7 +1095,7 @@ conda_run2_nix <-
     ))
 
   writeLines(exec_commands, fi)
-  system2(Sys.which("bash"), shQuote(fi), stdout = stdout)
+  system2(Sys.which("bash"), shQuote(fi), stdout = stdout, stderr = stderr)
 
 }
 
@@ -1185,7 +1191,7 @@ conda_history_find <- function(path) {
 
 }
 
-conda_prefix <- function(conda = "auto") {
+conda_prefix <- function(conda = "auto", ignore.stderr = FALSE) {
   conda <- normalizePath(conda_binary(conda),
                          winslash = "/", mustWork = TRUE)
   if(!is_windows())
@@ -1198,11 +1204,11 @@ conda_prefix <- function(conda = "auto") {
   ## PREFIX/conda.exe
   ## others? maybe under mingw-32/ or Library/ or Tools/?
   ## we punt and just ask conda
-  system2(conda, c("info", "--base"), stdout = TRUE)
+  system2(conda, c("info", "--base"), stdout = TRUE,
+          stderr = if (ignore.stderr) FALSE else "")
 }
 
-conda_bin_paths <- function(conda = "auto") {
-  prefix <- conda_prefix(conda)
+conda_bin_paths <- function(prefix) {
   paths <- file.path(prefix, c(
     "condabin",
     "bin",
@@ -1215,8 +1221,9 @@ conda_bin_paths <- function(conda = "auto") {
 }
 
 
-local_conda_paths <- function(conda, .local_envir = parent.frame()) {
+local_conda_paths <- function(conda, .local_envir = parent.frame(), ignore.stderr = FALSE) {
+  prefix <- conda_prefix(conda, ignore.stderr = ignore.stderr)
   # local_path() normalizes relative paths and symlinks on restoration.
-  path <- paste(c(conda_bin_paths(conda), Sys.getenv("PATH")), collapse = .Platform$path.sep)
+  path <- paste(c(conda_bin_paths(prefix), Sys.getenv("PATH")), collapse = .Platform$path.sep)
   withr::local_envvar(PATH = path, .local_envir = .local_envir)
 }

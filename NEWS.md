@@ -76,6 +76,9 @@
   named `callable` or `list2` now work, and `return()` in an argument exits
   the calling R function before the Python call runs.
 
+- `conda_run2()` can now suppress standard output and standard error
+  independently with `ignore.stdout` and `ignore.stderr` (#1779).
+
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 

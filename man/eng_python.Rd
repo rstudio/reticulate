@@ -92,6 +92,10 @@ or end of a source code block in the output.
 \item \code{dpi} (72; numeric): The DPI (dots per inch) for bitmap devices (dpi * inches = pixels).
 \item \code{fig.width}, \code{fig.height} (both are 7; numeric): Width and height of the plot
 (in inches), to be used in the graphics device.
+\item \code{fig.process} (\code{NULL}; function): A function to post-process saved figure
+files. It receives the figure file path (and optionally \code{options} or
+individual chunk options as named arguments) and must return a single
+character string.
 \item \code{label}: The chunk label for each chunk is assumed to be unique within the
 document. This is especially important for cache and plot filenames, because
 these filenames are based on chunk labels. Chunks without labels will be

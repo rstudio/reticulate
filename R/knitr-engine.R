@@ -85,6 +85,10 @@
 #' - `dpi` (72; numeric): The DPI (dots per inch) for bitmap devices (dpi * inches = pixels).
 #' - `fig.width`, `fig.height` (both are 7; numeric): Width and height of the plot
 #'   (in inches), to be used in the graphics device.
+#' - `fig.process` (`NULL`; function): A function to post-process saved figure
+#'   files. It receives the figure file path (and optionally `options` or
+#'   individual chunk options as named arguments) and must return a single
+#'   character string.
 #' - `label`: The chunk label for each chunk is assumed to be unique within the
 #'   document. This is especially important for cache and plot filenames, because
 #'   these filenames are based on chunk labels. Chunks without labels will be
@@ -600,22 +604,47 @@ eng_python_knit_include_graphics <-
     number <- .engine_context$plot_number + 1L
     .engine_context$plot_number <- number
   }
-  paths <- knitr::fig_path(
-    suffix  = suffix %||% exts,
-    options = options,
-    number  = number
-  )
+  # Before knitr 1.49, fig_path() accepts only one suffix at a time.
+  paths <- vapply(suffix %||% exts, knitr::fig_path, character(1),
+                  options = options, number = number, USE.NAMES = FALSE)
+  first_path <- paths[1]
 
-  for (path in paths) {
+  fig_process <- if (is.function(options$fig.process))
+    yoink("knitr", "fig_process")
+  if (!is.null(fig_process))
+    options$fig.cur <- number
+
+  for (i in seq_along(paths)) {
+    path <- paths[[i]]
     # ensure parent path exists
     dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
 
     # write figures
     write_figure(path)
+
+    if (!is.null(fig_process)) {
+      paths[i] <- if (length(formals(fig_process)) >= 3L) {
+        fig_process(options$fig.process, path, options)
+      } else {
+        fig_process(options$fig.process, path)
+      }
+    }
   }
 
   # include the first requested path
-  knitr::include_graphics(paths[1])
+  if (!identical(paths[1], first_path)) {
+    args <- list(paths[1])
+    ig_formals <- names(formals(knitr::include_graphics))
+    if ("rel_path" %in% ig_formals)
+      args$rel_path <- FALSE
+    if ("error" %in% ig_formals)
+      args$error <- FALSE
+    if ("copy" %in% ig_formals)
+      args$copy <- FALSE
+    do.call(knitr::include_graphics, args)
+  } else {
+    knitr::include_graphics(paths[1])
+  }
 
 }
 

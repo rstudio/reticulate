@@ -208,6 +208,9 @@
   pandas, it preserves exact microseconds where representable and uses
   microsecond precision for dates outside the range of `datetime64[ns]`.
 
+- `py_to_r()` now keeps named time zones when converting pandas timestamp
+  columns and Series to `POSIXct`, including Arrow-backed timestamps (#325).
+
 - Pandas categoricals and categorical Series now use their category codes
   when converting to R factors, preserving observations with datetime levels.
   Timestamp labels use the UTC offsets supplied by pandas. Before pandas

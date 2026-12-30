@@ -270,6 +270,11 @@
   [`withr::with_seed()`](https://withr.r-lib.org/reference/with_seed.html)
   in an R callback.
 
+- [`repl_python()`](https://rstudio.github.io/reticulate/dev/reference/repl_python.md)
+  now saves and restores R history using a temporary file. It can start
+  in a read-only directory and leaves the project’s `.Rhistory`
+  untouched ([\#466](https://github.com/rstudio/reticulate/issues/466)).
+
 - In
   [`repl_python()`](https://rstudio.github.io/reticulate/dev/reference/repl_python.md),
   system command output can now be assigned to names longer than one

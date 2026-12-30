@@ -48,9 +48,11 @@ test_that("integer64 converts without loading bit64", {
       halves <- c(0L, 1L, -1L, -1L)
     x <- structure(readBin(writeBin(halves, raw()), "double", 2L),
                    class = "integer64")
-    list(py_repr(r_to_py(x)), py_repr(np_array(x)), isNamespaceLoaded("bit64"))
+    a <- np_array(x)
+    list(py_repr(r_to_py(x)), py_to_r(a$dtype$name), py_to_r(a$tolist()),
+         isNamespaceLoaded("bit64"))
   })
-  expect_identical(result, list("[1, -1]", "array([ 1, -1])", FALSE))
+  expect_identical(result, list("[1, -1]", "int64", c(1L, -1L), FALSE))
 })
 
 test_that("integer64 data frame columns become int64 pandas columns", {

@@ -117,34 +117,11 @@ Markdown](https://rmarkdown.rstudio.com/) with the following features:
     object (e.g. `r.x` would access to `x` variable created within R
     from Python)
 
-The following R Markdown chunks use pandas to filter flights to Chicago
-O’Hare and [ggplot2](https://ggplot2.tidyverse.org/) to plot arrival delays.
-Install the R packages **nycflights13** and **ggplot2** first. The setup
-chunk creates a temporary CSV file from `nycflights13::flights` and declares
-pandas for a managed Python environment. If you use your own Python
-environment, install pandas there.
-
-````markdown
-```{r setup}
-library(reticulate)
-py_require("pandas")
-flights_csv <- tempfile(fileext = ".csv")
-write.csv(nycflights13::flights, flights_csv, row.names = FALSE)
-```
-
-```{python}
-import pandas as pd
-
-flights = pd.read_csv(r.flights_csv)
-flights = flights.loc[flights["dest"] == "ORD", ["carrier", "dep_delay", "arr_delay"]]
-flights = flights.dropna()
-```
-
-```{r}
-library(ggplot2)
-ggplot(py$flights, aes(carrier, arr_delay)) + geom_jitter()
-```
-````
+Reticulate automatically converts [NumPy](https://numpy.org/) arrays and
+[pandas](https://pandas.pydata.org/) data frames to R objects. The
+[flights example](https://rstudio.github.io/reticulate/articles/r_markdown.html#calling-python-from-r)
+shows how to filter a data frame in Python and plot it with
+[ggplot2](https://ggplot2.tidyverse.org/) in R.
 
 Note that the reticulate Python engine is enabled by default within R
 Markdown whenever reticulate is installed.
@@ -203,9 +180,9 @@ def read_flights(file):
   return flights
 ```
 
-Save the script as `flights.py` in your working directory. As in the
-[R Markdown example](#python-in-r-markdown), the R packages **nycflights13**
-and **ggplot2** supply the data and the plot.
+Save the script as `flights.py` in your working directory. Install the R
+packages **nycflights13** and **ggplot2**. If you manage your own Python
+environment, install pandas there.
 
 ``` r
 library(reticulate)

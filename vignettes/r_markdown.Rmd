@@ -87,13 +87,29 @@ See `?reticulate::cache_eng_python` for details and limitations.
 
 ## Calling Python from R
 
-Load reticulate in the setup chunk with `library(reticulate)`. If a Python
-chunk creates a pandas DataFrame named `flights`, you can use it in an R
-chunk as `py$flights`.
+Use `py` to access Python objects from R. Here pandas filters the R data
+frame `r.flights` for flights to Chicago O’Hare. In the last chunk, R
+uses `py$flights` to plot the arrival delays.
 
-The [flights example](https://github.com/rstudio/reticulate#python-in-r-markdown)
-shows how to create a CSV file from `nycflights13::flights`, filter the data
-with pandas and plot arrival delays with ggplot2.
+Install **nycflights13** and **ggplot2** first. If you manage your own
+Python environment, install pandas there.
+
+````markdown
+```{`r ''`r setup}
+library(reticulate)
+py_require("pandas")
+flights <- nycflights13::flights
+```
+
+```{`r ''`python}
+flights = r.flights.query("dest == 'ORD'")[["carrier", "arr_delay"]].dropna()
+```
+
+```{`r ''`r}
+library(ggplot2)
+ggplot(py$flights, aes(carrier, arr_delay)) + geom_jitter()
+```
+````
 
 See the [Calling Python from R](calling_python.html) article for additional details on how to interact with Python types from within R
 

@@ -120,3 +120,22 @@ test_that("StringDtype arrays convert correctly", {
 
   expect_identical(py_to_r(x), array(data))
 })
+
+test_that("StringDType missing values convert to NA", {
+  skip_if_no_numpy()
+  np <- import("numpy", convert = FALSE)
+  skip_if(!py_has_attr(np, "dtypes") || !py_has_attr(np$dtypes, "StringDType"))
+
+  arrays <- py_run_string("
+import numpy as np
+def make(na):
+    return np.array([['a', 'NA'], [na, 'b']], dtype=np.dtypes.StringDType(na_object=na))
+missing = [make(na) for na in [np.nan, None, object()]]
+# NumPy treats a missing value as ordinary text when it is a string.
+text = [make(na) for na in ['NA', np.str_('NA')]]
+")
+  for (x in arrays$missing)
+    expect_identical(x, matrix(c("a", NA, "NA", "b"), 2L))
+  for (x in arrays$text)
+    expect_identical(x, matrix(c("a", "NA", "NA", "b"), 2L))
+})

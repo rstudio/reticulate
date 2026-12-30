@@ -351,6 +351,11 @@
   already-declared requirements after Python has initialized and when warning
   about missing packages in a selected virtual environment (@greglum, #1997).
 
+- `py_list_packages()` now separates package names from direct URLs in
+  `pip freeze` output, including URLs with a revision after `@`. This avoids
+  unnecessary installation attempts by `configure_environment()` for local
+  wheels requested by name (#1795).
+
 # reticulate 1.48.0
 
 ## Python versions and environments

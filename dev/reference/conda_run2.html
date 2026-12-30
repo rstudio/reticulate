@@ -58,7 +58,9 @@
 <span>  envname <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  cmd_line <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/shQuote.html" class="external-link">shQuote</a></span><span class="op">(</span><span class="va">cmd</span><span class="op">)</span>, <span class="fu"><a href="https://rdrr.io/r/base/paste.html" class="external-link">paste</a></span><span class="op">(</span><span class="va">args</span>, collapse <span class="op">=</span> <span class="st">" "</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  intern <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  echo <span class="op">=</span> <span class="op">!</span><span class="va">intern</span></span>
+<span>  echo <span class="op">=</span> <span class="op">!</span><span class="va">intern</span>,</span>
+<span>  ignore.stdout <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  ignore.stderr <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -103,19 +105,25 @@ return value is the error code (<code>0</code> for success).</p></dd>
 <dd><p>A logical (not <code>NA</code>) which indicates whether to echo the command to
 the console before running it.</p></dd>
 
+
+<dt id="arg-ignore-stdout-ignore-stderr">ignore.stdout, ignore.stderr<a class="anchor" aria-label="anchor" href="#arg-ignore-stdout-ignore-stderr"></a></dt>
+<dd><p>Whether to discard standard output or
+standard error. Setting <code>ignore.stdout = TRUE</code> also disables command
+echoing and cannot be combined with <code>intern = TRUE</code>.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p><code>conda_run2()</code> runs a command in the desired conda environment. If
 <code>intern = TRUE</code> the output is returned as a character vector; if <code>intern = FALSE</code> (the
-deafult), then the return value is the error code (0 for success). See
+default), then the return value is the error code (0 for success). See
 <code><a href="https://rdrr.io/r/base/system.html" class="external-link">shell()</a></code> (on windows) or <code><a href="https://rdrr.io/r/base/system2.html" class="external-link">system2()</a></code> on macOS or Linux for more details.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>Note that, whilst the syntax is similar to <code><a href="https://rdrr.io/r/base/system2.html" class="external-link">system2()</a></code>, the function
 dynamically generates a shell script with commands to activate the chosen
-conda environent. This avoids issues with quoting, as discussed in this
+conda environment. This avoids issues with quoting, as discussed in this
 <a href="https://github.com/conda/conda/issues/10972" class="external-link">GitHub issue</a>.</p>
     </div>
     <div class="section level2">

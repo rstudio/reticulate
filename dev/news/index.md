@@ -120,6 +120,11 @@
   [`return()`](https://rdrr.io/r/base/function.html) in an argument
   exits the calling R function before the Python call runs.
 
+- [`conda_run2()`](https://rstudio.github.io/reticulate/dev/reference/conda_run2.md)
+  can now suppress standard output and standard error independently with
+  `ignore.stdout` and `ignore.stderr`
+  ([\#1779](https://github.com/rstudio/reticulate/issues/1779)).
+
 - [`conda_create()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
   now respects `python_version` when installing packages such as
   `python-dateutil` ([@greglum](https://github.com/greglum),

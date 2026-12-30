@@ -12,7 +12,9 @@ conda_run2(
   envname = NULL,
   cmd_line = paste(shQuote(cmd), paste(args, collapse = " ")),
   intern = FALSE,
-  echo = !intern
+  echo = !intern,
+  ignore.stdout = FALSE,
+  ignore.stderr = FALSE
 )
 ```
 
@@ -58,11 +60,17 @@ conda_run2(
   A logical (not `NA`) which indicates whether to echo the command to
   the console before running it.
 
+- ignore.stdout, ignore.stderr:
+
+  Whether to discard standard output or standard error. Setting
+  `ignore.stdout = TRUE` also disables command echoing and cannot be
+  combined with `intern = TRUE`.
+
 ## Value
 
 `conda_run2()` runs a command in the desired conda environment. If
 `intern = TRUE` the output is returned as a character vector; if
-`intern = FALSE` (the deafult), then the return value is the error code
+`intern = FALSE` (the default), then the return value is the error code
 (0 for success). See [`shell()`](https://rdrr.io/r/base/system.html) (on
 windows) or [`system2()`](https://rdrr.io/r/base/system2.html) on macOS
 or Linux for more details.
@@ -72,7 +80,7 @@ or Linux for more details.
 Note that, whilst the syntax is similar to
 [`system2()`](https://rdrr.io/r/base/system2.html), the function
 dynamically generates a shell script with commands to activate the
-chosen conda environent. This avoids issues with quoting, as discussed
+chosen conda environment. This avoids issues with quoting, as discussed
 in this [GitHub issue](https://github.com/conda/conda/issues/10972).
 
 ## See also

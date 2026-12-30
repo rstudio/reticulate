@@ -71,6 +71,9 @@ modified behavior.
   warnings, messages, or errors). The behavior should be identical to
   knitr's R engine.
 
+- *`fig.show = 'hold'`* groups saved figures after the chunk's code and
+  text output. Inline HTML charts stay in place.
+
 - `collapse` (`FALSE`, logical): Whether to, if possible, collapse all
   the source and output blocks from one code chunk into a single block
   (by default, they are written to separate blocks). This option only

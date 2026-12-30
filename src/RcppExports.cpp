@@ -855,13 +855,14 @@ BEGIN_RCPP
 END_RCPP
 }
 // readline
-SEXP readline(const char* prompt);
-RcppExport SEXP _reticulate_readline(SEXP promptSEXP) {
+SEXP readline(const char* prompt, bool multiline);
+RcppExport SEXP _reticulate_readline(SEXP promptSEXP, SEXP multilineSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< const char* >::type prompt(promptSEXP);
-    rcpp_result_gen = Rcpp::wrap(readline(prompt));
+    Rcpp::traits::input_parameter< bool >::type multiline(multilineSEXP);
+    rcpp_result_gen = Rcpp::wrap(readline(prompt, multiline));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -941,7 +942,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_reticulate_py_iter_next", (DL_FUNC) &_reticulate_py_iter_next, 2},
     {"_reticulate_py_iterate", (DL_FUNC) &_reticulate_py_iterate, 3},
     {"_reticulate_py_allow_threads_impl", (DL_FUNC) &_reticulate_py_allow_threads_impl, 1},
-    {"_reticulate_readline", (DL_FUNC) &_reticulate_readline, 1},
+    {"_reticulate_readline", (DL_FUNC) &_reticulate_readline, 2},
     {NULL, NULL, 0}
 };
 

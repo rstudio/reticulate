@@ -185,7 +185,7 @@ repl_python <- function(
     # read input (either from user or from code)
     prompt <- if (buffer$empty()) ">>> " else "... "
     if (is.null(input)) {
-      contents <- readline(prompt = prompt)
+      contents <- readline(prompt = prompt, multiline = TRUE)
     } else if (length(input)) {
       contents <- input[[1L]]
       input <<- tail(input, n = -1L)

@@ -4,22 +4,32 @@
 
 #include <cstring>
 #include <string>
-#define READLINE_BUFFER_SIZE (64 * 1024)
 extern "C" int R_ReadConsole(const char*, unsigned char*, int, int);
 
 // [[Rcpp::export]]
-SEXP readline(const char* prompt)
+SEXP readline(const char* prompt, bool multiline = false)
 {
   // R cannot distinguish an embedded newline at the end of a full buffer
   // from the final terminator. Keep ordinary pastes in a single read.
-  char* buffer = R_alloc(READLINE_BUFFER_SIZE, 1);
+  const int size = multiline ? 64 * 1024 : 8 * 1024;
+  char* buffer = R_alloc(size, 1);
   std::string input;
   for (;;) {
-    if (!R_ReadConsole(prompt, (unsigned char*) buffer, READLINE_BUFFER_SIZE, 1))
+    if (!R_ReadConsole(prompt, (unsigned char*) buffer, size, 1))
       return R_NilValue;
 
-    // Strip only the newline added by R. A bracketed paste can contain more.
-    buffer[READLINE_BUFFER_SIZE - 1] = '\0';
+    buffer[size - 1] = '\0';
+
+    // Python input() and confirmation prompts still take just one line.
+    if (!multiline) {
+      char* end = strchr(buffer, '\n');
+      if (!end)
+        return R_NilValue;
+      *end = '\0';
+      return Rf_mkString(buffer);
+    }
+
+    // For the REPL, strip only the newline added by R.
     size_t n = strlen(buffer);
     if (n && buffer[n - 1] == '\n') {
       buffer[n - 1] = '\0';
@@ -29,7 +39,7 @@ SEXP readline(const char* prompt)
       return Rf_mkString(input.c_str());
     }
 
-    if (n < READLINE_BUFFER_SIZE - 1)
+    if (n < size - 1)
       return R_NilValue;  // Canceled.
 
 #if R_VERSION >= R_Version(4, 5, 0)

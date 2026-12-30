@@ -33,6 +33,9 @@ test_that("repl_python accepts a bracketed paste as one console submission", {
     # still run independently.
     paste_block("#", strrep("z", 70000L), "\nx = 17"),
     "print('next command', x)",
+    "answer = input('Answer? ')",
+    paste_block("one\ntwo"),
+    "print('pasted input', repr(answer))",
     "exit"
   )
   output <- system2(file.path(R.home("bin"), "R"),
@@ -42,6 +45,7 @@ test_that("repl_python accepts a bracketed paste as one console submission", {
   expect_true(any(grepl("indented 456", output, fixed = TRUE)))
   expect_true(any(grepl("guarded 23", output, fixed = TRUE)))
   expect_true(any(grepl("after interrupt 42", output, fixed = TRUE)))
+  expect_true(any(grepl("pasted input 'one'", output, fixed = TRUE)))
   expected <- if (getRversion() >= "4.5") 17 else 42
   expect_true(any(grepl(paste("next command", expected), output, fixed = TRUE)))
 })

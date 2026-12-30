@@ -1157,8 +1157,10 @@ register_class_filter <- function(filter) {
 
 #' Capture and return Python output
 #'
-#' @param expr Expression to capture stdout for
-#' @param type Streams to capture (defaults to both stdout and stderr)
+#' @param expr Expression whose Python output to capture.
+#' @param type Streams to capture. Omit this argument to capture both
+#'   `"stdout"` and `"stderr"`. Passing `NULL` explicitly selects `"stdout"`
+#'   only, following [match.arg()].
 #'
 #' @return Character vector with output
 #'

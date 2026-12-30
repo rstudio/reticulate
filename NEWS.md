@@ -82,6 +82,12 @@
 - `r_to_py()` now reports Python's `UnicodeDecodeError` for invalid strings
   marked as UTF-8. Previously, a single invalid string could crash R.
 
+- `r_to_py()` now converts `bit64::integer64` vectors to exact Python ints,
+  NumPy `int64` arrays, and pandas `int64` (or nullable `Int64`) columns. The
+  integer64 `NA` becomes the smallest 64-bit integer, just as `NA_integer_`
+  becomes the smallest 32-bit one. Previously, the values became tiny doubles,
+  so `as.integer64(1)` arrived as `5e-324` (@greglum).
+
 - Python can now call R primitive functions such as `sum`, `sqrt`, and `log`,
   for example with `r.sum(1, 2)` or as a callback. Previously, these calls
   failed with "'PyCapsule' object is not callable". Converting the function
@@ -158,6 +164,13 @@
   floating-point, Boolean, and string columns, such as those from
   `pd.read_parquet(dtype_backend = "pyarrow")`, to R vectors
   (@greglum, #1998).
+
+- New `options(reticulate.int64_as_bit64 = TRUE)` converts signed 64-bit
+  integers from Python to `bit64::integer64` instead of doubles, which lose
+  precision above 2^53. It applies to Python ints and lists of ints that don't
+  fit in an R integer, NumPy `int64` arrays and scalars, and pandas `int64`,
+  `Int64`, and `int64[pyarrow]` values. It requires the bit64 package. See
+  "64-bit integers" in `?r_to_py` (@greglum, #323, #729, #590).
 
 - Python `collections.defaultdict` objects now convert to named R lists.
   Use `convert = FALSE` to keep the Python object and its default factory

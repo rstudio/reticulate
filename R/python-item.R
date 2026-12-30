@@ -73,7 +73,7 @@
 `[.python.builtin.object` <- function(x, ...) {
   caller <- parent.frame()
   key <- dots_to__getitem__key(..., .envir = caller)
-  if (is.object(key) && is.numeric(key))
+  if (is.object(key) && is.numeric(key) && !inherits(key, "integer64"))
     key <- as.integer(key)
   py_get_attr_or_item(x, key, FALSE, caller)
 }
@@ -132,7 +132,12 @@ dots_to__getitem__key <- function(..., .envir) {
 
     # else, eval normally
     d <- eval(d, envir = .envir)
-    if (is_scalar_integerish(d, finite = TRUE)) {
+    # integer64 values already convert to exact Python ints, but a single
+    # one with a dim would become a NumPy array.
+    if (inherits(d, "integer64")) {
+      if (length(d) == 1L)
+        dim(d) <- NULL
+    } else if (is_scalar_integerish(d, finite = TRUE)) {
       if (abs(d) >= .Machine$integer.max) {
         d <- py_int(d)
       } else {

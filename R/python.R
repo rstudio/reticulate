@@ -451,7 +451,11 @@ py_maybe_convert <- function(x, convert) {
 
 #' @export
 `[[.python.builtin.object` <- function(x, name) {
-  if (is.object(name) && is.numeric(name))
+  # A single integer64 with a dim would become a NumPy array.
+  if (inherits(name, "integer64")) {
+    if (length(name) == 1L)
+      dim(name) <- NULL
+  } else if (is.object(name) && is.numeric(name))
     name <- as.integer(name)
   py_get_attr_or_item(x, name, FALSE, parent.frame())
 }
@@ -610,7 +614,22 @@ as.matrix.numpy.ndarray <- as.array.numpy.ndarray
 #' @export
 as.vector.numpy.ndarray <- function(x, mode = "any") {
   a <- as.array(x)
-  as.vector(a, mode = mode)
+  if (!inherits(a, "integer64"))
+    return(as.vector(a, mode = mode))
+
+  # Dropping the class would expose the bits as doubles. Flatten first,
+  # then let bit64 convert the values when a specific mode is requested.
+  dim(a) <- NULL
+  switch(mode,
+    any = a,
+    integer = as.integer(a),
+    numeric =, double = as.double(a),
+    complex = as.complex(a),
+    logical = as.logical(a),
+    character = as.character(a),
+    raw = as.raw(a),
+    as.vector(as.list(a), mode = mode)
+  )
 }
 
 #' @export

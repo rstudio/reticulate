@@ -49,7 +49,7 @@ length.numpy.ndarray <- function(x) {
   if (py_is_null_xptr(x) || !py_available())
     length(NULL)
   else
-    as_r_value(x$size)
+    py_size_as_number(as_r_value(x$size))
 }
 
 
@@ -57,7 +57,7 @@ length.numpy.ndarray <- function(x) {
 dim.numpy.ndarray <- function(x) {
   if (py_is_null_xptr(x) || !py_available())
     return(NULL)
-  as.integer(py_to_r(py_get_attr(x, "shape")))
+  py_object_shape(x)
 }
 
 #' @export
@@ -69,7 +69,7 @@ t.numpy.ndarray <- function(x) {
 
 #' @exportS3Method utils::str
 str.numpy.ndarray <- function(object, ..., nest.lev = 0) {
-  shape <- paste0(collapse = ",", as.integer(py_to_r(py_get_attr(object, "shape"))))
+  shape <- paste(dim(object), collapse = ",")
   dtype <- as.character(py_to_r(py_get_attr(py_get_attr(object, "dtype"), "name")))
   cat(sep = "",
       if (nest.lev > 0) " ",

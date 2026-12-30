@@ -347,10 +347,12 @@ LIBPYTHON_EXTERN Py_ssize_t (*PyDict_Size)(PyObject *mp);
 LIBPYTHON_EXTERN PyObject* (*PyDict_Copy)(PyObject *mp);
 
 LIBPYTHON_EXTERN PyObject* (*PyLong_FromLong)(long);
+LIBPYTHON_EXTERN PyObject* (*PyLong_FromLongLong)(long long);
 LIBPYTHON_EXTERN PyObject* (*PyLong_FromDouble)(double);
 LIBPYTHON_EXTERN long (*PyLong_AsLong)(PyObject *);
 LIBPYTHON_EXTERN Py_ssize_t (*PyLong_AsSsize_t)(PyObject *);
 LIBPYTHON_EXTERN long (*PyLong_AsLongAndOverflow)(PyObject *, int *);
+LIBPYTHON_EXTERN long long (*PyLong_AsLongLongAndOverflow)(PyObject *, int *);
 LIBPYTHON_EXTERN double (*PyLong_AsDouble)(PyObject *);
 LIBPYTHON_EXTERN PyObject* (*PySlice_New)(PyObject *start, PyObject *stop, PyObject *step);
 

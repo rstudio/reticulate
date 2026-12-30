@@ -135,6 +135,11 @@
   `python-dateutil` ([@greglum](https://github.com/greglum),
   [\#1981](https://github.com/rstudio/reticulate/issues/1981)).
 
+- [`conda_list()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
+  can now read Conda’s JSON output when a Windows command prompt clears
+  its startup messages with `cls`
+  ([\#1274](https://github.com/rstudio/reticulate/issues/1274)).
+
 - On Windows,
   [`py_versions_windows()`](https://rstudio.github.io/reticulate/dev/reference/py_versions_windows.md)
   now lists CPython releases registered by uv for the current user. With

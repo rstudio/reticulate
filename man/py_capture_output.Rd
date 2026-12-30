@@ -7,9 +7,11 @@
 py_capture_output(expr, type = c("stdout", "stderr"))
 }
 \arguments{
-\item{expr}{Expression to capture stdout for}
+\item{expr}{Expression whose Python output to capture.}
 
-\item{type}{Streams to capture (defaults to both stdout and stderr)}
+\item{type}{Streams to capture. Omit this argument to capture both
+\code{"stdout"} and \code{"stderr"}. Passing \code{NULL} explicitly selects \code{"stdout"}
+only, following \code{\link[=match.arg]{match.arg()}}.}
 }
 \value{
 Character vector with output

@@ -491,10 +491,8 @@ as.environment.python.builtin.object <- function(x) {
 
 #' @export
 `$<-.python.builtin.object` <- function(x, name, value) {
-  if (!py_is_null_xptr(x) && py_available())
-    py_set_attr(x, name, value)
-  else
-    stop("Unable to assign value (object reference is NULL)")
+  py_validate_xptr(x)
+  py_set_attr(x, name, value)
   x
 }
 
@@ -507,6 +505,10 @@ as.environment.python.builtin.object <- function(x) {
 
   # resolve module proxies (ignore errors since this is occurring during completion)
   if (py_is_module_proxy(x)) {
+    # Completing py alone should not start Python. Explicit imports may
+    # define names in their load hooks, even for __main__.
+    if (!py_available() && isTRUE(attr(x, "implicit")))
+      return(character())
     result <- tryCatch({
       py_resolve_module_proxy(x)
       TRUE
@@ -1157,8 +1159,10 @@ register_class_filter <- function(filter) {
 
 #' Capture and return Python output
 #'
-#' @param expr Expression to capture stdout for
-#' @param type Streams to capture (defaults to both stdout and stderr)
+#' @param expr Expression whose Python output to capture.
+#' @param type Streams to capture. Omit this argument to capture both
+#'   `"stdout"` and `"stderr"`. Passing `NULL` explicitly selects `"stdout"`
+#'   only, following [match.arg()].
 #'
 #' @return Character vector with output
 #'

@@ -110,6 +110,11 @@
   [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   methods defined in the caller’s environment.
 
+- [`conda_binary()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
+  now looks for Mambaforge installations. On Windows, it also searches
+  for Conda installations under `LOCALAPPDATA`
+  ([\#1351](https://github.com/rstudio/reticulate/issues/1351)).
+
 - Calling Python functions from R uses fewer allocations. Python
   parameters named `callable` or `list2` now work, and
   [`return()`](https://rdrr.io/r/base/function.html) in an argument

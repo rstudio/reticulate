@@ -185,7 +185,8 @@
   (@greglum, #2012).
 
 - `py_to_r()` now converts lists and pandas object columns of Python
-  `datetime.datetime` objects without a time zone much faster (@greglum).
+  `datetime.datetime` objects without a time zone much faster
+  (@greglum, #2057).
 
 - `r_to_py()` now converts zoned `POSIXt` vectors and fallback `POSIXt`
   columns in C++ instead of looping in R, reducing conversion time and R

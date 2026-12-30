@@ -90,20 +90,14 @@ use_python <- function(python, required = NULL) {
   # are using the correct version
   if (required && is_python_initialized()) {
 
-    if (!file_same(py_config()$python, python)) {
-
-      fmt <- paste(
-        "ERROR: The requested version of Python ('%s') cannot be used, as",
-        "another version of Python ('%s') has already been initialized.",
-        "Please restart the R session if you need to attach reticulate",
-        "to a different version of Python."
+    active <- py_config()$python
+    if (!file_same(active, python)) {
+      stop(
+        "failed to initialize requested version of Python ('", python, "').\n",
+        "Python ('", active, "') has already been initialized.\n",
+        "Please restart the R session to use a different Python interpreter.",
+        call. = FALSE
       )
-
-      msg <- sprintf(fmt, python, py_config()$python)
-      writeLines(strwrap(msg), con = stderr())
-
-      stop("failed to initialize requested version of Python")
-
     }
   }
 

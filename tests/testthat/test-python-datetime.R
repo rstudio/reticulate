@@ -349,6 +349,60 @@ test_that("lists of Python dates convert like single dates", {
   expect_identical(py_to_r(df)$d, dates[c(4, NA, NA, NA, 5)])
 })
 
+test_that("lists of Python datetimes convert like single datetimes", {
+  skip_if_no_python()
+
+  dt <- import("datetime", convert = FALSE)
+  naive <- list(dt$datetime(2000L, 2L, 29L),
+                dt$datetime(2024L, 7L, 15L, 12L, 30L, 45L, 654321L),
+                dt$datetime(2024L, 11L, 3L, 1L, 30L, fold = 0L),
+                dt$datetime(2024L, 11L, 3L, 1L, 30L, fold = 1L))
+  naive <- rep(naive, 5)
+  times <- do.call(c, lapply(naive, py_to_r))
+  expect_identical(py_to_r(r_to_py(naive)), times)
+  expect_identical(py_to_r(r_to_py(c(naive, "x"))), c(as.list(times), "x"))
+
+  # Datetimes with a time zone and subclasses still use their methods.
+  utc <- dt$datetime(2024L, 1L, 15L, tzinfo = dt$timezone$utc)
+  expect_identical(py_to_r(r_to_py(c(naive, utc))),
+                   c(as.list(times), list(py_to_r(utc))))
+  expect_identical(py_to_r(r_to_py(c(utc, naive))),
+                   c(list(py_to_r(utc)), as.list(times)))
+  sub <- py_eval("type('LocalDatetime', (__import__('datetime').datetime,), {})",
+                 convert = FALSE)(2024L, 11L, 3L)
+  registerS3method("py_to_r", class(sub)[[1L]], function(x) "custom",
+                   asNamespace("reticulate"))
+  on.exit(rm(list = paste0("py_to_r.", class(sub)[[1L]]),
+             envir = environment(py_to_r)$.__S3MethodsTable__.), add = TRUE)
+  expect_identical(py_to_r(r_to_py(c(naive, sub))), c(as.list(times), "custom"))
+
+  # A custom `$` method can change the timestamp.
+  assign("$.datetime.datetime", envir = globalenv(), function(x, name)
+    if (name == "timestamp") function() 0 else NextMethod())
+  on.exit(rm("$.datetime.datetime", envir = globalenv()), add = TRUE)
+  expect_identical(py_to_r(r_to_py(naive)), .POSIXct(rep(0, 20)))
+})
+
+test_that("lists of Python datetimes use methods for their timestamp method", {
+  skip_if_no_python()
+
+  result <- in_fresh_r({
+    library(reticulate)
+    timestamp_class <- "wrapped"
+    register_class_filter(function(classes)
+      sub("python.builtin.builtin_function_or_method", timestamp_class, classes))
+    py_to_r_wrapper.wrapped <- function(x) function(...) 1
+    py_to_r.converted <- function(x) function(...) 2
+    x <- py_eval("[__import__('datetime').datetime(2024, 1, 15)] * 20",
+                 convert = FALSE)
+    lapply(c("wrapped", "converted"), function(class) {
+      timestamp_class <<- class
+      py_to_r(x)
+    })
+  })
+  expect_identical(result, list(.POSIXct(rep(1, 20)), .POSIXct(rep(2, 20))))
+})
+
 test_that("zoned POSIXt vectors convert in bulk and round-trip", {
   skip_if_no_python()
   skip_if(py_version() < "3.9" && !py_module_available("pytz"))

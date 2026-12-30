@@ -67,6 +67,7 @@ SEXP r_func_py_to_r;
 SEXP r_func_convert_callback_arg;
 SEXP r_func_py_to_r_wrapper;
 SEXP r_func_pandas_category_labels;
+SEXP r_func_has_datetime_method;
 SEXP r_func_r_convert_dataframe_column;
 SEXP r_func_py_resolve_module_proxy;
 
@@ -117,6 +118,7 @@ void reticulate_init(DllInfo *dll) {
   r_func_convert_callback_arg = reticulate_get_ns_var("convert_callback_arg");
   r_func_py_to_r_wrapper = reticulate_get_ns_var("py_to_r_wrapper");
   r_func_pandas_category_labels = reticulate_get_ns_var("pandas_category_labels");
+  r_func_has_datetime_method = reticulate_get_ns_var("has_datetime_method");
   r_func_get_r_trace = reticulate_get_ns_var("get_r_trace");
   r_func_r_convert_dataframe_column = reticulate_get_ns_var("r_convert_dataframe_column");
   r_func_py_resolve_module_proxy = reticulate_get_ns_var("py_resolve_module_proxy");
@@ -1802,18 +1804,23 @@ struct TemporalScalars {
   }
 };
 
-// PyDate_CheckExact uses DateType, the first field of PyDateTime_CAPI in
-// datetime.h. The Python name datetime.date can be rebound to a subclass.
-static PyTypeObject* datetime_date_type() {
+// PyDate_CheckExact and PyDateTime_CheckExact use DateType and DateTimeType,
+// the first two fields of PyDateTime_CAPI in datetime.h. The Python names
+// datetime.date and datetime.datetime can be rebound to subclasses.
+struct DatetimeTypes {
+  PyTypeObject* date;
+  PyTypeObject* datetime;
+};
+
+static DatetimeTypes datetime_types() {
   static PyObject* datetime = as_python_str("datetime");
   static PyObject* capi = as_python_str("datetime_CAPI");
   PyObjectPtr capsule(get_loaded_module_attr(datetime, capi));
   const char* name = "datetime.datetime_CAPI";
-  if (!PyCapsule_IsValid(capsule, name))
-    return NULL;
-  PyTypeObject* type;
-  memcpy(&type, PyCapsule_GetPointer(capsule, name), sizeof(type));
-  return type;
+  DatetimeTypes types = {NULL, NULL};
+  if (PyCapsule_IsValid(capsule, name))
+    memcpy(&types, PyCapsule_GetPointer(capsule, name), sizeof(types));
+  return types;
 }
 
 // Convert a datetime.date like py_to_r.datetime.date(), without calling R.
@@ -1828,6 +1835,29 @@ static SEXP py_date_to_r(PyObject* date) {
   return days;
 }
 
+static bool is_naive_datetime(PyObject* datetime) {
+  PyObjectPtr tzinfo(get_attr(datetime, "tzinfo"));
+  return tzinfo.get() == Py_None;
+}
+
+// Convert a datetime.datetime without a time zone like
+// py_to_r.datetime.datetime(), without calling R.
+static SEXP py_naive_datetime_to_r(PyObject* datetime) {
+  double seconds;
+  {
+    PyObjectPtr timestamp(PyObject_CallMethod(datetime, "timestamp", NULL));
+    if (timestamp.is_null())
+      throw PythonException(py_fetch_error());
+    seconds = PyFloat_AsDouble(timestamp);
+  }
+  Shield<SEXP> value(Rf_ScalarReal(seconds));
+  Shield<SEXP> cls(Rf_allocVector(STRSXP, 2));
+  SET_STRING_ELT(cls, 0, Rf_mkChar("POSIXct"));
+  SET_STRING_ELT(cls, 1, Rf_mkChar("POSIXt"));
+  Rf_setAttrib(value, R_ClassSymbol, cls);
+  return value;
+}
+
 template <typename GetItem>
 SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   List values(len);
@@ -1837,7 +1867,17 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   TemporalScalars scalars;
   bool simplify = true;
   PyTypeObject* date_type = NULL;
+  PyTypeObject* datetime_type = NULL;
+  // Callback arguments need the error handler in py_to_r_dispatch(). With few
+  // datetimes, looking for custom methods costs more than it saves.
+  const bool in_callback = converting_callback_args;
+  bool check_datetime = !in_callback && len >= 20;
+  R_xlen_t naive_datetimes = 0;
   for (R_xlen_t i = 0; i < len; ++i) {
+    // Calling an R method checks for interrupts and time limits.
+    if (!in_callback && i % 1024 == 1023)
+      Rcpp::unwindProtect([] { R_CheckUserInterrupt(); return R_NilValue; });
+
     PyObject* item = get(i); // borrowed
     if (item == NULL)
       throw PythonException(py_fetch_error());
@@ -1849,6 +1889,11 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
     // rest only need its class.
     if (Py_TYPE(item) == date_type) {
       Shield<SEXP> value(py_date_to_r(item));
+      SET_VECTOR_ELT(values, i, value);
+      continue;
+    }
+    if (Py_TYPE(item) == datetime_type && is_naive_datetime(item)) {
+      Shield<SEXP> value(py_naive_datetime_to_r(item));
       SET_VECTOR_ELT(values, i, value);
       continue;
     }
@@ -1874,11 +1919,20 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
       simplify = scalars.accepts(item, input, value);
     // Class filters can rename a date, and other types can share its name.
     // Require both the usual R class and the exact Python type.
-    if (date_type == NULL && is_py_object(input) &&
-        std::strcmp(CHAR(STRING_ELT(Rf_getAttrib(input, R_ClassSymbol), 0)),
-                    "datetime.date") == 0 &&
-        Py_TYPE(item) == datetime_date_type())
+    if (!is_py_object(input))
+      continue;
+    const char* cls = CHAR(STRING_ELT(Rf_getAttrib(input, R_ClassSymbol), 0));
+    if (date_type == NULL && std::strcmp(cls, "datetime.date") == 0 &&
+        Py_TYPE(item) == datetime_types().date) {
       date_type = Py_TYPE(item);
+    } else if (check_datetime && std::strcmp(cls, "datetime.datetime") == 0 &&
+               Py_TYPE(item) == datetime_types().datetime &&
+               is_naive_datetime(item) && ++naive_datetimes == 2) {
+      check_datetime = false;
+      RObject call(Rf_lang2(r_func_has_datetime_method, input));
+      if (!Rf_asLogical(Rcpp_fast_eval(call, ns_reticulate)))
+        datetime_type = Py_TYPE(item);
+    }
   }
   if (!simplify || scalars.klass == R_NilValue)
     return values;

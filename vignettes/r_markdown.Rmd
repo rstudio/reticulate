@@ -87,9 +87,13 @@ See `?reticulate::cache_eng_python` for details and limitations.
 
 ## Calling Python from R
 
-All objects created within Python chunks are available to R using the `py` object exported by the reticulate package. For example, the following code demonstrates reading and filtering a CSV file using Pandas then plotting the resulting data frame using ggplot2:
+Load reticulate in the setup chunk with `library(reticulate)`. If a Python
+chunk creates a pandas DataFrame named `flights`, you can use it in an R
+chunk as `py$flights`.
 
-![](images/rmarkdown_engine_zoomed.png){.screenshot width="98%"}
+The [flights example](https://github.com/rstudio/reticulate#python-in-r-markdown)
+shows how to create a CSV file from `nycflights13::flights`, filter the data
+with pandas and plot arrival delays with ggplot2.
 
 See the [Calling Python from R](calling_python.html) article for additional details on how to interact with Python types from within R
 

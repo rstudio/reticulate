@@ -310,6 +310,12 @@
   ([@greglum](https://github.com/greglum),
   [\#1993](https://github.com/rstudio/reticulate/issues/1993)).
 
+- In terminals with GNU readline,
+  [`repl_python()`](https://rstudio.github.io/reticulate/dev/reference/repl_python.md)
+  now reads multiline bracketed pastes as a Python block
+  ([@randy3k](https://github.com/randy3k),
+  [\#285](https://github.com/rstudio/reticulate/issues/285)).
+
 - Python’s `sys.stdout` and `sys.stderr` now behave like text streams in
   Rgui on Windows. Previously, attributes such as `encoding` were `0`,
   and importing libraries such as `sentence_transformers` failed

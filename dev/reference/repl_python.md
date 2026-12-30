@@ -38,6 +38,11 @@ When working with R and Python scripts interactively, one can activate
 the Python REPL with `repl_python()`, run Python code, and later run
 `exit` to return to the R console.
 
+With GNU readline's bracketed paste, pressing Enter submits the pasted
+text as a single Python block. Send magic and shell commands separately.
+A large paste can split if a newline falls exactly at the end of a 64
+KiB console buffer. Before R 4.5, oversized input can be discarded.
+
 ## Magics
 
 A handful of magics are supported in `repl_python()`:

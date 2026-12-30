@@ -91,6 +91,10 @@ useful if you'd like to drive the Python REPL programmatically.</p></dd>
     <p>When working with R and Python scripts interactively, one can activate
 the Python REPL with <code>repl_python()</code>, run Python code, and later run <code>exit</code>
 to return to the <span style="R">R</span> console.</p>
+<p>With GNU readline's bracketed paste, pressing Enter submits the pasted
+text as a single Python block. Send magic and shell commands separately.
+A large paste can split if a newline falls exactly at the end of a
+64 KiB console buffer. Before <span style="R">R</span> 4.5, oversized input can be discarded.</p>
     </div>
     <div class="section level2">
     <h2 id="magics">Magics<a class="anchor" aria-label="anchor" href="#magics"></a></h2>

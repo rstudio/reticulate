@@ -1,5 +1,7 @@
 docutils
 pandas
+# Exercise spatial conversions in one release job.
+geopandas ; sys_platform == "linux" and python_version == "3.13"
 pyarrow ; sys_platform != "win32" or platform_machine != "ARM64"
 scipy
 matplotlib

@@ -170,6 +170,15 @@
   objects much faster, including `Date` columns that came from R
   (@greglum, #2012).
 
+- `sf` data frames and `sfc` geometry columns now convert to GeoPandas
+  `GeoDataFrame` and `GeoSeries` objects, and back, if both sf and GeoPandas
+  are installed. Coordinate reference systems, Z coordinates, and multiple
+  geometry columns are kept. M coordinates need Shapely 2.1 and GEOS 3.12 or
+  newer, and are an error otherwise. sf has no missing geometries, so `None`
+  becomes an empty geometry in R. Without sf, geometry columns convert to
+  lists of Shapely objects instead of a corrupt data frame (@greglum, #1521,
+  #877, #1522).
+
 - `r_to_py()` now converts zoned `POSIXt` vectors and fallback `POSIXt`
   columns in C++ instead of looping in R, reducing conversion time and R
   memory allocations (@greglum).

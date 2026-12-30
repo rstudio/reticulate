@@ -87,6 +87,11 @@
   `PATH` fails, reticulate adds the environment's Python directories to
   `PATH` instead (@greglum, #1996).
 
+- On Linux, Python discovery now sets `LD_LIBRARY_PATH` for Python without
+  changing the library path of the shell that starts it. This lets
+  `use_python()` inspect Conda environments whose `libreadline` is
+  incompatible with the system shell (#1860).
+
 - `py_discover_config()` now resolves duplicate environment hints and repeated
   module-derived `r-<module>` environment names once per call, avoiding
   redundant Conda environment lookups during Python discovery (@greglum, #2015).

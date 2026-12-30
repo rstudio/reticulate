@@ -79,6 +79,11 @@
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
+- On Windows, `py_versions_windows()` now lists CPython releases registered
+  by uv for the current user. With `RETICULATE_USE_MANAGED_VENV=no`,
+  reticulate considers them after Python on `PATH` and PythonCore registry
+  entries (#1942).
+
 - On macOS and Linux, `conda_run2()` now stops with the activation failure
   status when conda environment activation fails, instead of running the
   command in the wrong environment. It also quotes the `activate` script path

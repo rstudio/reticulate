@@ -287,9 +287,12 @@ help_formals_handler.python.builtin.object <- function(topic, source) {
   if (is.null(target) || !py_is_callable(target))
     return(NULL)
 
-  # for builtin functions, we need to try parsing the help documentation
-  # (often, the first line provides a function signature)
-  if (inherits(target, "python.builtin.builtin_function_or_method")) {
+  help <- import("rpytools.help")
+  args <- help$get_arguments(target)
+
+  # Some built-ins only provide a signature in the first line of their docstring.
+  if (is.null(args) &&
+      inherits(target, "python.builtin.builtin_function_or_method")) {
     output <- tryCatch({
       docs <- py_get_attr(target, "__doc__")
       if (is_py_object(docs))
@@ -306,9 +309,6 @@ help_formals_handler.python.builtin.object <- function(topic, source) {
     return(output)
   }
 
-  # otherwise, use rpytools
-  help <- import("rpytools.help")
-  args <- help$get_arguments(target)
   if (is.null(args))
     return(NULL)
 

@@ -12,11 +12,13 @@ py_capture_output(expr, type = c("stdout", "stderr"))
 
 - expr:
 
-  Expression to capture stdout for
+  Expression whose Python output to capture.
 
 - type:
 
-  Streams to capture (defaults to both stdout and stderr)
+  Streams to capture. Omit this argument to capture both `"stdout"` and
+  `"stderr"`. Passing `NULL` explicitly selects `"stdout"` only,
+  following [`match.arg()`](https://rdrr.io/r/base/match.arg.html).
 
 ## Value
 

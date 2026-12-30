@@ -59,11 +59,13 @@
 
 
 <dl><dt id="arg-expr">expr<a class="anchor" aria-label="anchor" href="#arg-expr"></a></dt>
-<dd><p>Expression to capture stdout for</p></dd>
+<dd><p>Expression whose Python output to capture.</p></dd>
 
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
-<dd><p>Streams to capture (defaults to both stdout and stderr)</p></dd>
+<dd><p>Streams to capture. Omit this argument to capture both
+<code>"stdout"</code> and <code>"stderr"</code>. Passing <code>NULL</code> explicitly selects <code>"stdout"</code>
+only, following <code><a href="https://rdrr.io/r/base/match.arg.html" class="external-link">match.arg()</a></code>.</p></dd>
 
 </dl></div>
     <div class="section level2">

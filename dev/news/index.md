@@ -113,6 +113,13 @@
   `python-dateutil` ([@greglum](https://github.com/greglum),
   [\#1981](https://github.com/rstudio/reticulate/issues/1981)).
 
+- On Windows,
+  [`py_versions_windows()`](https://rstudio.github.io/reticulate/dev/reference/py_versions_windows.md)
+  now lists CPython releases registered by uv for the current user. With
+  `RETICULATE_USE_MANAGED_VENV=no`, reticulate considers them after
+  Python on `PATH` and PythonCore registry entries
+  ([\#1942](https://github.com/rstudio/reticulate/issues/1942)).
+
 - On macOS and Linux,
   [`conda_run2()`](https://rstudio.github.io/reticulate/dev/reference/conda_run2.md)
   now stops with the activation failure status when conda environment

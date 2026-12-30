@@ -18,6 +18,15 @@ test_that("built-in wrappers only pass declared arguments", {
   expect_length(listdir(), 0L)
 })
 
+test_that("wrappers for decorated built-ins are valid R", {
+  skip_if_no_python()
+  skip_if_not(py_module_available("wrapt"))
+  py$wrapped_sorted <- import("wrapt")$CallableObjectProxy(import_builtins()$sorted)
+  withr::defer(py_del_attr(import_main(), "wrapped_sorted"))
+  wrapper <- py_function_wrapper("reticulate::import_main()$wrapped_sorted")
+  expect_silent(parse(text = wrapper))
+})
+
 test_that("completion help formats empty and nested sequence defaults", {
   skip_if_no_python()
   scope <- py_run_string("

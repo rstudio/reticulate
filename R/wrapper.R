@@ -106,7 +106,7 @@ py_function_docs <- function(python_function) {
 
   # Python's / and * markers aren't valid R formals. Keep the existing
   # zero-argument scaffold for built-ins, including the delegated call.
-  if (inherits(target, "python.builtin.builtin_function_or_method")) {
+  if (import("inspect")$isbuiltin(target)) {
     function_docs$signature <- paste0(topic, "()")
     parameters <- NULL
   } else {

@@ -181,6 +181,10 @@
   to numeric sparse matrices from the Matrix package. Previously, Boolean and
   most integer types raised an error (@greglum, #1987).
 
+- `py_to_r()` now combines repeated entries in floating-point SciPy CSC and
+  CSR matrices. It skips copying the SciPy matrix when the indices are
+  already sorted and unique.
+
 - `PyClass()` now accepts methods named `convert`. It also no longer loses
   methods named `bases`, `builtins`, a number such as `1`, or the same as a
   Python object in the global environment (@greglum, #1999).

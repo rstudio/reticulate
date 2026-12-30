@@ -14,23 +14,19 @@ vignette: >
 ::: {.alert .alert-info}
 > ## **⚠ Updated Guidance**
 >
-> This vignette provides guidance for how to help reticulate discover and use
-> self-managed Python installations. This is generally no longer necessary nor
-> recommended beginning with Reticulate version 1.41.
+> Since reticulate 1.41, we recommend declaring Python dependencies with
+> `py_require()` and letting reticulate resolve them. This vignette explains
+> how to use an existing Python installation and how to check which one
+> reticulate will select.
 >
-> We now recommend using `py_require()` to declare Python dependencies and
-> leting reticulate automatically resolve dependencies.
->
-> If you are attempting to use `py_require()` but reticulate is not resolving
-> the correct environment, Consult the [Order Of Discovery](#order-of-discovery)
-> section below and ensure no Python installations higher in the order of
-> discovery are present.
->
-> For example, if the `r-reticulate` virtualenv is being discovered in favor of
-> `py_require()`'s ephemeral env, you can remove it:
+> An existing environment such as `r-reticulate` may take precedence over
+> a managed environment. See [Order of Discovery](#order-of-discovery).
+> To request a managed environment explicitly, run the following in a fresh
+> R session before using Python.
 >
 > ``` r
-> virtualenv_remove("r-reticulate")
+> Sys.setenv(RETICULATE_PYTHON = "managed")
+> reticulate::py_require("scipy")
 > ```
 >
 > For more details, see the `py_require()` docs and the [Installing Python
@@ -39,35 +35,19 @@ vignette: >
 
 ## Locating Python
 
-It is not uncommon for several installations of Python to be available on a
-given system. The **reticulate** package can bind to almost any Python
-installations, and provides a variety of convenient ways to allow the user to
-implicitly or explicitly specify which Python installation to select.
-
-Note that for reticulate to bind to a version of Python it must have been
-compiled with shared library support (i.e. with the `--enable-shared` flag).
-
-Consider the following code:
+Several installations of Python may be available on a system. Reticulate
+needs a Python installation built with shared library support (for example,
+with the `--enable-shared` flag). It selects an interpreter when you first
+use Python in an R session.
 
 ``` r
 library(reticulate)
-py_eval("1+1")
+py_eval("1 + 1")
+py_config()
 ```
 
-In this case, reticulate will search for a suitable Python installation. In the
-absence of other hints (detailed below), reticulate will fallback to an
-environment named "r-reticulate", creating it if necessary.
-
-Consider another case:
-
-``` r
-library(reticulate)
-scipy <- import("scipy")
-scipy$amin(c(1,3,5,7))
-```
-
-In this case, reticulate will first look for an environment named "r-scipy", and
-if that doesn't exist, it will fallback to the environment named "r-reticulate".
+Here, `py_eval()` starts Python. The output of `py_config()` shows which
+interpreter reticulate selected.
 
 ## Providing Hints
 
@@ -81,11 +61,11 @@ be used:
     `Sys.setenv(RETICULATE_PYTHON = PATH)` into your project's .Rprofile, where
     `PATH` is your preferred Python binary.
 
-2.  By calling one of the these functions:
+2.  By calling one of these functions:
 
 | Function           | Description                                           |
 |--------------------|-------------------------------------------------------|
-| `use_python()`     | Specify the path a specific Python binary.            |
+| `use_python()`     | Specify the path to a specific Python binary.            |
 | `use_virtualenv()` | Specify the name of (or path to) a Python virtualenv. |
 | `use_condaenv()`   | Specify the name of a Conda environment.              |
 
@@ -103,9 +83,14 @@ If the `use_virtualenv()` function is supplied a name of a virtual environment
 default `~/.virtualenvs`, and configurable by setting the environment variable
 `WORKON_HOME`.
 
-The `use_condaenv()` function will use whatever conda binary is found on the
-`PATH`. If you want to use a specific alternate version you can use the `conda`
-parameter. For example:
+Use `conda_binary()` to check which Conda installation reticulate found.
+If the executable is outside the usual search locations, set the
+`reticulate.conda_binary` option or the `RETICULATE_CONDA` environment
+variable to its path. The search includes common installation directories
+under `/opt`. Selecting a Conda executable alone does not select a Python
+interpreter.
+
+To choose a Conda installation for one call, supply the `conda` argument.
 
 ``` r
 use_condaenv(condaenv = "r-nlp", conda = "/opt/anaconda3/bin/conda")
@@ -125,9 +110,9 @@ follows:
 1.  If specified, the location referenced by the `RETICULATE_PYTHON` environment
     variable. (Path to a Python binary)
 
-2.  If specified, the location referenced by the `RETICULATE_PYTHON_ENV`
-    environment variable. (Path to or name of a virtual environment or conda
-    environment)
+2.  `RETICULATE_PYTHON_ENV` can specify a path or an environment name.
+    For a name, reticulate looks for a virtualenv first. If none exists,
+    it looks for a Conda environment with that name.
 
 3.  If specified, the location referenced by calls to `use_python()`,
     `use_virtualenv()`, and `use_condaenv()` with `required = TRUE` (the
@@ -187,19 +172,38 @@ You can learn more about installing Python packages into virtualenvs or Conda
 environments in the article on [Installing Python
 Packages](python_packages.html).
 
-## Configuration Info
+## Troubleshooting
 
-You can use the `py_config()` function to query for information about the
-specific version of Python in use as well as a list of other Python versions
-discovered on the system:
+### Which Python will reticulate use?
 
-``` r
-py_config()
-```
+Before Python starts, `py_discover_config()` can show which interpreter
+reticulate would use. Discovery can run Python and Conda in subprocesses.
+It leaves Python uninitialized in R. A later request, such as
+`use_python()`, can change the selection.
 
-You can also use the `py_discover_config()` function to see what version of
-Python will be used without actually loading Python:
+If you requested a managed environment with `RETICULATE_PYTHON = "managed"`,
+`py_discover_config()` returns `NULL` before initialization. Reticulate
+resolves the environment when Python starts. When you're ready to start
+Python, run `py_config()` to see the selected interpreter.
 
-``` r
-py_discover_config()
-```
+### Why does `py_available()` return `FALSE`?
+
+By default, `py_available()` checks whether Python has already started in
+this R session. Run `py_config()` to start Python and see the selected
+interpreter or any startup error.
+
+### Why can't I import a package I just installed?
+
+Compare `py_config()$python` with the interpreter where you installed the
+package. For example, `virtualenv_python("myenv")` and
+`conda_python("myenv")` give the paths for named environments. If the
+paths differ, restart R and select the intended environment before using
+Python. Check whether `RETICULATE_PYTHON` overrides that selection.
+
+### Why is a Conda activation variable missing?
+
+`use_condaenv()` selects a Python interpreter. Reticulate can run Conda
+activation scripts in a subprocess to get the environment's `PATH`, even
+during discovery. Other variables set by those scripts stay in that
+subprocess. To run a script with the activated environment, use
+`conda_run2("python", "script.py", envname = "myenv")`.

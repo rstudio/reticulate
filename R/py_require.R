@@ -14,6 +14,12 @@
 #' using an ephemeral environment by setting
 #' `Sys.setenv(RETICULATE_USE_MANAGED_VENV="no")`.
 #'
+#' When a project uses `renv::use_python()` to select a virtualenv,
+#' `py_require()` records requirements but leaves that virtualenv unchanged.
+#' Install the packages in the project virtualenv before running
+#' `renv::snapshot()`. The snapshot records the packages installed there.
+#' Packages installed in a separate ephemeral environment are not included.
+#'
 #' The ephemeral virtual environment is not created until the user interacts
 #' with Python for the first time in the R session, typically when `import()` is
 #' first called.

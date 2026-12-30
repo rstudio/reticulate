@@ -34,18 +34,16 @@ py_install_method_detect <- function(envname, conda = "auto") {
 #'
 #' @param packages A vector of Python packages to install.
 #'
-#' @param envname The name, or full path, of the environment in which Python
-#'   packages are to be installed. When `NULL` (the default), the active
-#'   environment as set by the `RETICULATE_PYTHON_ENV` variable will be used;
-#'   if that is unset, then the `r-reticulate` environment will be used.
+#' @param envname The name or path of the target environment. With the default
+#'   `NULL`, `py_install()` looks for the virtualenv or Conda environment
+#'   associated with [py_exe()]. See **Details** for how to locate it.
 #'
-#' @param method Installation method. By default, "auto" automatically finds a
-#'   method that will work in the local environment. Change the default to force
-#'   a specific installation method. Note that the "virtualenv" method is not
-#'   available on Windows.
+#' @param method Installation method. With `"auto"`, reticulate checks for
+#'   an existing virtualenv or Conda environment before choosing a method to
+#'   create a new one.
 #'
-#' @param python_version The requested Python version. Ignored when attempting
-#'   to install with a Python virtual environment.
+#' @param python_version The requested Python version. For virtualenvs, this
+#'   applies only when creating a new environment.
 #'
 #' @param pip Boolean; use `pip` for package installation? This is only relevant
 #'   when Conda environments are used, as otherwise packages will be installed
@@ -63,9 +61,19 @@ py_install_method_detect <- function(envname, conda = "auto") {
 #'   incompatible--distribution channel. (`ignore_installed` is an alias for
 #'   `pip_ignore_installed`, `pip_ignore_installed` takes precedence).
 #'
-#' @details On Linux and OS X the "virtualenv" method will be used by default
-#'   ("conda" will be used if virtualenv isn't available). On Windows, the
-#'   "conda" method is always used.
+#' @details
+#' If you omit `envname`, check [py_exe()] for the Python executable.
+#' If it belongs to a virtualenv or Conda environment, `py_install()` uses
+#' that environment and its installation method. Otherwise the default name
+#' comes from `RETICULATE_PYTHON_ENV`, or `r-reticulate` if unset.
+#'
+#' Named virtualenvs live under [virtualenv_root()]. For example,
+#' `virtualenv_python("r-reticulate")` returns the expected path to its
+#' Python executable. For an existing Conda environment, use
+#' `conda_python("r-reticulate")` or list the paths with [conda_list()].
+#'
+#' If reticulate has already initialized a managed environment, use
+#' [py_require()] to add packages to the current session.
 #'
 #' @seealso
 #'   [conda_install()], for installing packages into conda environments.

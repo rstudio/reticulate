@@ -62,6 +62,42 @@ test_that("conda_create distinguishes Python from packages with a python prefix"
   }
 })
 
+test_that("py_install() follows the interpreter selected by a Python launcher", {
+  install_target <- function(python) {
+    if (is_windows()) {
+      shim <- withr::local_tempfile(fileext = ".bat")
+      writeLines(c("@echo off", paste(shQuote(python), "%*")), shim)
+    } else {
+      shim <- file.path(withr::local_tempdir(), "python")
+      writeLines(c("#!/bin/sh", paste("exec", shQuote(python), '"$@"')), shim)
+      Sys.chmod(shim, "0755")
+    }
+
+    in_fresh_r({
+      selected <- NA_character_
+      testthat::with_mocked_bindings(
+        reticulate::py_install("example", method = "virtualenv"),
+        virtualenv_install = function(envname, ...) selected <<- envname,
+        .package = "reticulate"
+      )
+      selected
+    }, python = shim)
+  }
+
+  venv <- withr::local_tempdir()
+  expect_equal(system2(py_exe(), c("-m", "venv", "--without-pip", shQuote(venv))), 0L)
+  target <- install_target(virtualenv_python(venv))
+  expect_identical(normalizePath(target), normalizePath(venv))
+
+  if (!is_windows()) {
+    # A standalone Python may have no unversioned alias beside it.
+    config <- py_config()
+    standalone <- file.path(withr::local_tempdir(), paste0("python", config$version))
+    expect_true(file.symlink(normalizePath(config$executable), standalone))
+    expect_null(install_target(standalone))
+  }
+})
+
 test_that("pip installs keep quotes inside a requirement", {
   skip_on_cran()
   skip_if_no_python()

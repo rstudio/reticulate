@@ -57,7 +57,7 @@ python_module_version <- function(python, module) {
 # given the path to a python binary, or an environment path,
 # try to find the path to the associated python binary, and
 # figure out if it's a virtualenv, conda environment, or none
-python_info <- function(path) {
+python_info <- function(path, known_executable = FALSE) {
 
   path <- path.expand(path)
   parent <- dirname(path)
@@ -75,8 +75,9 @@ python_info <- function(path) {
   else
     c("python", "python3")
 
-  # placeholder for a discovered system python
-  systemPython <- NULL
+  # A probed interpreter may have no python or python3 alias. Still check
+  # its parent directories for virtualenv and Conda markers.
+  systemPython <- if (known_executable) path
 
   while (path != parent) {
 

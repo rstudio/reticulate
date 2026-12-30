@@ -107,11 +107,12 @@ py_install <- function(packages,
   # if 'envname' was not provided, use the 'active' version of Python
   if (is.null(envname)) {
 
-    python <- tryCatch(py_exe(), error = function(e) NULL)
+    # A launcher such as a pyenv shim can live outside the selected environment.
+    python <- tryCatch(current_python_config()$executable, error = function(e) NULL)
     if (!is.null(python)) {
 
       # get information on default version of python
-      info <- python_info(python)
+      info <- python_info(python, known_executable = TRUE)
 
       # if this version of python is associated with a python environment,
       # then set 'envname' to use that environment

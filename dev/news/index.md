@@ -350,6 +350,12 @@
   crash R. With `convert = TRUE`, Python can now catch errors caused by
   embedded NULs in string arguments.
 
+- [`virtualenv_starter()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md)
+  and
+  [`virtualenv_create()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md)
+  now exclude Python 2 interpreters
+  ([\#1232](https://github.com/rstudio/reticulate/issues/1232)).
+
 - [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now copies numeric NumPy arrays directly into R, avoiding a temporary
   array when the memory layout or data type needs to change.

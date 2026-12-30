@@ -6,6 +6,7 @@
 
 #include <Rcpp.h>
 #include <Rcpp/unwindProtect.h>
+#include <R_ext/Utils.h>
 using namespace Rcpp;
 
 #include "r_api.h"
@@ -2023,11 +2024,20 @@ SEXP py_to_r_cpp(PyObject* x, bool simple, const ConversionPath* parent) {
       return R_NilValue; // keep compiler happy
   }
 
+  int depth = 0;
   for (auto p = parent; p != NULL; p = p->parent) {
     if (p->object == x)
       stop("Cannot convert a recursive Python object to R. "
            "Use convert = FALSE to keep it as a Python object.");
+    ++depth;
   }
+  // A long cycle can exhaust the stack before the first repeated object.
+  // Check every 32 levels with 64 KiB of headroom. Catch R's jump here
+  // so C++ destructors run even when converting arguments to an R callback.
+  if (depth && depth % 32 == 0 &&
+      !R_ToplevelExec([](void*) { R_CheckStack2(64 * 1024); }, NULL))
+    stop("Python object is nested too deeply to convert to R. "
+         "Use convert = FALSE to keep it as a Python object.");
   const ConversionPath container{x, parent};
 
   // list
@@ -2035,10 +2045,13 @@ SEXP py_to_r_cpp(PyObject* x, bool simple, const ConversionPath* parent) {
 
     Py_ssize_t len = PyList_Size(x);
     int scalarType = scalar_list_type(x);
+    // As in py_to_r_objects(), keep Rcpp's subscript warning buffer out
+    // of the recursive stack frame, even for lists of non-scalars.
     if (scalarType == REALSXP) {
       Rcpp::NumericVector vec = no_init(len);
+      double* values = REAL(vec);
       for (Py_ssize_t i = 0; i<len; i++)
-        vec[i] = PyFloat_AsDouble(PyList_GetItem(x, i));
+        values[i] = PyFloat_AsDouble(PyList_GetItem(x, i));
       return vec;
     } else if (scalarType == INTSXP) {
       Rcpp::IntegerVector vec = no_init(len);
@@ -2050,18 +2063,20 @@ SEXP py_to_r_cpp(PyObject* x, bool simple, const ConversionPath* parent) {
       return vec;
     } else if (scalarType == CPLXSXP) {
       Rcpp::ComplexVector vec = no_init(len);
+      Rcomplex* values = COMPLEX(vec);
       for (Py_ssize_t i = 0; i<len; i++) {
         PyObject* item = PyList_GetItem(x, i);
         Rcomplex cplx;
         cplx.r = PyComplex_RealAsDouble(item);
         cplx.i = PyComplex_ImagAsDouble(item);
-        vec[i] = cplx;
+        values[i] = cplx;
       }
       return vec;
     } else if (scalarType == LGLSXP) {
       Rcpp::LogicalVector vec = no_init(len);
+      int* values = LOGICAL(vec);
       for (Py_ssize_t i = 0; i<len; i++)
-        vec[i] = PyList_GetItem(x, i) == Py_True;
+        values[i] = PyList_GetItem(x, i) == Py_True;
       return vec;
     } else if (scalarType == STRSXP) {
       Rcpp::CharacterVector vec(len);

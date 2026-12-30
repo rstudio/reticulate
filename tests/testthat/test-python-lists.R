@@ -57,11 +57,16 @@ test_that("converting recursive Python containers reports an error", {
   obj <- py_run_string("
 x = []
 x.append(x)
+long_cycle = link = []
+for _ in range(1000):
+    link = [link]
+long_cycle.append(link)
 d = {}
 d['back'] = (d,)
 a = [[1, 2]] * 2
 ", local = TRUE, convert = FALSE)
   expect_error(py_to_r(obj$x), "recursive Python")
+  expect_error(py_to_r(obj$long_cycle), "recursive Python")
   expect_error(py_to_r(obj$d), "recursive Python")
   expect_identical(py_to_r(obj$a), list(1:2, 1:2))
 })

@@ -39,6 +39,7 @@ test_that("atomic vectors preserve scalar and list conversion", {
 test_that("Homogeneous Python lists convert to atomic vectors", {
   skip_if_no_python()
   expect_identical(py_eval("[0, -1, 2147483647]"), c(0L, -1L, 2147483647L))
+  expect_identical(py_eval("[1, type('Count', (int,), {})(2)]"), 1:2)
   expect_identical(py_eval("[0., -1.5, float('inf'), float('nan')]"),
                    c(0, -1.5, Inf, NaN))
   expect_identical(py_eval("[True, False, True]"), c(TRUE, FALSE, TRUE))

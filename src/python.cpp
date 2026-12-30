@@ -4021,7 +4021,10 @@ PyObjectRef py_set_item(PyObjectRef x, RObject key, RObject value)
   PyObjectPtr py_key(r_to_py(key, true));
   PyObjectPtr py_val(r_to_py(value, true));
 
-  int res = PyObject_SetItem(x_, py_key, py_val);
+  // Keep the assignment target alive as a Python caller would.
+  Py_IncRef(x_);
+  PyObjectPtr target(x_);
+  int res = PyObject_SetItem(target, py_key, py_val);
   if (res != 0)
     throw PythonException(py_fetch_error());
   return x;

@@ -2147,9 +2147,10 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
 
     // The remaining conversions need a Fortran-order source array.
-    // PyArray_FromAny steals the descriptor.
+    // PyArray_FromAny steals the descriptor. NULL keeps the array's own one,
+    // which a StringDType needs for its missing values.
     npy_intp len = PyArray_SIZE(array);
-    PyArray_Descr* descr = PyArray_DescrFromType(typenum);
+    PyArray_Descr* descr = typenum == NPY_VSTRING ? NULL : PyArray_DescrFromType(typenum);
     array = (PyArrayObject*) PyArray_FromAny(
       (PyObject*) array, descr, 0, 0,
       NPY_ARRAY_FARRAY_RO | NPY_ARRAY_FORCECAST, NULL);
@@ -2196,7 +2197,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
           throw PythonException(py_fetch_error());
         }
 
-        PyObjectPtr na(get_pandas_na());
+        PyObjectPtr na(typenum == NPY_VSTRING
+          ? get_optional_attr((PyObject*) PyArray_DESCR(array), "na_object")
+          : get_pandas_na());
         for (int i=0; i<len; i++) {
           PyObjectPtr el(PyIter_Next(iter)); // returns an scalar array.
           PyObjectPtr pyStr(PyObject_CallMethod(el, "item", NULL));

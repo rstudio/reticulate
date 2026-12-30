@@ -250,6 +250,10 @@
   of `str` that define their own `__str__()` method. For string subclasses,
   `as.character()` still returns the underlying value.
 
+- `py_versions_windows()` now skips Python 2 entries in the PythonCore
+  registry key that lack an architecture tag. A stale installation could
+  previously prevent discovery of other Python versions (#405).
+
 - Python background threads can now pass a keyword argument named `f`
   to an R callback. Previously, Python raised a `TypeError`.
 

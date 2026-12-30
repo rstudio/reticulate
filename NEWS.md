@@ -328,6 +328,10 @@
   already-declared requirements after Python has initialized and when warning
   about missing packages in a selected virtual environment (@greglum, #1997).
 
+- Python knitr chunks now respect the `fig.process` chunk option, invoking
+  it for each saved figure device with `options$fig.cur` set and using the
+  returned path for the included figure (@greglum, #1007).
+
 # reticulate 1.48.0
 
 ## Python versions and environments

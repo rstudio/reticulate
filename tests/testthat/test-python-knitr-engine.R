@@ -547,3 +547,79 @@ test_that("only Quarto uses pandas notebook representations by default", {
   expect_match(out, "[|] empty [|]")
   expect_match(render("html"), "<td>Lima</td>")
 })
+
+test_that("Python chunks respect the fig.process knitr option", {
+  skip_if_no_python()
+  skip_if_not_installed("knitr")
+  skip_if_not(capabilities("png"))
+  withr::local_dir(withr::local_tempdir())
+
+  # knitr reads the size of PNG files, so write a real one.
+  withr::with_png("logo.png", graphics::plot.new())
+  knit_py <- function(...) knitr::knit(text = c(...), quiet = TRUE, envir = parent.frame())
+  grid_def <- c(
+    "import shutil",
+    "def make_plot():",
+    "  return type('Grid', (), {'__module__': 'seaborn.axisgrid',",
+    "    'savefig': lambda self, path: shutil.copy('logo.png', path)})()"
+  )
+
+  calls <- list()
+  process_multi <- function(path, options, fig.cur, label) {
+    calls[[length(calls) + 1L]] <<- list(
+      path = path, existed = file.exists(path), dev = options$dev,
+      opt_fig_cur = options$fig.cur, fig.cur = fig.cur, label = label
+    )
+    file.path("..", path)
+  }
+  out <- knit_py(
+    "```{python multi, echo=FALSE, dev=c('png', 'pdf'), fig.show='hold', fig.process=process_multi}",
+    grid_def, "make_plot()", "make_plot()", "```"
+  )
+  expect_length(calls, 4L)
+  expect_true(all(vapply(calls, `[[`, logical(1L), "existed")))
+  expect_identical(vapply(calls, `[[`, character(1L), "path"),
+                   paste0("figure/multi-", c("1.png", "1.pdf", "2.png", "2.pdf")))
+  expect_identical(vapply(calls, `[[`, integer(1L), "fig.cur"), c(1L, 1L, 2L, 2L))
+  expect_identical(vapply(calls, `[[`, integer(1L), "opt_fig_cur"), c(1L, 1L, 2L, 2L))
+  expect_true(all(vapply(calls, function(x)
+    identical(x$dev, c("png", "pdf")) && identical(x$label, "multi"), logical(1L))))
+  expect_identical(
+    regmatches(out, gregexpr("\\.\\./figure/multi-[0-9]+\\.[a-z]+", out))[[1L]],
+    c("../figure/multi-1.png", "../figure/multi-2.png")
+  )
+
+  process_one <- function(path) {
+    dst <- sub("\\.png$", "-processed.png", path)
+    file.rename(path, dst)
+    dst
+  }
+  out_one <- knit_py("```{python single, echo=FALSE, fig.process=process_one}", "make_plot()", "```")
+  expect_match(out_one, "figure/single-1-processed\\.png")
+  expect_true(file.exists("figure/single-1-processed.png"))
+
+  process_bad <- function(path) 123
+  expect_error(
+    knit_py("```{python bad-ret, echo=FALSE, error=FALSE, fig.process=process_bad}", "make_plot()", "```"),
+    "'fig.process' must be a function that returns a character string",
+    fixed = TRUE
+  )
+
+  if (py_module_available("matplotlib")) {
+    mpl_calls <- integer()
+    process_mpl <- function(path, fig.cur) {
+      mpl_calls <<- c(mpl_calls, fig.cur)
+      file.path("..", path)
+    }
+    out_mpl <- knit_py(
+      "```{python mpl, echo=FALSE, dev=c('png', 'pdf'), fig.show='hold', fig.process=process_mpl}",
+      "import matplotlib.pyplot as plt",
+      "plt.plot([0, 1]); plt.show(); plt.plot([1, 0])", "```"
+    )
+    expect_identical(mpl_calls, c(1L, 1L, 2L, 2L))
+    expect_identical(
+      regmatches(out_mpl, gregexpr("\\.\\./figure/mpl-[0-9]+\\.[a-z]+", out_mpl))[[1L]],
+      c("../figure/mpl-1.png", "../figure/mpl-2.png")
+    )
+  }
+})

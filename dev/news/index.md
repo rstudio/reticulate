@@ -85,6 +85,12 @@
   [\#1985](https://github.com/rstudio/reticulate/issues/1985)).
 
 - [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
+  now converts a missing factor level, such as from
+  [`addNA()`](https://rdrr.io/r/base/factor.html), to a missing value in
+  a pandas data frame instead of the text `"NA"`
+  ([@greglum](https://github.com/greglum)).
+
+- [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   now keeps every column of a data frame with duplicate column names.
   Previously, all columns with the same name got the values of the last
   one ([@greglum](https://github.com/greglum)).

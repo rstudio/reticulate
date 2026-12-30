@@ -76,6 +76,10 @@
   named `callable` or `list2` now work, and `return()` in an argument exits
   the calling R function before the Python call runs.
 
+- Argument completion and parameter help now use Python's signature for
+  built-in functions when available. For example, `sorted()` offers `key`
+  and `reverse` and omits the positional-only argument `iterable` (#318).
+
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 

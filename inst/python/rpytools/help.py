@@ -33,10 +33,18 @@ def get_argspec(func):
         return None
 
 
-def get_arguments(func):
-    func = normalize_func(func)
-    if func is None:
-        return None
+def get_arguments(func: object) -> "list[str] | None":
+    if inspect.isbuiltin(func):
+        try:
+            parameters = inspect.signature(func).parameters
+        except (TypeError, ValueError):
+            return None
+        return [
+            p.name
+            for p in parameters.values()
+            if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+        ]
+
     argspec = get_argspec(func)
     if argspec is None:
         return None

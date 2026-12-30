@@ -1,5 +1,12 @@
 context("helper handlers")
 
+test_that("parameter help lists the keywords accepted by Python built-ins", {
+  skip_if(py_version() < "3.7") # sorted() made iterable positional-only in 3.7
+  source <- "reticulate::import_builtins()$sorted"
+  expect_identical(py_help_handler("parameter", source = source)$args,
+                   c("key", "reverse"))
+})
+
 test_that("completion help formats empty and nested sequence defaults", {
   skip_if_no_python()
   scope <- py_run_string("

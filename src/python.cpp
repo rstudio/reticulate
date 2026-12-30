@@ -1637,7 +1637,14 @@ SEXP py_to_r_wrapper(SEXP x) {
 }
 
 
-SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple = true);
+// Only ancestors on the current path count. Siblings can share a child.
+struct ConversionPath {
+  PyObject* object;
+  const ConversionPath* parent;
+};
+
+SEXP py_to_r_cpp(PyObject* x, bool simple,
+                 const ConversionPath* parent = NULL);
 
 //' Check if x is a Python object
 //'
@@ -1692,14 +1699,14 @@ inline SEXP py_to_r_dispatch(SEXP result, SEXP env = ns_reticulate) {
 // convert a python object to an R object
 // if we fail to convert, this creates a new reference to x
 // (i.e, caller should call Py_DecRef() / PyObjectPtr.detach() for any refs caller created)
-SEXP py_to_r(PyObject* x, bool convert) {
+SEXP py_to_r(PyObject* x, bool convert, const ConversionPath* parent = NULL) {
   GILScope _gil;
   if(!convert) {
     Py_IncRef(x);
     return py_ref(x, convert);
   }
 
-  return py_to_r_dispatch(py_to_r_cpp(x, true));
+  return py_to_r_dispatch(py_to_r_cpp(x, true, parent));
 }
 
 // R's tzone can be missing or just a display name. Compare pytz and
@@ -1816,7 +1823,8 @@ static SEXP py_date_to_r(PyObject* date) {
 }
 
 template <typename GetItem>
-SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
+SEXP py_to_r_objects(const ConversionPath& container, R_xlen_t len, GetItem get,
+                     SEXP dims = R_NilValue) {
   List values(len);
   if (dims != R_NilValue)
     values.attr("dim") = dims;
@@ -1840,7 +1848,7 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
       continue;
     }
 
-    SEXP input = py_to_r_cpp(item, true);
+    SEXP input = py_to_r_cpp(item, true, &container);
     if (!Rf_isObject(input)) {
       SET_VECTOR_ELT(values, i, input);
       // Only None and scalar NaN qualify here. A nested list can also
@@ -1883,7 +1891,8 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   return result;
 }
 
-static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
+static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims,
+                               const ConversionPath& container) {
   PyObjectPtr na(get_pandas_na());
   npy_intp len = PyArray_SIZE(array);
   PyObjectPtr snapshot;
@@ -1909,7 +1918,8 @@ static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
     // A custom py_to_r() method can mutate the remaining elements.
     if (snapshot.is_null())
       items = copy();
-    return py_to_r_objects(len, [items](R_xlen_t j) { return items[j]; }, dims);
+    return py_to_r_objects(container, len,
+                           [items](R_xlen_t j) { return items[j]; }, dims);
   }
 
   CharacterVector result = Rf_allocArray(STRSXP, dims);
@@ -1936,7 +1946,7 @@ SEXP py_to_r_cpp(SEXP x) {
   GILScope _gil;
   // if simple = true, call py_to_r_cpp(PyObject) to (try to) simplify
   // if convert = false, call py_to_r_cpp(PyObject) to get a new ref with convert = true
-  SEXP ret = py_to_r_cpp(ref.get(), /*convert =*/ true, simple);
+  SEXP ret = py_to_r_cpp(ref.get(), simple);
   if(simple && is_py_object(ret)) {
     PROTECT(ret);
     Rf_defineVar(sym_simple, Rf_ScalarLogical(FALSE), ref.get_refenv());
@@ -1948,7 +1958,7 @@ SEXP py_to_r_cpp(SEXP x) {
 }
 
 // fast path
-SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
+SEXP py_to_r_cpp(PyObject* x, bool simple, const ConversionPath* parent) {
   // object is assumed to be simple unless proven otherwise.
   // simple==false allows for skipping all the checks.
   // an object can pass through here multiple times during conversion
@@ -1956,7 +1966,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
   // in py_to_r.default.
   // we do this for consistency between objects that originate in cpp
   // and that originate from R.
-  if (convert && simple) {
+  if (simple) {
 
   // NULL for Python None
   if (py_is_none(x))
@@ -1998,6 +2008,13 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       return R_NilValue; // keep compiler happy
   }
 
+  for (auto p = parent; p != NULL; p = p->parent) {
+    if (p->object == x)
+      stop("Cannot convert a recursive Python object to R. "
+           "Use convert = FALSE to keep it as a Python object.");
+  }
+  const ConversionPath container{x, parent};
+
   // list
   if (PyList_CheckExact(x)) {
 
@@ -2037,7 +2054,9 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         SET_STRING_ELT(vec, i, as_r_char(PyList_GetItem(x, i)));
       return vec;
     } else {
-      return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
+      return py_to_r_objects(container, len, [x](R_xlen_t i) {
+        return PyList_GetItem(x, i);
+      });
     }
   }
 
@@ -2046,7 +2065,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t len = PyTuple_Size(x);
     Rcpp::List list(len);
     for (Py_ssize_t i = 0; i<len; i++)
-      list[i] = py_to_r(PyTuple_GetItem(x, i), convert);
+      list[i] = py_to_r(PyTuple_GetItem(x, i), true, &container);
     return list;
   }
 
@@ -2070,7 +2089,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
       set_key_name(names, idx, key);
-      list[idx] = py_to_r(value, convert);
+      list[idx] = py_to_r(value, true, &container);
       idx++;
     }
     list.names() = names;
@@ -2111,7 +2130,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
     switch (typenum) {
     case NPY_OBJECT:
-      return numpy_objects_to_r(array, dimsVector);
+      return numpy_objects_to_r(array, dimsVector, container);
     case NPY_DATETIME:
       return numpy_temporal_to_r(x, dimsVector);
     case NPY_BOOL:
@@ -2300,11 +2319,11 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
   // once in r_to_py() before dispatch, and again if we invoke r_to_py.default()
   simple = false;
 
-  } // end convert == true && simple == true
+  } // end simple
 
   cant_convert:
   Py_IncRef(x);
-  return PyObjectRef(x, convert, simple);
+  return PyObjectRef(x, /*convert=*/true, simple);
 
 }
 

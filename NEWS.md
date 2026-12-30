@@ -42,6 +42,10 @@
   two columns of a pandas data frame. Previously, only a single string worked
   (@greglum, #1988).
 
+- Converting a Python list, tuple, dictionary or NumPy object array that
+  contains a reference back to itself now raises an R error instead of
+  crashing the session. Use `convert = FALSE` to keep the Python object (#260).
+
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 

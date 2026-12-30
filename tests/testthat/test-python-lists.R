@@ -51,3 +51,17 @@ test_that("tuples are converted recursively just like lists", {
   expect_equal(class(t[[2]]), "list")
 })
 
+test_that("converting recursive Python containers reports an error", {
+  skip_if_no_python()
+
+  obj <- py_run_string("
+x = []
+x.append(x)
+d = {}
+d['back'] = (d,)
+a = [[1, 2]] * 2
+", local = TRUE, convert = FALSE)
+  expect_error(py_to_r(obj$x), "recursive Python")
+  expect_error(py_to_r(obj$d), "recursive Python")
+  expect_identical(py_to_r(obj$a), list(1:2, 1:2))
+})

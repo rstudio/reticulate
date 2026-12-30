@@ -157,6 +157,9 @@ def knitr_capture(
             sys.displayhook = previous
 
 
+_TEXT_STREAM_DEFAULTS = {"encoding": "utf-8", "errors": "strict", "closed": False}
+
+
 class OutputRemap(object):
 
     def __init__(self, target, handler, tty=True):
@@ -171,10 +174,11 @@ class OutputRemap(object):
         return self.tty
 
     def __getattr__(self, attr):
-        if self.target:
-            return getattr(self.target, attr)
-        else:
-            return 0
+        # Python has no output streams in Rgui on Windows. Libraries still
+        # expect a text stream there.
+        if self.target is None and attr in _TEXT_STREAM_DEFAULTS:
+            return _TEXT_STREAM_DEFAULTS[attr]
+        return getattr(self.target, attr)
 
     def close(self):
         return None

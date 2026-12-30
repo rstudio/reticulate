@@ -187,6 +187,14 @@
   could report that a newly created environment was missing
   ([\#1815](https://github.com/rstudio/reticulate/issues/1815)).
 
+- On Linux, Python discovery now sets `LD_LIBRARY_PATH` for Python
+  without changing the library path of the shell that starts it. This
+  lets
+  [`use_python()`](https://rstudio.github.io/reticulate/dev/reference/use_python.md)
+  inspect Conda environments whose `libreadline` is incompatible with
+  the system shell
+  ([\#1860](https://github.com/rstudio/reticulate/issues/1860)).
+
 - [`py_discover_config()`](https://rstudio.github.io/reticulate/dev/reference/py_discover_config.md)
   now resolves duplicate environment hints and repeated module-derived
   `r-<module>` environment names once per call, avoiding redundant Conda

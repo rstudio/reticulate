@@ -65,6 +65,14 @@
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 
+- [`virtualenv_install()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md),
+  `conda_install(pip = TRUE)`, and
+  [`py_install()`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
+  with pip no longer remove quotes inside a requirement. Environment
+  markers such as `numpy; python_version < "3.13"` and paths with an
+  apostrophe now work ([@greglum](https://github.com/greglum),
+  [\#2005](https://github.com/rstudio/reticulate/issues/2005)).
+
 - [`r_to_py()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   can reuse Python strings for repeated values in character vectors,
   arrays and data frame columns, reducing conversion time and memory

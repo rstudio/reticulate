@@ -331,6 +331,9 @@
   [`as.character()`](https://rdrr.io/r/base/character.html) still
   returns the underlying value.
 
+- Python background threads can now pass a keyword argument named `f` to
+  an R callback. Previously, Python raised a `TypeError`.
+
 - R callbacks with `convert = FALSE` now propagate Python errors raised
   while converting keyword names. Previously, these errors could
   crash R. With `convert = TRUE`, Python can now catch errors caused by

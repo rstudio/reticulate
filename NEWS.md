@@ -256,6 +256,10 @@
 - `py_to_r()` now copies numeric NumPy arrays directly into R, avoiding a
   temporary array when the memory layout or data type needs to change.
 
+- If another Python interpreter has already been initialized, the
+  `use_python()` error now includes both interpreter paths and explains how
+  to switch interpreters (#1627).
+
 - reticulate now warns when the selected Python virtual environment does not
   satisfy `py_require(python_version = )` (@greglum, #1867).
 

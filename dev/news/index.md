@@ -39,6 +39,12 @@
   ([@greglum](https://github.com/greglum),
   [\#1986](https://github.com/rstudio/reticulate/issues/1986)).
 
+- On macOS and Linux,
+  [`install_python()`](https://rstudio.github.io/reticulate/dev/reference/install_python.md)
+  now respects `PYTHON_CONFIGURE_OPTS` and `PYTHON_CFLAGS`. If either is
+  set, it warns and ignores `optimized`
+  ([\#1799](https://github.com/rstudio/reticulate/issues/1799)).
+
 - If a virtual environment lacks pip,
   [`virtualenv_install()`](https://rstudio.github.io/reticulate/dev/reference/virtualenv-tools.md)
   and

@@ -67,12 +67,19 @@ For example, on macOS you can pre-run:
 
     brew install openssl readline sqlite3 xz zlib tcl-tk@8 libb2
 
-If `optimized = TRUE`, (the default) Python is build with:
+On macOS and Linux, setting `PYTHON_CONFIGURE_OPTS` or `PYTHON_CFLAGS`,
+even to an empty string, overrides `optimized`. `install_python()` warns
+and passes your settings to pyenv unchanged. If you set only
+`PYTHON_CFLAGS`, it also sets `PYTHON_CONFIGURE_OPTS=--enable-shared`.
+Reticulate requires a shared Python library.
+
+If neither variable is set, `install_python()` uses the following
+settings for `optimized = TRUE` (the default).
 
     PYTHON_CONFIGURE_OPTS="--enable-shared --enable-optimizations --with-lto"
     PYTHON_CFLAGS="-march=native -mtune=native"
 
-If `optimized = FALSE`, Python is built with:
+With `optimized = FALSE`, it requests only a shared library.
 
     PYTHON_CONFIGURE_OPTS=--enable-shared
 

@@ -114,10 +114,16 @@ commands you can run to pre-install system dependencies (requires
 administrator privileges).</p>
 <p>For example, on macOS you can pre-run:</p>
 <p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>brew install openssl readline sqlite3 xz zlib tcl<span class="sc">-</span>tk<span class="sc">@</span><span class="dv">8</span> libb2</span></code></pre><p></p></div>
-<p>If <code>optimized = TRUE</code>, (the default) Python is build with:</p>
+<p>On macOS and Linux, setting <code>PYTHON_CONFIGURE_OPTS</code> or <code>PYTHON_CFLAGS</code>,
+even to an empty string, overrides <code>optimized</code>. <code>install_python()</code> warns
+and passes your settings to pyenv unchanged. If you set only
+<code>PYTHON_CFLAGS</code>, it also sets <code>PYTHON_CONFIGURE_OPTS=--enable-shared</code>.
+Reticulate requires a shared Python library.</p>
+<p>If neither variable is set, <code>install_python()</code> uses the following
+settings for <code>optimized = TRUE</code> (the default).</p>
 <p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>PYTHON_CONFIGURE_OPTS<span class="ot">=</span><span class="st">"--enable-shared --enable-optimizations --with-lto"</span></span>
 <span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a>PYTHON_CFLAGS<span class="ot">=</span><span class="st">"-march=native -mtune=native"</span></span></code></pre><p></p></div>
-<p>If <code>optimized = FALSE</code>, Python is built with:</p>
+<p>With <code>optimized = FALSE</code>, it requests only a shared library.</p>
 <p></p><div class="sourceCode"><pre><code><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a>PYTHON_CONFIGURE_OPTS<span class="ot">=</span><span class="sc">--</span>enable<span class="sc">-</span>shared</span></code></pre><p></p></div>
 <p>On Windows, prebuilt installers from <a href="https://www.python.org" class="external-link">https://www.python.org</a> are used.</p>
     </div>

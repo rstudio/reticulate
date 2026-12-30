@@ -147,6 +147,11 @@
   `ignore.stdout` and `ignore.stderr`
   ([\#1779](https://github.com/rstudio/reticulate/issues/1779)).
 
+- [`use_condaenv()`](https://rstudio.github.io/reticulate/dev/reference/use_python.md)
+  now accepts a path to a conda environment whose name starts with
+  “python”, such as `~/envs/python311`. Previously, it treated the path
+  as a Python binary ([@greglum](https://github.com/greglum)).
+
 - [`conda_create()`](https://rstudio.github.io/reticulate/dev/reference/conda-tools.md)
   now respects `python_version` when installing packages such as
   `python-dateutil` ([@greglum](https://github.com/greglum),

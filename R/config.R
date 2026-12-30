@@ -1015,14 +1015,17 @@ format.py_config <- function(x, ...) {
   if (is_windows())
     out <- paste0(out, "Architecture:   ", x$architecture, "\n")
 
+  numpy_requested <- identical(x$required_module, "numpy")
   if (!is.null(x$numpy)) {
     out <- paste0(out, "numpy:          ", x$numpy$path, "\n")
     out <- paste0(out, "numpy_version:  ", as.character(x$numpy$version), "\n")
+  } else if (numpy_requested && !is.null(x$required_module_path)) {
+    out <- paste0(out, "numpy:          ", x$required_module_path, " [IMPORT FAILED]\n")
   } else {
     out <- paste0(out, "numpy:           [NOT FOUND]\n")
   }
 
-  if (!is.null(x$required_module)) {
+  if (!is.null(x$required_module) && !numpy_requested) {
     out <- paste0(out, sprintf("%-16s", paste0(x$required_module, ":")))
     if (!is.null(x$required_module_path))
       out <- paste0(out, x$required_module_path, "\n")

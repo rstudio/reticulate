@@ -105,6 +105,33 @@ test_that("an unusable RETICULATE_PYTHON is an error", {
   expect_error(suppressWarnings(py_discover_config()), "unusable-python.exe", fixed = TRUE)
 })
 
+test_that("the Python configuration prints NumPy only once when requested", {
+  withr::local_envvar(RETICULATE_PYTHON = py_exe())
+  config <- py_discover_config("numpy")
+  lines <- capture.output(print(config))
+  expect_equal(sum(startsWith(lines, "numpy:")), 1L)
+
+  # Discovery can find NumPy even when its compiled extensions fail to load.
+  config$numpy <- NULL
+  config$required_module_path <- "/site-packages/numpy"
+  expect_match(format(config), "/site-packages/numpy [IMPORT FAILED]", fixed = TRUE)
+})
+
+test_that("use_python reports an initialized interpreter conflict in the error", {
+  active <- py_config()$python
+  other <- file.path(withr::local_tempdir(), "other-python.exe")
+  file.create(other)
+  output <- capture.output(
+    error <- tryCatch(use_python(other, required = TRUE), error = conditionMessage),
+    type = "message"
+  )
+  expect_length(output, 0L)
+  expect_match(error, active, fixed = TRUE)
+  expect_match(error, other, fixed = TRUE)
+  expect_match(error, "already been initialized")
+  expect_match(error, "restart the R session")
+})
+
 test_that("sys.executable points to the correct python", {
 
 

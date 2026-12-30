@@ -187,6 +187,10 @@
   ([@greglum](https://github.com/greglum),
   [\#1998](https://github.com/rstudio/reticulate/issues/1998)).
 
+- Python `collections.defaultdict` objects now convert to named R lists.
+  Use `convert = FALSE` to keep the Python object and its default
+  factory ([\#1823](https://github.com/rstudio/reticulate/issues/1823)).
+
 - Converting a pandas DataFrame with an integer index now keeps the
   labels as integer row names. Previously, label 100000 became “1e+05”
   ([@greglum](https://github.com/greglum),

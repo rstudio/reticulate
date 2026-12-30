@@ -65,6 +65,14 @@
   [`py_to_r()`](https://rstudio.github.io/reticulate/dev/reference/r-py-conversion.md)
   methods defined in the caller’s environment.
 
+- [`head()`](https://rdrr.io/r/utils/head.html) and
+  [`tail()`](https://rdrr.io/r/utils/head.html) now select the correct
+  rows of Python Polars data frames. Previously,
+  [`head()`](https://rdrr.io/r/utils/head.html) skipped the first row
+  and [`tail()`](https://rdrr.io/r/utils/head.html) could raise an
+  out-of-bounds error
+  ([\#1703](https://github.com/rstudio/reticulate/issues/1703)).
+
 - The default `[` and `[[` methods for Python objects no longer truncate
   fractional numeric keys. For example, `series$loc[0.5]` now looks up
   `0.5` instead of `0`. Whole numbers are still passed as Python

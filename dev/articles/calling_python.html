@@ -145,7 +145,7 @@ they are converted back to R types. Types are converted as follows:</p>
 </tr></thead>
 <tbody>
 <tr class="odd">
-<td>Single-element vector</td>
+<td>Single-element atomic vector</td>
 <td>Scalar</td>
 <td>
 <code>1</code>, <code>1L</code>, <code>TRUE</code>,
@@ -153,18 +153,26 @@ they are converted back to R types. Types are converted as follows:</p>
 </td>
 </tr>
 <tr class="even">
-<td>Multi-element vector</td>
+<td>Multi-element atomic vector</td>
 <td>List</td>
 <td>
 <code>c(1.0, 2.0, 3.0)</code>, <code>c(1L, 2L, 3L)</code>
 </td>
 </tr>
 <tr class="odd">
-<td>List of multiple types</td>
-<td>Tuple</td>
-<td><code>list(1L, TRUE, "foo")</code></td>
+<td>Unnamed list</td>
+<td>List</td>
+<td>
+<code>list(42L)</code>, <code>list(1L, 2L)</code>,
+<code>list(1L, TRUE, "foo")</code>
+</td>
 </tr>
 <tr class="even">
+<td>Explicit tuple</td>
+<td>Tuple</td>
+<td><code>tuple(list(1L, TRUE, "foo"))</code></td>
+</tr>
+<tr class="odd">
 <td>Named list</td>
 <td>Dict</td>
 <td>
@@ -172,27 +180,27 @@ they are converted back to R types. Types are converted as follows:</p>
 <code>dict(x = x_data)</code>
 </td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Matrix/Array</td>
 <td>NumPy ndarray</td>
 <td><code>matrix(c(1,2,3,4), nrow = 2, ncol = 2)</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Data Frame</td>
 <td>Pandas DataFrame</td>
 <td><code>data.frame(x = c(1,2,3), y = c("a", "b", "c"))</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>Function</td>
 <td>Python function</td>
 <td><code>function(x) x + 1</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>Raw</td>
 <td>Python bytearray</td>
 <td><code>as.raw(c(1:10))</code></td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>NULL, TRUE, FALSE</td>
 <td>None, True, False</td>
 <td>
@@ -305,18 +313,43 @@ element R vector it will be converted to a Python scalar. To overcome
 this simply use the R <code>list</code> function explicitly:</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">foo</span><span class="op">$</span><span class="fu">bar</span><span class="op">(</span>indexes <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="fl">42L</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
-<p>Similarly, a Python API might require a <code>tuple</code> rather
-than a list. In that case you can use the <code><a href="../reference/tuple.html">tuple()</a></code>
-function:</p>
+<p>If a Python API requires a tuple, pass the elements or an existing R
+list to <code><a href="../reference/tuple.html">tuple()</a></code>. Both calls below create the same Python
+tuple.</p>
 <div class="sourceCode" id="cb14"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu"><a href="../reference/tuple.html">tuple</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span><span class="op">)</span></span></code></pre></div>
-<p>R named lists are converted to Python dictionaries however you can
-also explicitly create a Python dictionary using the <code><a href="../reference/dict.html">dict()</a></code>
-function:</p>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/tuple.html">tuple</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/tuple.html">tuple</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="st">"b"</span>, <span class="st">"c"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p>Named R lists become Python dictionaries. You can also create a
+Python dictionary with <code><a href="../reference/dict.html">dict()</a></code>.</p>
 <div class="sourceCode" id="cb15"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/dict.html">dict</a></span><span class="op">(</span>foo <span class="op">=</span> <span class="st">"bar"</span>, index <span class="op">=</span> <span class="fl">42L</span><span class="op">)</span></span></code></pre></div>
 <p>This might be useful if you need to pass a dictionary that uses a
 more complex object (as opposed to a string) as its key.</p>
+<div class="section level3">
+<h3 id="attributes-and-items">Attributes and items<a class="anchor" aria-label="anchor" href="#attributes-and-items"></a>
+</h3>
+<p>For a Python object in R, <code>x$name</code> reads the Python
+attribute <code>x.name</code>. The default methods for
+<code>x["name"]</code> and <code>x[["name"]]</code> look for the item
+<code>x["name"]</code> first when the object supports item lookup. If
+that fails, they also look for an attribute with that name.</p>
+<p>For example, a pandas DataFrame can have a column named
+<code>pop</code> and a method with the same name. Use
+<code>convert = FALSE</code> to keep the DataFrame in Python.</p>
+<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">pd</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/import.html">import</a></span><span class="op">(</span><span class="st">"pandas"</span>, convert <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
+<span><span class="va">df</span> <span class="op">&lt;-</span> <span class="va">pd</span><span class="op">$</span><span class="fu">DataFrame</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>pop <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1L</span>, <span class="fl">2L</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">df</span><span class="op">$</span><span class="va">pop</span>         <span class="co"># the method</span></span>
+<span><span class="va">df</span><span class="op">[[</span><span class="st">"pop"</span><span class="op">]</span><span class="op">]</span>    <span class="co"># the column</span></span></code></pre></div>
+<p>Python dictionaries have their own methods. With <code>$</code>, a
+dictionary looks for an attribute first and then a key. Both
+<code>[</code> and <code>[[</code> look up keys only.</p>
+<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">d</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/r-py-conversion.html">r_to_py</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>items <span class="op">=</span> <span class="fl">42L</span>, value <span class="op">=</span> <span class="fl">9L</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">d</span><span class="op">$</span><span class="va">value</span>        <span class="co"># the value at the key "value"</span></span>
+<span><span class="va">d</span><span class="op">$</span><span class="va">items</span>        <span class="co"># the method</span></span>
+<span><span class="va">d</span><span class="op">[[</span><span class="st">"items"</span><span class="op">]</span><span class="op">]</span>   <span class="co"># the value at the key "items"</span></span></code></pre></div>
+</div>
 <div class="section level3">
 <h3 id="dates-and-datetimes">Dates and datetimes<a class="anchor" aria-label="anchor" href="#dates-and-datetimes"></a>
 </h3>
@@ -352,19 +385,17 @@ with different time zones also gives a list.</p>
 sure to use the <code>L</code> suffix within R. For example, if the
 <code>foo</code> function requires an integer as its <code>index</code>
 argument you would do this:</p>
-<div class="sourceCode" id="cb16"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">foo</span><span class="op">$</span><span class="fu">bar</span><span class="op">(</span>index <span class="op">=</span> <span class="fl">42L</span><span class="op">)</span></span></code></pre></div>
-<p>Python collections are addressed using 0-based indices rather than
-the 1-based indices you might be familiar with from R. So to address the
-first item of an array in R you would write:</p>
-<div class="sourceCode" id="cb17"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">items</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span></span></code></pre></div>
-<p>Whereas if you are calling a method in Python via reticulate that
-takes an index you would write this to address the first item:</p>
 <div class="sourceCode" id="cb18"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">items</span><span class="op">$</span><span class="fu">get</span><span class="op">(</span><span class="fl">0L</span><span class="op">)</span></span></code></pre></div>
-<p>Note the use of the 0-based index as well as the <code>L</code> to
-indicate t that the value is an integer.</p>
+<code class="sourceCode R"><span><span class="va">foo</span><span class="op">$</span><span class="fu">bar</span><span class="op">(</span>index <span class="op">=</span> <span class="fl">42L</span><span class="op">)</span></span></code></pre></div>
+<p>Python sequences start at index zero. Once converted to an R list,
+the first element is at index one.</p>
+<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">items</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/r-py-conversion.html">r_to_py</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="st">"a"</span>, <span class="fl">2L</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">items</span><span class="op">[[</span><span class="fl">0</span><span class="op">]</span><span class="op">]</span>            <span class="co"># first element of the Python list</span></span>
+<span><span class="fu"><a href="../reference/r-py-conversion.html">py_to_r</a></span><span class="op">(</span><span class="va">items</span><span class="op">)</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span>   <span class="co"># first element after conversion to R</span></span></code></pre></div>
+<p>The default bracket methods pass whole numbers such as <code>0</code>
+to Python as integers. When passing an index as a function argument, use
+<code>0L</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="arrays">Arrays<a class="anchor" aria-label="anchor" href="#arrays"></a>
@@ -381,7 +412,7 @@ needed to create a NumPy array with C rather than Fortran style
 in-memory layout (for higher performance in row-oriented computations)
 or if you wanted to control the data type of the NumPy array more
 explicitly. Here are some example uses of <code><a href="../reference/np_array.html">np_array()</a></code>:</p>
-<div class="sourceCode" id="cb19"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">a</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/np_array.html">np_array</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">8</span><span class="op">)</span>, dtype <span class="op">=</span> <span class="st">"float16"</span><span class="op">)</span></span>
 <span><span class="va">a</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/np_array.html">np_array</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span><span class="op">:</span><span class="fl">8</span><span class="op">)</span>, order <span class="op">=</span> <span class="st">"C"</span><span class="op">)</span></span></code></pre></div>
 <p>Reasoning about arrays which use distinct in-memory orders can be
@@ -439,7 +470,7 @@ automatic row names.</p>
 <code>pandas.index</code> attribute. For example, this copies repeated
 string labels into an <code>id</code> column in the converted data frame
 <code>df</code>.</p>
-<div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">index</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">df</span>, <span class="st">"pandas.index"</span><span class="op">)</span></span>
 <span><span class="va">df</span><span class="op">$</span><span class="va">id</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/character.html" class="external-link">as.character</a></span><span class="op">(</span><span class="fu"><a href="../reference/r-py-conversion.html">py_to_r</a></span><span class="op">(</span><span class="va">index</span><span class="op">$</span><span class="va">values</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p>Pandas datetime columns convert to <code>POSIXct</code>, and
@@ -467,7 +498,7 @@ or a quarter. They convert to list columns containing Python
 <code>Period</code> objects, with <code>NA</code> for missing periods,
 preserving the interval and its frequency. To use labels or dates in R,
 choose the representation in pandas before conversion:</p>
-<div class="sourceCode" id="cb21"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># x is a pandas Series with a period dtype</span></span>
 <span><span class="fu"><a href="../reference/r-py-conversion.html">py_to_r</a></span><span class="op">(</span><span class="va">x</span><span class="op">$</span><span class="fu">astype</span><span class="op">(</span><span class="st">"str"</span><span class="op">)</span><span class="op">)</span>                     <span class="co"># labels, such as "2020-01"</span></span>
 <span><span class="fu"><a href="../reference/r-py-conversion.html">py_to_r</a></span><span class="op">(</span><span class="va">x</span><span class="op">$</span><span class="va">dt</span><span class="op">$</span><span class="fu">to_timestamp</span><span class="op">(</span>how <span class="op">=</span> <span class="st">"start"</span><span class="op">)</span><span class="op">)</span>     <span class="co"># interval starts</span></span>
@@ -482,7 +513,7 @@ types have built-in support for missing values, represented by
 <p>Users can opt-in to use Pandas nullable data types instead of numpy
 arrays by setting the <code>reticulate.pandas_use_nullable_dtypes</code>
 to <code>TRUE</code>. For example:</p>
-<div class="sourceCode" id="cb22"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb23"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">df</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span>
 <span>  int <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="cn">NA</span>, <span class="fl">1</span><span class="op">:</span><span class="fl">4</span><span class="op">)</span>,</span>
 <span>  num <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="cn">NA</span>, <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span><span class="op">)</span>,</span>
@@ -557,7 +588,7 @@ that we created earlier using <code><a href="https://rdrr.io/pkg/Matrix/man/spar
 <p>The R <code>with</code> generic function can be used to interact with
 Python context manager objects (in Python you use the <code>with</code>
 keyword to do the same). For example:</p>
-<div class="sourceCode" id="cb27"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb28"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">py</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/import.html">import_builtins</a></span><span class="op">(</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/with.html" class="external-link">with</a></span><span class="op">(</span><span class="va">py</span><span class="op">$</span><span class="fu">open</span><span class="op">(</span><span class="st">"output.txt"</span>, <span class="st">"w"</span><span class="op">)</span> <span class="op"><a href="../reference/with-as-operator.html">%as%</a></span> <span class="va">file</span>, <span class="op">{</span></span>
 <span>  <span class="va">file</span><span class="op">$</span><span class="fu">write</span><span class="op">(</span><span class="st">"Hello, there!"</span><span class="op">)</span></span>
@@ -573,15 +604,15 @@ operator to alias the object created by the context manager.</p>
 with it using the <code><a href="../reference/iterate.html">iterate()</a></code> function. The
 <code><a href="../reference/iterate.html">iterate()</a></code> function can be used to apply an R function to
 each item yielded by the iterator:</p>
-<div class="sourceCode" id="cb28"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb29"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="../reference/iterate.html">iterate</a></span><span class="op">(</span><span class="va">iter</span>, <span class="va">print</span><span class="op">)</span></span></code></pre></div>
 <p>If you don’t pass a function to <code>iterate</code> the results will
 be collected into an R vector:</p>
-<div class="sourceCode" id="cb29"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb30"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">results</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/iterate.html">iterate</a></span><span class="op">(</span><span class="va">iter</span><span class="op">)</span></span></code></pre></div>
 <p>Note that the <code>Iterators</code> will be drained of their values
 by <code><a href="../reference/iterate.html">iterate()</a></code>:</p>
-<div class="sourceCode" id="cb30"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb31"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">a</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/iterate.html">iterate</a></span><span class="op">(</span><span class="va">iter</span><span class="op">)</span> <span class="co"># results are not empty</span></span>
 <span><span class="va">b</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/iterate.html">iterate</a></span><span class="op">(</span><span class="va">iter</span><span class="op">)</span> <span class="co"># results are empty since items have already been drained</span></span></code></pre></div>
 <div class="section level3">
@@ -589,7 +620,7 @@ by <code><a href="../reference/iterate.html">iterate()</a></code>:</p>
 </h3>
 <p>You can also iterate on an element-by-element basis using the
 <code><a href="../reference/iterate.html">iter_next()</a></code> function. For example:</p>
-<div class="sourceCode" id="cb31"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw">while</span> <span class="op">(</span><span class="cn">TRUE</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">item</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/iterate.html">iter_next</a></span><span class="op">(</span><span class="va">iter</span><span class="op">)</span></span>
 <span>  <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/NULL.html" class="external-link">is.null</a></span><span class="op">(</span><span class="va">item</span><span class="op">)</span><span class="op">)</span></span>
@@ -599,7 +630,7 @@ by <code><a href="../reference/iterate.html">iterate()</a></code>:</p>
 when the iteration is complete but you can provide a custom
 <code>completed</code> value it will be returned instead. For
 example:</p>
-<div class="sourceCode" id="cb32"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb33"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw">while</span> <span class="op">(</span><span class="cn">TRUE</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">item</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/iterate.html">iter_next</a></span><span class="op">(</span><span class="va">iter</span>, completed <span class="op">=</span> <span class="cn">NA</span><span class="op">)</span></span>
 <span>  <span class="kw">if</span> <span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/NA.html" class="external-link">is.na</a></span><span class="op">(</span><span class="va">item</span><span class="op">)</span><span class="op">)</span></span>
@@ -622,7 +653,7 @@ of the <code>yield</code> keyword is that it enables successive
 iterations to use the state of previous iterations. In R, this can be
 done by returning a function that mutates its enclosing environment via
 the &lt;&lt;- operator. For example:</p>
-<div class="sourceCode" id="cb33"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># define a generator function</span></span>
 <span><span class="va">sequence_generator</span> <span class="op">&lt;-</span><span class="kw">function</span><span class="op">(</span><span class="va">start</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">value</span> <span class="op">&lt;-</span> <span class="va">start</span></span>
@@ -636,7 +667,7 @@ the &lt;&lt;- operator. For example:</p>
 <span><span class="va">iter</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/py_iterator.html">py_iterator</a></span><span class="op">(</span><span class="fu">sequence_generator</span><span class="op">(</span><span class="fl">10</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p>If you want to indicate the end of the iteration, return
 <code>NULL</code> from the function:</p>
-<div class="sourceCode" id="cb34"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb35"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">sequence_generator</span> <span class="op">&lt;-</span><span class="kw">function</span><span class="op">(</span><span class="va">start</span><span class="op">)</span> <span class="op">{</span></span>
 <span>  <span class="va">value</span> <span class="op">&lt;-</span> <span class="va">start</span></span>
 <span>  <span class="kw">function</span><span class="op">(</span><span class="op">)</span> <span class="op">{</span></span>
@@ -666,10 +697,10 @@ and then we use <a href="https://docs.python.org/3/library/inspect.html" class="
 module</a> to get the converted function’s argument spec. You can see
 that the signature of the wrapped function looks different than the
 original R function’s signature.</p>
-<div class="sourceCode" id="cb35"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb35-1"><a href="#cb35-1" tabindex="-1"></a><span class="sc">&gt;</span> inspect <span class="ot">&lt;-</span> <span class="fu">import</span>(<span class="st">"inspect"</span>)</span>
-<span id="cb35-2"><a href="#cb35-2" tabindex="-1"></a><span class="sc">&gt;</span> converted_func <span class="ot">&lt;-</span> <span class="fu">r_to_py</span>(<span class="cf">function</span>(a, <span class="at">b =</span> <span class="fl">1.5</span>) {})</span>
-<span id="cb35-3"><a href="#cb35-3" tabindex="-1"></a><span class="sc">&gt;</span> inspect<span class="sc">$</span><span class="fu">getargspec</span>(converted_func)</span>
-<span id="cb35-4"><a href="#cb35-4" tabindex="-1"></a><span class="fu">ArgSpec</span>(<span class="at">args=</span>[], <span class="at">varargs=</span><span class="st">'args'</span>, <span class="at">keywords=</span><span class="st">'kwargs'</span>, <span class="at">defaults=</span>None)</span></code></pre></div>
+<div class="sourceCode" id="cb36"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb36-1"><a href="#cb36-1" tabindex="-1"></a><span class="sc">&gt;</span> inspect <span class="ot">&lt;-</span> <span class="fu">import</span>(<span class="st">"inspect"</span>)</span>
+<span id="cb36-2"><a href="#cb36-2" tabindex="-1"></a><span class="sc">&gt;</span> converted_func <span class="ot">&lt;-</span> <span class="fu">r_to_py</span>(<span class="cf">function</span>(a, <span class="at">b =</span> <span class="fl">1.5</span>) {})</span>
+<span id="cb36-3"><a href="#cb36-3" tabindex="-1"></a><span class="sc">&gt;</span> inspect<span class="sc">$</span><span class="fu">getargspec</span>(converted_func)</span>
+<span id="cb36-4"><a href="#cb36-4" tabindex="-1"></a><span class="fu">ArgSpec</span>(<span class="at">args=</span>[], <span class="at">varargs=</span><span class="st">'args'</span>, <span class="at">keywords=</span><span class="st">'kwargs'</span>, <span class="at">defaults=</span>None)</span></code></pre></div>
 <p>This default conversion typically works fine, however some Python
 libraries have strict checking on the function signatures of user
 provided callbacks. In these cases the generic
@@ -679,9 +710,9 @@ function so that the wrapped function has exactly the same signature as
 that of the original R function, e.g. one argument <code>a</code>
 without default value and another argument <code>b</code> with default
 value 1.5.</p>
-<div class="sourceCode" id="cb36"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb36-1"><a href="#cb36-1" tabindex="-1"></a><span class="sc">&gt;</span> wrapped_func <span class="ot">&lt;-</span> <span class="fu">py_func</span>(<span class="cf">function</span>(a, <span class="at">b =</span> <span class="fl">1.5</span>) {})</span>
-<span id="cb36-2"><a href="#cb36-2" tabindex="-1"></a><span class="sc">&gt;</span> inspect<span class="sc">$</span><span class="fu">getargspec</span>(wrapped_func)</span>
-<span id="cb36-3"><a href="#cb36-3" tabindex="-1"></a><span class="fu">ArgSpec</span>(<span class="at">args=</span>[<span class="st">'a'</span>, <span class="st">'b'</span>], <span class="at">varargs=</span>None, <span class="at">keywords=</span>None, <span class="at">defaults=</span>(<span class="fl">1.5</span>,))</span></code></pre></div>
+<div class="sourceCode" id="cb37"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb37-1"><a href="#cb37-1" tabindex="-1"></a><span class="sc">&gt;</span> wrapped_func <span class="ot">&lt;-</span> <span class="fu">py_func</span>(<span class="cf">function</span>(a, <span class="at">b =</span> <span class="fl">1.5</span>) {})</span>
+<span id="cb37-2"><a href="#cb37-2" tabindex="-1"></a><span class="sc">&gt;</span> inspect<span class="sc">$</span><span class="fu">getargspec</span>(wrapped_func)</span>
+<span id="cb37-3"><a href="#cb37-3" tabindex="-1"></a><span class="fu">ArgSpec</span>(<span class="at">args=</span>[<span class="st">'a'</span>, <span class="st">'b'</span>], <span class="at">varargs=</span>None, <span class="at">keywords=</span>None, <span class="at">defaults=</span>(<span class="fl">1.5</span>,))</span></code></pre></div>
 <p>Note that the signature of the R function must not contain esoteric
 Python-incompatible constructs. For example, we cannot have R function
 with signature like <code>function(a = 1, b)</code> since Python

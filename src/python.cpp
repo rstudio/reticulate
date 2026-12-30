@@ -1353,9 +1353,12 @@ int scalar_list_type(PyObject* x) {
   if (scalarType == NILSXP)
     return NILSXP;
 
+  // Objects of the same Python type have the same scalar mapping.
+  // Different types can still agree, e.g. an int and its subclass.
+  PyTypeObject* type = Py_TYPE(first);
   for (Py_ssize_t i = 1; i<len; i++) {
     PyObject* next = PyList_GetItem(x, i);
-    if (r_scalar_type(next) != scalarType)
+    if (Py_TYPE(next) != type && r_scalar_type(next) != scalarType)
       return NILSXP;
   }
 

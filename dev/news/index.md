@@ -408,6 +408,11 @@
   [\#1867](https://github.com/rstudio/reticulate/issues/1867)). This
   also applies to new version requirements declared after Python starts.
 
+- [`py_install()`](https://rstudio.github.io/reticulate/dev/reference/py_install.md)
+  now identifies the active environment from the Python interpreter
+  selected by a launcher such as a pyenv shim
+  ([\#1342](https://github.com/rstudio/reticulate/issues/1342)).
+
 - [`py_require()`](https://rstudio.github.io/reticulate/dev/reference/py_require.md)
   now matches package names per PEP 503 when checking already-declared
   requirements after Python has initialized and when warning about

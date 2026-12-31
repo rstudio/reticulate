@@ -92,6 +92,11 @@
   ([@greglum](https://github.com/greglum),
   [\#1988](https://github.com/rstudio/reticulate/issues/1988)).
 
+- Converting a Python list, tuple, dictionary or NumPy object array that
+  contains a reference back to itself now raises an R error instead of
+  crashing the session. Use `convert = FALSE` to keep the Python object
+  ([\#260](https://github.com/rstudio/reticulate/issues/260)).
+
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 

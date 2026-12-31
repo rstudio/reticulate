@@ -1,5 +1,9 @@
 # reticulate (development version)
 
+- Installing reticulate no longer requires the png package. Install png
+  to display Matplotlib plots in the RStudio Plots pane or let knitr
+  calculate the display width of PNG figures (@gregorgorjanc, #1933).
+
 - Python chunks with `cache = TRUE` in knitr (>= 1.39) can now restore
   variables in a fresh session. To opt in, install dill (>= 0.3.6) and set
   `knitr::opts_knit$set(reticulate.cache = TRUE)` in an uncached R setup

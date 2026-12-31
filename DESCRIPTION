@@ -45,7 +45,6 @@ Imports:
     here,
     jsonlite,
     methods,
-    png,
     rappdirs,
     utils,
     rlang,
@@ -58,6 +57,7 @@ Suggests:
     rmarkdown,
     pillar,
     pkgload,
+    png,
     testthat
 LinkingTo: Rcpp
 Roxygen: list(markdown = TRUE)

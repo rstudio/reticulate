@@ -1353,9 +1353,12 @@ int scalar_list_type(PyObject* x) {
   if (scalarType == NILSXP)
     return NILSXP;
 
+  // Objects of the same Python type have the same scalar mapping.
+  // Different types can still agree, e.g. an int and its subclass.
+  PyTypeObject* type = Py_TYPE(first);
   for (Py_ssize_t i = 1; i<len; i++) {
     PyObject* next = PyList_GetItem(x, i);
-    if (r_scalar_type(next) != scalarType)
+    if (Py_TYPE(next) != type && r_scalar_type(next) != scalarType)
       return NILSXP;
   }
 
@@ -1645,7 +1648,72 @@ SEXP py_to_r_wrapper(SEXP x) {
 }
 
 
-SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple = true);
+// A long cycle can exhaust the stack before the first repeated object.
+// Query the remaining space without signalling a stack error. An R jump
+// here would skip C++ destructors and Python callback cleanup.
+static void check_conversion_stack() {
+  Shield<SEXP> call(Rf_lang1(Rf_install("Cstack_info")));
+  int error;
+  SEXP info = R_tryEvalSilent(call, R_BaseEnv, &error);
+  if (error)
+    stop("Unable to check R's C stack during Python conversion. "
+         "Use convert = FALSE to keep it as a Python object.");
+
+  // Leave 64 KiB for the next 32 levels. The size is NA when R's
+  // stack check is disabled.
+  int size = INTEGER_ELT(info, 0);
+  int used = INTEGER_ELT(info, 1);
+  if (size > 0 && used > size - 64 * 1024)
+    stop("Python object is nested too deeply to convert to R. "
+         "Use convert = FALSE to keep it as a Python object.");
+}
+
+// Keep an index of the containers on the current path. An entry lives on
+// the C++ stack and is removed on return, so siblings can share a child.
+struct ConversionPath {
+  struct Entry;
+  static constexpr unsigned buckets = 64;
+  const Entry* active[buckets] = {};
+  unsigned depth = 0;
+  bool stack_checked = false;
+
+  struct Entry {
+    ConversionPath& path;
+    PyObject* object;
+    const Entry*& head;
+    const Entry* previous;
+
+    Entry(ConversionPath& path, PyObject* x)
+      : path(path), object(x),
+        // Ignore low address bits so adjacent aligned objects spread out.
+        head(path.active[(reinterpret_cast<uintptr_t>(x) >> 6) % buckets]),
+        previous(head) {
+      for (auto p = previous; p; p = p->previous) {
+        if (p->object == x)
+          stop("Cannot convert a recursive Python object to R. "
+               "Use convert = FALSE to keep it as a Python object.");
+      }
+      if (path.depth && path.depth % 32 == 0 && !path.stack_checked)
+        check_conversion_stack();
+      head = this;
+      ++path.depth;
+      path.stack_checked = false;
+    }
+
+    ~Entry() {
+      head = previous;
+      --path.depth;
+      path.stack_checked = true; // Siblings share the same stack depth.
+    }
+  };
+};
+
+SEXP py_to_r_cpp(PyObject* x, bool simple, ConversionPath& path);
+
+SEXP py_to_r_cpp(PyObject* x, bool simple) {
+  ConversionPath path;
+  return py_to_r_cpp(x, simple, path);
+}
 
 //' Check if x is a Python object
 //'
@@ -1708,6 +1776,12 @@ SEXP py_to_r(PyObject* x, bool convert) {
   }
 
   return py_to_r_dispatch(py_to_r_cpp(x, true));
+}
+
+// Tuple and dictionary children also pass through S3 dispatch.
+static SEXP py_to_r_child(PyObject* x, ConversionPath& path) {
+  GILScope _gil;
+  return py_to_r_dispatch(py_to_r_cpp(x, true, path));
 }
 
 // pytz uses zone and zoneinfo uses key. A display name or offset alone
@@ -1829,7 +1903,8 @@ static SEXP py_date_to_r(PyObject* date) {
 }
 
 template <typename GetItem>
-SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
+SEXP py_to_r_objects(ConversionPath& path, R_xlen_t len, GetItem get,
+                     SEXP dims = R_NilValue) {
   List values(len);
   if (dims != R_NilValue)
     values.attr("dim") = dims;
@@ -1853,7 +1928,7 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
       continue;
     }
 
-    SEXP input = py_to_r_cpp(item, true);
+    SEXP input = py_to_r_cpp(item, true, path);
     if (!Rf_isObject(input)) {
       SET_VECTOR_ELT(values, i, input);
       // Only None and scalar NaN qualify here. A nested list can also
@@ -1883,10 +1958,12 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   if (!simplify || scalars.klass == R_NilValue)
     return values;
 
+  // Inlining Rcpp's subscript checks can put an 8 KiB warning buffer
+  // on the stack at every level of a nested list.
   NumericVector result = no_init(len);
   for (R_xlen_t i = 0; i < len; ++i) {
-    double x = Rf_asReal(values[i]);
-    result[i] = ISNAN(x) ? NA_REAL : x;
+    double x = Rf_asReal(VECTOR_ELT(values, i));
+    SET_REAL_ELT(result, i, ISNAN(x) ? NA_REAL : x);
   }
   result.attr("class") = scalars.klass;
   if (scalars.tz != R_NilValue)
@@ -1896,7 +1973,8 @@ SEXP py_to_r_objects(R_xlen_t len, GetItem get, SEXP dims = R_NilValue) {
   return result;
 }
 
-static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
+static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims,
+                               ConversionPath& path) {
   PyObjectPtr na(get_pandas_na());
   npy_intp len = PyArray_SIZE(array);
   PyObjectPtr snapshot;
@@ -1922,7 +2000,8 @@ static SEXP numpy_objects_to_r(PyArrayObject* array, SEXP dims) {
     // A custom py_to_r() method can mutate the remaining elements.
     if (snapshot.is_null())
       items = copy();
-    return py_to_r_objects(len, [items](R_xlen_t j) { return items[j]; }, dims);
+    return py_to_r_objects(path, len,
+                           [items](R_xlen_t j) { return items[j]; }, dims);
   }
 
   CharacterVector result = Rf_allocArray(STRSXP, dims);
@@ -1949,7 +2028,7 @@ SEXP py_to_r_cpp(SEXP x) {
   GILScope _gil;
   // if simple = true, call py_to_r_cpp(PyObject) to (try to) simplify
   // if convert = false, call py_to_r_cpp(PyObject) to get a new ref with convert = true
-  SEXP ret = py_to_r_cpp(ref.get(), /*convert =*/ true, simple);
+  SEXP ret = py_to_r_cpp(ref.get(), simple);
   if(simple && is_py_object(ret)) {
     PROTECT(ret);
     Rf_defineVar(sym_simple, Rf_ScalarLogical(FALSE), ref.get_refenv());
@@ -1961,7 +2040,7 @@ SEXP py_to_r_cpp(SEXP x) {
 }
 
 // fast path
-SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
+SEXP py_to_r_cpp(PyObject* x, bool simple, ConversionPath& path) {
   // object is assumed to be simple unless proven otherwise.
   // simple==false allows for skipping all the checks.
   // an object can pass through here multiple times during conversion
@@ -1969,7 +2048,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
   // in py_to_r.default.
   // we do this for consistency between objects that originate in cpp
   // and that originate from R.
-  if (convert && simple) {
+  if (simple) {
 
   // NULL for Python None
   if (py_is_none(x))
@@ -2016,10 +2095,13 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
     Py_ssize_t len = PyList_Size(x);
     int scalarType = scalar_list_type(x);
+    // As in py_to_r_objects(), keep Rcpp's subscript warning buffer out
+    // of the recursive stack frame, even for lists of non-scalars.
     if (scalarType == REALSXP) {
       Rcpp::NumericVector vec = no_init(len);
+      double* values = REAL(vec);
       for (Py_ssize_t i = 0; i<len; i++)
-        vec[i] = PyFloat_AsDouble(PyList_GetItem(x, i));
+        values[i] = PyFloat_AsDouble(PyList_GetItem(x, i));
       return vec;
     } else if (scalarType == INTSXP) {
       Rcpp::IntegerVector vec = no_init(len);
@@ -2031,18 +2113,20 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
       return vec;
     } else if (scalarType == CPLXSXP) {
       Rcpp::ComplexVector vec = no_init(len);
+      Rcomplex* values = COMPLEX(vec);
       for (Py_ssize_t i = 0; i<len; i++) {
         PyObject* item = PyList_GetItem(x, i);
         Rcomplex cplx;
         cplx.r = PyComplex_RealAsDouble(item);
         cplx.i = PyComplex_ImagAsDouble(item);
-        vec[i] = cplx;
+        values[i] = cplx;
       }
       return vec;
     } else if (scalarType == LGLSXP) {
       Rcpp::LogicalVector vec = no_init(len);
+      int* values = LOGICAL(vec);
       for (Py_ssize_t i = 0; i<len; i++)
-        vec[i] = PyList_GetItem(x, i) == Py_True;
+        values[i] = PyList_GetItem(x, i) == Py_True;
       return vec;
     } else if (scalarType == STRSXP) {
       Rcpp::CharacterVector vec(len);
@@ -2050,16 +2134,20 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
         SET_STRING_ELT(vec, i, as_r_char(PyList_GetItem(x, i)));
       return vec;
     } else {
-      return py_to_r_objects(len, [x](R_xlen_t i) { return PyList_GetItem(x, i); });
+      ConversionPath::Entry entry(path, x);
+      return py_to_r_objects(path, len, [x](R_xlen_t i) {
+        return PyList_GetItem(x, i);
+      });
     }
   }
 
   // tuple (but don't convert namedtuple as it's often a custom class)
   if (PyTuple_CheckExact(x) && !py_has_attr(x, "_fields")) {
+    ConversionPath::Entry entry(path, x);
     Py_ssize_t len = PyTuple_Size(x);
     Rcpp::List list(len);
     for (Py_ssize_t i = 0; i<len; i++)
-      list[i] = py_to_r(PyTuple_GetItem(x, i), convert);
+      list[i] = py_to_r_child(PyTuple_GetItem(x, i), path);
     return list;
   }
 
@@ -2072,6 +2160,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
 
 
     // copy the dict and allocate
+    ConversionPath::Entry entry(path, x);
     PyObjectPtr dict(PyDict_Copy(x));
     Py_ssize_t size = PyDict_Size(dict);
     Rcpp::CharacterVector names(size);
@@ -2083,7 +2172,7 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     Py_ssize_t idx = 0;
     while (PyDict_Next(dict, &pos, &key, &value)) {
       set_key_name(names, idx, key);
-      list[idx] = py_to_r(value, convert);
+      list[idx] = py_to_r_child(value, path);
       idx++;
     }
     list.names() = names;
@@ -2123,8 +2212,10 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
     }
 
     switch (typenum) {
-    case NPY_OBJECT:
-      return numpy_objects_to_r(array, dimsVector);
+    case NPY_OBJECT: {
+      ConversionPath::Entry entry(path, x);
+      return numpy_objects_to_r(array, dimsVector, path);
+    }
     case NPY_DATETIME:
       return numpy_temporal_to_r(x, dimsVector);
     case NPY_BOOL:
@@ -2320,11 +2411,11 @@ SEXP py_to_r_cpp(PyObject* x, bool convert, bool simple) {
   // once in r_to_py() before dispatch, and again if we invoke r_to_py.default()
   simple = false;
 
-  } // end convert == true && simple == true
+  } // end simple
 
   cant_convert:
   Py_IncRef(x);
-  return PyObjectRef(x, convert, simple);
+  return PyObjectRef(x, /*convert=*/true, simple);
 
 }
 

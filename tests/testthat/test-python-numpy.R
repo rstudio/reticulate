@@ -416,3 +416,13 @@ test_that("numpy datetime64 arrays preserve shape and order", {
   expect_identical(dim(py_to_r(scalar_array)), 1L)
   expect_equal(as.numeric(py_to_r(scalar_array)), expected[[1]])
 })
+
+test_that("a NumPy object array cannot contain itself during conversion", {
+  skip_if_no_numpy()
+  x <- py_run_string("
+import numpy as np
+x = np.empty(1, dtype=object)
+x[0] = x
+", local = TRUE, convert = FALSE)$x
+  expect_error(py_to_r(x), "recursive Python")
+})

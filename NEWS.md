@@ -66,6 +66,11 @@
 - Converting a Python exception to an R condition no longer leaks a
   reference to its `call` attribute.
 
+- `py_save_object()` now honors an explicit `protocol` argument (named,
+  positional, or `NULL`) instead of failing with a duplicate `protocol`
+  argument error. It still defaults to `pickle$HIGHEST_PROTOCOL` when
+  `protocol` is omitted (@greglum).
+
 - `virtualenv_install()`, `conda_install(pip = TRUE)`, and `py_install()` with
   pip no longer remove quotes inside a requirement. Environment markers such as
   `numpy; python_version < "3.13"` and paths with an apostrophe now work

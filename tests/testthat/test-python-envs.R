@@ -502,3 +502,56 @@ test_that("use_condaenv() accepts a path to an environment named python*", {
   expect_no_warning(use_condaenv(env, required = TRUE))
   expect_identical(used, normalizePath(python, winslash = "/"))
 })
+
+test_that("use_condaenv() and use_miniconda() handle default condaenv = NULL", {
+  root <- withr::local_tempdir()
+  conda <- file.path(root, if (is_windows()) "condabin/conda.bat" else "bin/conda")
+  env_dirs <- file.path(root, "envs", c("r-reticulate", "custom"))
+  pys <- file.path(env_dirs, if (is_windows()) "python.exe" else "bin/python")
+  for (d in c(dirname(conda), file.path(env_dirs, "conda-meta"), dirname(pys)))
+    dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  file.create(c(conda, pys))
+
+  envs <- data.frame(name = character(), python = character(), stringsAsFactors = FALSE)
+  seen_conda <- used <- NULL
+  testthat::local_mocked_bindings(
+    conda_list = function(conda = "auto") { seen_conda <<- conda; envs },
+    use_python = function(python, required = NULL) used <<- list(python, required)
+  )
+  withr::local_envvar(RETICULATE_PYTHON_ENV = NA, RETICULATE_MINICONDA_PATH = root)
+
+  expect_no_error(use_condaenv(conda = conda, required = FALSE))
+  expect_null(used)
+  expect_error(use_condaenv(conda = conda, required = TRUE), "r-reticulate")
+
+  envs <- data.frame(name = c("r-reticulate", "custom"), python = pys, stringsAsFactors = FALSE)
+  use_condaenv(conda = conda, required = TRUE)
+  expect_identical(used, list(pys[[1L]], TRUE))
+  use_condaenv(conda = conda, required = FALSE)
+  expect_identical(used, list(pys[[1L]], FALSE))
+
+  withr::with_envvar(c(RETICULATE_PYTHON_ENV = "custom"), use_condaenv(conda = conda, required = TRUE))
+  expect_identical(used, list(pys[[2L]], TRUE))
+  seen_conda <- used <- NULL
+  withr::with_envvar(c(RETICULATE_PYTHON_ENV = env_dirs[[2L]]), use_condaenv(required = TRUE))
+  expect_null(seen_conda)
+  expect_identical(used, list(normalizePath(pys[[2L]], winslash = "/"), TRUE))
+
+  use_miniconda(required = FALSE)
+  expect_identical(seen_conda, normalizePath(conda, winslash = "/"))
+  expect_identical(used, list(pys[[1L]], FALSE))
+  use_miniconda()
+  expect_identical(used, list(pys[[1L]], TRUE))
+
+  seen_conda <- used <- NULL
+  py_exe <- file.path(env_dirs[[1L]], if (is_windows()) "python.exe" else "bin/python.exe")
+  expect_no_warning(use_condaenv(py_exe, required = TRUE))
+  expect_null(seen_conda)
+  expect_identical(used, list(py_exe, TRUE))
+  if (!is_windows()) {
+    link <- file.path(env_dirs[[1L]], "bin", "python3")
+    expect_true(file.symlink(conda, link))
+    expect_no_warning(use_condaenv(link, required = TRUE))
+    expect_identical(used, list(link, TRUE))
+  }
+})

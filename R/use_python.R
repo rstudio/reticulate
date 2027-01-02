@@ -175,7 +175,8 @@ use_condaenv <- function(condaenv = NULL, conda = "auto", required = NULL) {
 
   required <- required %||% use_python_required()
 
-  if (grepl("[/\\]", condaenv) &&
+  if (is_string(condaenv) &&
+      grepl("[/\\]", condaenv) &&
       grepl("^python[0-9.]*(exe)?", basename(condaenv)) &&
       !is_condaenv(condaenv)) {
     # path to python binary provided

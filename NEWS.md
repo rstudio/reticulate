@@ -10,6 +10,10 @@
   Python in an R session. Previously, it could create an R list named `py`
   and leave `x` undefined in Python (#1334).
 
+- `source_python()` now exports objects when `r` is absent from Python's
+  `__main__` module, instead of leaving only an `NA` binding in `envir`
+  (@greglum).
+
 - Nested calls to `py_capture_output()` now work with Python loggers that
   read directly from `sys.stderr`, including dill's logger.
 

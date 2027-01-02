@@ -394,11 +394,23 @@ uv_python_list <- function(
     # uv does not find many pythons that are found by `virtualenv_starter(all=T)`,
     # including pythons installed by `install_python()`
     # To help uv find them, we temporarily place them on the PATH.
-    withr::local_path(
-      dirname(virtualenv_starter(all = TRUE)$path),
-      action = "suffix",
-      .local_envir = if (native_windows) .local_envir else environment()
-    )
+    starters <- as.character(virtualenv_starter(all = TRUE)$path)
+    starters <- starters[!is.na(starters) & nzchar(starters)]
+    if (length(starters)) {
+      old_path <- Sys.getenv("PATH", unset = "")
+      old_dirs <- if (nzchar(old_path)) {
+        strsplit(old_path, .Platform$path.sep, fixed = TRUE)[[1L]]
+      }
+      starter_dirs <- setdiff(dirname(starters), old_dirs)
+      if (length(starter_dirs)) {
+        # local_path() normalizes relative paths and symlinks on restoration.
+        path <- paste(
+          c(if (nzchar(old_path)) old_path, starter_dirs),
+          collapse = .Platform$path.sep
+        )
+        withr::local_envvar(PATH = path, .local_envir = .local_envir)
+      }
+    }
   }
 
   # uv can hide the native download when another build of the same version

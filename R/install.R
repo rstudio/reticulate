@@ -385,12 +385,27 @@ py_write_requirements <- function(
       python <- uv_get_or_create_env()
     }
 
-    pkgs <- uv_exec(
+    pkgs <- suppressWarnings(uv_exec(
       c("pip freeze --no-progress --color never --python",
         maybe_shQuote(python)),
       stdout = TRUE, stderr = FALSE
-    )
-    ver <- system2(python, c("-E -V"), stdout = TRUE)
+    ))
+    status <- attr(pkgs, "status", exact = TRUE)
+    if (!is.null(status) && !identical(status, 0L) && !identical(status, 0)) {
+      stopf(
+        "Failed to freeze Python packages for %s (exit status %s).",
+        shQuote(python), status
+      )
+    }
+
+    ver <- suppressWarnings(system2(python, c("-E -V"), stdout = TRUE))
+    status <- attr(ver, "status", exact = TRUE)
+    if (!is.null(status) && !identical(status, 0L) && !identical(status, 0)) {
+      stopf(
+        "Failed to determine Python version for %s (exit status %s).",
+        shQuote(python), status
+      )
+    }
     ver <- sub("^Python\\s+", "", ver)
   }
 

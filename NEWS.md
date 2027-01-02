@@ -32,6 +32,9 @@
 - If a virtual environment lacks pip, `virtualenv_install()` and `py_install()`
   now show how to run `ensurepip` with that environment's Python (#963).
 
+- `py_write_requirements()` now errors instead of overwriting requirements
+  files when freezing packages or checking the Python version fails (@greglum).
+
 - Attribute access is much faster now. Reading scalar Python attributes
   with `$` or `[[` took about 70% less time in local benchmarks. The default
   `$`, `[[`, and `[` methods for Python objects and `$` for modules now skip a

@@ -335,3 +335,57 @@ test_that("py_require() virtualenv warning uses exact PEP 503 package names", {
   res_direct <- do.call(r_session, list(force_managed_python = FALSE, echo = FALSE, exprs = expr_direct))
   expect_null(attr(res_direct, "status", exact = TRUE), info = paste(res_direct, collapse = "\n"))
 })
+
+test_that("py_write_requirements() checks freeze and version status before writing", {
+  dir <- withr::local_tempdir()
+  req_file <- file.path(dir, "requirements.txt")
+  ver_file <- file.path(dir, ".python-version")
+  orig <- list(charToRaw("numpy==1.26.4\nscipy==1.13.1\n"), charToRaw("3.11.9\n"))
+  writeBin(orig[[1L]], req_file)
+  writeBin(orig[[2L]], ver_file)
+  read_pair <- function() lapply(c(req_file, ver_file), function(p) readBin(p, "raw", file.info(p)$size))
+
+  run_freeze <- function(uv_fn, sys_fn, packages = req_file, python_version = ver_file, quiet = FALSE) {
+    testthat::with_mocked_bindings(
+      testthat::with_mocked_bindings(
+        withVisible(py_write_requirements(packages, python_version, freeze = TRUE, python = "/fake/python", quiet = quiet)),
+        system2 = sys_fn, .package = "base"
+      ),
+      uv_exec = uv_fn, .package = "reticulate"
+    )
+  }
+
+  sys_called <- FALSE
+  expect_error(run_freeze(
+    function(...) { warning("uv failed"); structure("partial==0.1", status = 2L) },
+    function(...) { sys_called <<- TRUE; "Python 3.12.16" }
+  ), "exit status 2")
+  expect_false(sys_called)
+  expect_identical(read_pair(), orig)
+
+  expect_error(run_freeze(
+    function(...) "numpy==2.0.0",
+    function(...) { warning("python failed"); structure("Python 3.12", status = 1L) }
+  ), "exit status 1")
+  expect_identical(read_pair(), orig)
+
+  empty <- expect_silent(run_freeze(function(...) character(), function(...) "Python 3.12.16", quiet = TRUE))
+  expect_false(empty$visible)
+  expect_identical(empty$value, list(packages = character(), python_version = "3.12.16"))
+  expect_identical(list(readLines(req_file), readLines(ver_file)), list(character(), "3.12.16"))
+
+  null_out <- expect_silent(run_freeze(function(...) "numpy==2.0.0", function(...) "Python 3.12.16", NULL, NULL))
+  expect_true(null_out$visible)
+  expect_identical(null_out$value, list(packages = "numpy==2.0.0", python_version = "3.12.16"))
+  expect_identical(list(readLines(req_file), readLines(ver_file)), list(character(), "3.12.16"))
+
+  msgs <- character()
+  normal <- withCallingHandlers(
+    run_freeze(function(...) c("numpy==2.0.0", "scipy==1.14.0"), function(...) "Python 3.12.16"),
+    message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") }
+  )
+  expect_false(normal$visible)
+  expect_identical(normal$value, list(packages = c("numpy==2.0.0", "scipy==1.14.0"), python_version = "3.12.16"))
+  expect_identical(list(readLines(req_file), readLines(ver_file)), list(c("numpy==2.0.0", "scipy==1.14.0"), "3.12.16"))
+  expect_length(msgs, 2L)
+})

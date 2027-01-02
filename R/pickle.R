@@ -31,9 +31,16 @@ py_save_object <- function(object, filename, pickle = "pickle", ...) {
   builtins <- import_builtins()
   pickle <- import(pickle, convert = TRUE)
 
+  dots <- list2(...)
+  nms <- names(dots)
+  has_protocol <- "protocol" %in% nms ||
+    (length(dots) > 0L && (is.null(nms) || any(!nzchar(nms))))
+  if (!has_protocol)
+    dots <- c(list(protocol = pickle$HIGHEST_PROTOCOL), dots)
+
   handle <- builtins$open(filename, "wb")
   on.exit(handle$close(), add = TRUE)
-  pickle$dump(object, handle, protocol = pickle$HIGHEST_PROTOCOL, ...)
+  pickle$dump(object, handle, !!!dots)
 
 }
 

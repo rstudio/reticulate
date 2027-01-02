@@ -29,6 +29,10 @@
   and `PYTHON_CFLAGS`. If either is set, it warns and ignores `optimized`
   (#1799).
 
+- `install_python()` and `use_python_version()` now match whole Python version
+  components when resolving `:latest` and error without running
+  `pyenv install NA` when no matching release exists (@greglum).
+
 - If a virtual environment lacks pip, `virtualenv_install()` and `py_install()`
   now show how to run `ensurepip` with that environment's Python (#963).
 

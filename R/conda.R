@@ -701,24 +701,33 @@ conda_search <-
   }
 
   parsed <- jsonlite::fromJSON(output)
+  parsed <- Filter(function(x) is.data.frame(x) && nrow(x) > 0L, parsed)
 
-  all_colnames <- unique(unlist(lapply(parsed, names)))
+  fields <- c("name", "version", "build", "channel")
+  if (!length(parsed)) {
+    return(data.frame(
+      name = character(),
+      version = character(),
+      build = character(),
+      channel = character(),
+      stringsAsFactors = FALSE
+    ))
+  }
+
+  all_colnames <- intersect(fields, unique(unlist(lapply(parsed, names))))
   df <- do.call(rbind, lapply(parsed, function(x) {
-    if(any(missing_cols <- setdiff(all_colnames, names(x))))
+    missing_cols <- setdiff(all_colnames, names(x))
+    if (length(missing_cols))
       x[missing_cols] <- NA
-    x
+    x[all_colnames]
   }))
-  rownames(df) <- NULL
 
   # reverse row order, so most recent versions are (likely) first. In an ideal
   # world we'd use `order(numeric_version(df$version))`, but we can't depend on
   # the version string being parseable.
-  if(nrow(df))
-    df <- df[rev(seq_len(nrow(df))), ]
-
-  # reorder columns
-  to_front <- intersect(c("name", "version", "build", "channel"), names(df))
-  df <- df[c(unique(to_front, names(df)))]
+  if (nrow(df))
+    df <- df[rev(seq_len(nrow(df))), , drop = FALSE]
+  rownames(df) <- NULL
 
   df
 }

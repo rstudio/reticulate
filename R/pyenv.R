@@ -16,20 +16,19 @@ pyenv_resolve_latest_patch <- function(version, installed = TRUE, pyenv = pyenv_
   stopifnot(endsWith(version, ":latest"))
   version <- substr(version, 1L, nchar(version) - nchar(":latest"))
 
+  prefix <- if (endsWith(version, ".")) version else paste0(version, ".")
   available <- pyenv_list(pyenv, installed)
-  available <- available[startsWith(available, version)]
+  available <- available[available == version | startsWith(available, prefix)]
   available <- numeric_version(available, strict = FALSE)
   available <- available[!is.na(available)]
-  out <- max(available)
-  out <- as.character(out)
 
-  if (!length(out))
+  if (!length(available))
     stop(
       sprintf("Python release version '%s' not found. ", version),
       "Run `install_python(list = TRUE)` to see available versions."
     )
 
-  out
+  as.character(max(available))
 }
 
 pyenv_python <- function(version) {

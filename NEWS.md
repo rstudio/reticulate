@@ -117,6 +117,10 @@
   with "python", such as `~/envs/python311`. Previously, it treated the path as
   a Python binary (@greglum).
 
+- `use_condaenv()` and `use_miniconda()` now work again when `condaenv` is
+  omitted (`NULL`), resolving `RETICULATE_PYTHON_ENV` or `"r-reticulate"` as
+  documented instead of failing in `basename(NULL)` (@greglum).
+
 - `conda_create()` now respects `python_version` when installing packages
   such as `python-dateutil` (@greglum, #1981).
 
